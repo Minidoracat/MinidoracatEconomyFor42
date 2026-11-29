@@ -1231,6 +1231,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: a lapsed rental leaves a
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 8    -- +8: a paused consent is told again on each new login (scripts/test_entitlements.lua scenario 14: once per login across visits, stopped-by-server too, none after agreeing, after auto-renew off or after paying by hand; a new stage of a hand-paid period is still told once; agreeing again or the plan back, even unheard, ends the hand-paid hush)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a catalog.json and a whitelist.json saved with a UTF-8 BOM load (the raw bytes and Kahlua's U+FEFF char)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: the rotate guard forwards exactly the arguments past the object (two-argument vanilla call, three-argument cursor call)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: wrapText keeps a hard line break as a line of its own (TX-1e); a transfer waiting on a save says what to do with and without the save confirmation service, an item in an unfinished transfer keeps the relogin step (TX-1f x2)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -22246,6 +22247,56 @@ do
     check(de[1] == "Gegenst\195\164nde" and de[2] == "k\195\182nnen nicht"
         and ru[1] == "\208\159\209\128\208\184\208\178\208\181\209\130" and ru[2] == "\208\188\208\184\209\128",
         "TX-1d: wrapText breaks German and Russian at a space, not inside a word (" .. tostring(de[1]) .. " / " .. tostring(ru[1]) .. ")")
+end
+-- TX-1e: a hard line break in the text is a line of its own. A "\n" left inside one wrapped line
+-- paints the rest of it a row lower, on top of the next line (the sell dialog, QQ 2026-11-29).
+do
+    local savedTM, savedFont = getTextManager, UIFont
+    UIFont = UIFont or { Small = 1 }
+    getTextManager = function() return { MeasureStringX = function(_, _, s) return #s * 6 end } end
+    local lines = call(U.wrapText, "one two\r\nthree\n\nfour\n", 54, 9) or {}
+    local capped = call(U.wrapText, "a\nb\nc", 54, 2) or {}
+    local empty = call(U.wrapText, "", 54, 9) or { "x" }
+    -- the reported shape: a short paragraph, a break, a long one. The engine measures a string
+    -- with "\n" as its widest line, so a cut used to run past the break into the next paragraph.
+    getTextManager = function() return { MeasureStringX = function(_, _, s)
+        local m = 0
+        for seg in (s .. "\n"):gmatch("(.-)\n") do m = math.max(m, #seg * 6) end
+        return m
+    end } end
+    local mixed = call(U.wrapText, "ab\ncdefghijklmn", 54, 9) or {}
+    getTextManager, UIFont = savedTM, savedFont
+    local broken = false
+    for _, set in ipairs({ lines, mixed }) do
+        for _, l in ipairs(set) do if string.find(l, "[\r\n]") then broken = true end end
+    end
+    check(not broken and #lines == 4 and lines[1] == "one two" and lines[2] == "three" and lines[3] == ""
+        and lines[4] == "four" and #capped == 2 and capped[2] == "b" and #empty == 0
+        and mixed[1] == "ab" and mixed[2] == "cdefgh" and mixed[3] == "ijklmn",
+        "TX-1e: wrapText breaks at every hard line break, keeps a blank line, drops the trailing one (" .. #lines .. " lines)")
+end
+-- TX-1f: a transfer refused while it waits on a world save says what the player can do. A server
+-- that never had a companion marker ("missing") confirms only by a restart, so the player is told
+-- that; any other state (a companion marker of an earlier uptime, a live one) waits for a save.
+do
+    local function has(s, key) return type(s) == "string" and say(key) ~= nil and string.find(s, say(key), 1, true) ~= nil end
+    local detail = { reason = "pending_cap_unconfirmed", action = "wait_save", qty = 64 }
+    local function refusal(status, d)
+        return call(W.shopError, "recovery_pending", { durableSource = status == "confirmed" and "companion" or "none",
+            durableStatus = status, open = 64, max = 64 }, d)
+    end
+    local none, earlier, watched = refusal("missing", detail), refusal("other_epoch", detail), refusal("confirmed", detail)
+    local fallback = refusal("missing")
+    local unit = refusal("missing", { reason = "unit_in_pending_operation", action = "wait_save" })
+    check(okW and has(none, "Recovery_Next_wait_restart") and not has(none, "Recovery_Next_wait_save")
+        and not has(none, "Recovery_NoWatermark") and has(none, "Recovery_Reason_pending_cap_unconfirmed")
+        and has(earlier, "Recovery_Next_wait_save") and not has(earlier, "Recovery_Next_wait_restart")
+        and has(watched, "Recovery_Next_wait_save") and not has(watched, "Recovery_Next_wait_restart")
+        and fallback == none,
+        "TX-1f: with no companion marker ever the refusal says a restart frees it; after a restart or with one, the next save")
+    -- a unit left in an unfinished transfer clears at the next login, companion or not
+    check(okW and has(unit, "Recovery_Next_wait_save") and not has(unit, "Recovery_Next_wait_restart"),
+        "TX-1f: an item still in an unfinished transfer keeps the save-and-relogin step on a server without the companion")
 end
 -- TX-2: one of this mod's own codes reads as words alone, the raw code not appended; a reason code
 -- another mod registered is that mod's identifier, shown inside a translated frame and logged

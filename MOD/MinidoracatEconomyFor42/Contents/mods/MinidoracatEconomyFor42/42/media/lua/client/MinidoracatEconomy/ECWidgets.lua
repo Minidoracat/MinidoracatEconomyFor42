@@ -499,9 +499,7 @@ local function ideographic(c)
         or (c >= 0xF900 and c <= 0xFAFF) or (c >= 0xFE30 and c <= 0xFE4F) or (c >= 0xFF00 and c <= 0xFFEF)
         or c >= 0x10000
 end
-function U.wrapText(s, w, maxLines)
-    maxLines = maxLines or math.huge   -- nil: as many lines as the text needs
-    local out, rest = {}, tostring(s or "")
+local function wrapLine(out, rest, w, maxLines)
     while rest ~= "" and #out < maxLines do
         local cut = fitText(rest, w)
         if cut == rest or string.sub(cut, -3) ~= "..." then
@@ -535,6 +533,25 @@ function U.wrapText(s, w, maxLines)
             end
         end
     end
+end
+
+-- A hard line break in the text is a line of its own, a blank line stays blank and a trailing break
+-- adds nothing. A "\n" left inside one wrapped line would paint the rest of it a row lower, on top
+-- of the next line.
+-- maxLines comes through `...`: a fixed parameter a caller leaves out is not reliably nil in Kahlua.
+function U.wrapText(s, w, ...)
+    local maxLines = ... or math.huge   -- nil: as many lines as the text needs
+    local out = {}
+    s = tostring(s or "")
+    if not string.find(s, "\n", 1, true) then
+        wrapLine(out, s, w, maxLines)
+        return out
+    end
+    for line in (string.gsub(s, "\r\n", "\n") .. "\n"):gmatch("(.-)\n") do
+        if #out >= maxLines then break end
+        if line == "" then out[#out + 1] = "" else wrapLine(out, line, w, maxLines) end
+    end
+    while out[#out] == "" do out[#out] = nil end
     return out
 end
 

@@ -149,12 +149,18 @@ local function recoveryError(detail, recovery)
         local verdict = getTextOrNull(T .. "Admin_Rec_Verdict_" .. detail.verdict)
         if verdict then lines[#lines + 1] = getText(T .. "Recovery_SourceVerdict", verdict) end
     end
-    local action = type(detail.action) == "string" and getTextOrNull(T .. "Recovery_Next_" .. detail.action)
-    if action then lines[#lines + 1] = action end
-    if detail.action == "wait_save" and type(recovery) == "table"
-        and recovery.durableSource ~= "companion" then
-        lines[#lines + 1] = getText(T .. "Recovery_NoWatermark")
+    -- A server that never had a companion watermark ("missing") confirms a transfer only by a
+    -- restart, so "wait for the next save" would never come true: the player is told about the
+    -- restart instead. Every other state (after a restart, before the companion's first marker of
+    -- this uptime) still clears with a save. A unit still in an unfinished transfer clears at
+    -- login, so it keeps its own step; a marker accepted this uptime rules a missing companion out.
+    local step = detail.action
+    if step == "wait_save" and detail.reason ~= "unit_in_pending_operation" and type(recovery) == "table"
+        and recovery.durableStatus == "missing" and recovery.durableSource ~= "companion" then
+        step = "wait_restart"
     end
+    local action = type(step) == "string" and getTextOrNull(T .. "Recovery_Next_" .. step)
+    if action then lines[#lines + 1] = action end
     return table.concat(lines, "\n")
 end
 
@@ -168,9 +174,7 @@ local function shopError(code, recovery, detail)
     if code == "recovery_pending" and type(recovery) == "table" then
         local open, maximum = tonumber(recovery.open), tonumber(recovery.max)
         if open and maximum and open >= maximum then
-            local message = getText(T .. "Recovery_WaitingSave", tostring(open), tostring(maximum))
-            if recovery.durableSource ~= "companion" then message = message .. "\n" .. getText(T .. "Recovery_NoWatermark") end
-            return message
+            return recoveryError({ reason = "pending_cap_unconfirmed", action = "wait_save" }, recovery)
         end
     end
     code = tostring(code)

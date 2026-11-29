@@ -495,7 +495,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [*] [b]Save confirmation[/b]: it reports stable world saves as "save confirmation", which item transfers need to settle.
 [*] [b]Identity import[/b]: it exports the server whitelist to the economy so player identities import automatically.
 [*] [b]Deploy and update together[/b]: run it for normal operation, and update it whenever you update this mod.
-[*] [b]Without it[/b]: records waiting for confirmation pile up, and once the protection limit is hit new item movement pauses.
+[*] [b]Without it[/b]: item transfers (selling to the shop, listings, auctions, deliveries, paying with items on a buy order) are only confirmed when the server restarts. Once a player has 64 of them in one server session, new item transfers pause until the next restart.
 [/list]
 [h3]Deploying[/h3]
 [olist]
@@ -630,9 +630,9 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [*] Make sure UI Library is up to date (API rev 11 or later).
 [*] Server and clients must be on the same version and fully restarted.
 [/list]
-[h3]Server owners: a protection limit appeared and items cannot move?[/h3]
+[h3]Server owners: players see "These items cannot be transferred" and items cannot move?[/h3]
 [list]
-[*] Usually companion is not running or no world save has happened yet.
+[*] Usually companion is not running or no world save has happened yet (see "World saves and companion").
 [*] Start it, wait for a normal save and check Needs attention on Overview or the System page.
 [/list]
 [h3]Server owners: a player sees "Identity not verified"?[/h3]

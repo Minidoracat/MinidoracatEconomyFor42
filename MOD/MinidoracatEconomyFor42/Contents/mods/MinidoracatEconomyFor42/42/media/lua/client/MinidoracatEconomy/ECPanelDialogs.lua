@@ -382,7 +382,8 @@ function BuyDialog:buildFacts(width)
     local available = self:available()
     self.subText = getText(T .. (sell and "Shop_SellUnitLine" or "Shop_UnitLine"),
         tostring(math.max(1, math.floor(tonumber(row.qty) or 1))), moneyText(unit, cur))
-    self.msgLines = self.message and U.wrapText(self.message, width, 4) or {}
+    -- every line: a refusal is read in full, and a long one moves into the reader (compact layout)
+    self.msgLines = self.message and U.wrapText(self.message, width) or {}
     local remain = nil
     if sell then
         if not c then remain = getText(T .. "Wallet_Loading")
@@ -544,8 +545,8 @@ function BuyDialog:layoutInside(maxW, maxH)
         -- the band is too small for the stated lines: the reader carries them, first, ahead of
         -- the spec, and only the controls stay outside it
         local all = {}
-        for _, s in ipairs(self.msgLines) do all[#all + 1] = s end
-        if self.message then all[#all + 1] = "" end
+        -- the message as written: the reader wraps it to its own width (msgLines would be cut twice)
+        if self.message then all[#all + 1] = self.message; all[#all + 1] = "" end
         for _, s in ipairs(self.remainLines) do all[#all + 1] = s end
         for _, t in ipairs(self.totals) do all[#all + 1] = t.full end
         all[#all + 1] = ""
@@ -761,7 +762,7 @@ local function statusLines(status, width)
         local space = string.find(first, " [^ ]*$")
         if space and space > 1 then first = string.sub(first, 1, space - 1) end
     end
-    local rest = string.gsub(string.sub(status, #first + 1), "^ +", "")
+    local rest = string.gsub(string.sub(status, #first + 1), "^%s+", "")
     return first, fitText(rest, width)
 end
 
@@ -1443,7 +1444,8 @@ function MarketDialog:prerender()
         -- the one place the picker says items can be dragged in, kept beside the buttons
         text(self, fitText(getText(T .. "Drop_PickHint"), self.cancelButton.x - PAD * 2), PAD,
             self.buttonY + math.floor((self.cancelButton.height - fontH.small) / 2), "textMuted")
-        if self.message then text(self, fitText(self.message, w - PAD * 2), PAD, self.messageY, "errorText") end
+        -- one line here: a several-paragraph refusal is joined, never painted over the buttons
+        if self.message then text(self, fitText((string.gsub(self.message, "%s*\n%s*", " ")), w - PAD * 2), PAD, self.messageY, "errorText") end
         return
     end
     -- Every other step is the same shape: the icon and the title, the reader that spells out
