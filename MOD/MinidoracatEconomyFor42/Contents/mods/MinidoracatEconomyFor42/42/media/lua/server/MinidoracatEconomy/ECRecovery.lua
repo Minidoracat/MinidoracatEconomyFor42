@@ -77,6 +77,7 @@ local R = EC.Recovery
 
 R.PROTOCOL = 2
 R.PENDING_MAX = 64            -- live operations one player save may carry; the real gate
+R.PENDING_ASK = 32            -- open operations from which a world save is asked for (S.needWorldSave); half of R.PENDING_MAX, a proposed value with no measurement behind it
 R.ORIGINS_MAX = 100           -- units one operation may carry (Shop.ITEMS_PER_BUY_MAX)
 R.OPS_MAX = 4000              -- world-wide receipts; refuses new work only if this is reached
 R.OPS_PRUNE_AT = 3000         -- above this, closed receipts are pruned oldest first
@@ -1502,7 +1503,9 @@ function R.reserveOut(username, id)
         -- to make room for a new one.
         R.reclaimClosed(R.OPS_PRUNE_TO, R.OPS_PRUNE_TO)
     end
-    if md.recovery.count + reservedCount >= R.OPS_MAX then return false, "recovery_capacity" end
+    -- receipts this full ask for a world save: closed ones are pruned only once a save covers them
+    if md.recovery.count + reservedCount >= R.OPS_MAX then S.needWorldSave(); return false, "recovery_capacity" end
+    if md.recovery.count + reservedCount + 1 >= R.OPS_PRUNE_AT then S.needWorldSave() end
     reserved[id], reservedCount = username, reservedCount + 1
     return true
 end
@@ -2997,6 +3000,8 @@ local DETAIL_ACTION = {
 
 local function detail(reason, fields)
     local d = { reason = reason, action = fields.action or DETAIL_ACTION[reason] or "admin_review" }
+    -- a player told to wait for a world save: one is asked for (the save assist, ECServer)
+    if d.action == "wait_save" then S.needWorldSave() end
     for _, key in ipairs(DETAIL_FIELDS) do
         local v = fields[key]
         local t = type(v)
@@ -3245,7 +3250,7 @@ function R.beginOut(player, id, items, rec)
         if open >= R.PENDING_MAX then
             -- Every record still here is an operation whose receipt no save confirmation (the
             -- companion's or the world file's) covers yet. The wait is the whole of the fix: no
-            -- evidence is evicted to make room for this request.
+            -- evidence is evicted to make room for this request; detail() asks for a world save.
             return false, "recovery_pending", detail("pending_cap_unconfirmed", { qty = open })
         end
     end
@@ -3274,6 +3279,7 @@ function R.beginOut(player, id, items, rec)
         R.releaseOut(id)
         return false, "recovery_pending", detail("player_save_not_synced", { opId = id, qty = n })
     end
+    if open + 1 >= R.PENDING_ASK then S.needWorldSave() end
     return true
 end
 

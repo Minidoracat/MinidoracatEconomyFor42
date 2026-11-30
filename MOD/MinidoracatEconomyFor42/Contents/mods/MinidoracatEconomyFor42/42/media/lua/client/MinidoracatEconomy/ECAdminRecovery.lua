@@ -298,10 +298,10 @@ end
 -- why it waits, stopped, or stands in for a companion marker never accepted this uptime or fallen
 -- behind the world file), the world saves seen this uptime, the longest stall measured around a
 -- save (an estimate: the longest tick gap of the poll window the save was seen in), the save
--- assist and the engine's
+-- assist (idle with the saves it asked for this uptime) and the engine's
 -- SaveWorldEveryMinutes, then the receipts against their cap (R.OPS_MAX). A row with no value is a
--- hint under the one before it: a long stall points at the assist minutes when the assist set
--- the engine, else at the server's own save schedule. `world` nil: receipts only.
+-- hint under the one before it: a long stall points at the assist minutes when the assist asked
+-- for a save this uptime, else at the server's own save schedule. `world` nil: receipts only.
 P.STALL_WARN_MS = 600   -- a save stall from this long on is flagged (design threshold, ServerMap.java:365-371)
 function P.worldSaveLines(world, ...)
     local receipts, receiptsMax = ...
@@ -323,13 +323,20 @@ function P.worldSaveLines(world, ...)
         local slow = stall ~= nil and stall >= P.STALL_WARN_MS
         add("Admin_Sys_SaveStall", stall ~= nil and getText(T .. "Admin_Sys_SaveStallValue", amountText(stall)) or "-",
             slow and "warn" or nil)
-        if slow then
-            lines[#lines + 1] = { label = tr(world.assist == "set" and "Admin_Sys_SaveStallHint" or "Admin_Sys_SaveStallHintOwn"), token = "warn" }
-        end
         local assist = world.assist
-        local assistText = assist == "set"
-            and getText(T .. "Admin_Sys_Assist_set", tostring(intOf(world.assistFrom) or "-"), tostring(intOf(world.assistMinutes) or "-"))
-            or enumText("Admin_Sys_Assist_", "save assist state", assist)
+        local asked = intOf(world.assistCount) or 0
+        if slow then
+            local own = asked > 0 or assist == "set"
+            lines[#lines + 1] = { label = tr(own and "Admin_Sys_SaveStallHint" or "Admin_Sys_SaveStallHintOwn"), token = "warn" }
+        end
+        local assistText
+        if assist == "set" then
+            assistText = getText(T .. "Admin_Sys_Assist_set", tostring(intOf(world.assistFrom) or "-"), tostring(intOf(world.assistMinutes) or "-"))
+        elseif assist == "idle" then
+            assistText = getText(T .. "Admin_Sys_Assist_idle", amountText(asked))
+        else
+            assistText = enumText("Admin_Sys_Assist_", "save assist state", assist)
+        end
         add("Admin_Sys_SaveAssist", assistText, (assist == "reverted" or assist == "unavailable") and "warn" or nil)
         local engine = intOf(world.engineMinutes)
         add("Admin_Sys_EngineSaveMinutes", engine ~= nil and tostring(engine) or tr("Common_Unknown"), nil)

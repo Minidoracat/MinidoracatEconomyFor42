@@ -59,14 +59,16 @@ local durableConfirmed = false         -- a marker was accepted at least once th
 -- world file stands in for that companion until it reaches lagSeq;
 -- saves/firstSaveAt/lastSaveAt/stallMax: the saves seen; saveGapMax: the longest time between two
 -- of them; skipRun: saves in a row this start's own epochs.json line was missing for; disabled:
--- why the watermark stops moving; startedAt/startSeq: the start and its seq once start-up was
--- done; assist/assistFrom/assistTo/assistCleared/engine: the save assist and the engine value read
--- last; engineSince: since when that value is positive; overdueLogged: its saves not showing up
--- was logged; setFailed/restoreFailed/changeFailed: an engine write that was refused, logged once.
-local function newWorldWatch(startSeq)
-    return { polledAt = 0, gapMax = 0, saves = 0, skipRun = 0, startedAt = EC.now(), startSeq = startSeq, assist = "idle" }
+-- why the watermark stops moving; startedAt: the start; need: the transfer side asked for a world
+-- save (S.needWorldSave) and no save was seen since; assist/assistFrom/assistTo/assistCleared/
+-- engine: the save assist and the engine value read last; assistSaves: the saves seen when it set
+-- the engine; assistCount: the saves it asked for this uptime; engineSince: since when that value
+-- is positive; overdueLogged: its saves not showing up was logged; setFailed/restoreFailed/
+-- changeFailed: an engine write that was refused, logged once.
+local function newWorldWatch()
+    return { polledAt = 0, gapMax = 0, saves = 0, skipRun = 0, startedAt = EC.now(), assist = "idle" }
 end
-local world = newWorldWatch(0)
+local world = newWorldWatch()
 
 -- The engine writes every packet to a player into one fixed 1,000,000-byte buffer
 -- (UdpConnection.java:40, 198-202). sendServerCommand (GameServer.java:3460-3482) catches only
@@ -323,7 +325,7 @@ function S.initModData()
     durableSeq, durableAt, durableState, durablePolledAt, durableConfirmed = nil, nil, "idle", 0, false
     local prevMeta = type(md.meta) == "table" and md.meta or {}
     local prevSeq = type(prevMeta.seq) == "number" and prevMeta.seq or 0
-    world = newWorldWatch(prevSeq)
+    world = newWorldWatch()
     md.schemaVersion = md.schemaVersion or EC.SCHEMA_VERSION
     -- Epoch history: which seq each previous epoch was loaded back to. A receipt line from epoch E
     -- with seq > history[E].loadedSeq was rolled back (spec 19.6). Bounded to the last 20 starts.
@@ -614,7 +616,7 @@ local function observeWorldSave(now, gap)
     world.sound = not tmp
     local base = world.baseMin
     if base ~= nil and tmp ~= true and minute > base then
-        world.saves = world.saves + 1
+        world.saves, world.need = world.saves + 1, nil
         world.firstSaveAt = world.firstSaveAt or now
         if world.lastSaveAt ~= nil and (world.saveGapMax == nil or now - world.lastSaveAt > world.saveGapMax) then
             world.saveGapMax = now - world.lastSaveAt
@@ -670,24 +672,30 @@ end
 -- ---------- world save assist ----------
 
 -- An engine left at SaveWorldEveryMinutes = 0 (its default, ServerOptions.java:81) never saves
--- the world while it runs, so the watch above has nothing to see. When the economy issued a seq
--- after start-up and no world save was seen for WorldSaveAssistMinutes since the start or the last
--- save, the runtime value is set to that many minutes (ServerMap.java:527-534 saves on that
--- timer). An engine with a positive value is never touched; a server saving some other way (a
--- scheduled `save` command) is left alone only while its saves come within the option's minutes
--- of each other. While the engine still holds the value set here, the option turned to another
--- number of minutes is followed (the admin page suggests a longer wait when saves stall the
--- server) and the option turned 0 brings the original value back. Once the engine is read with
--- any other value (0: "reverted", another number: "external") the assist lets go for the uptime
--- and never takes it back, even if the value later matches again. The option at 0 after that (or
--- the restore itself) clears what was done, so turning the option on again starts over: the same
--- conditions, at most one step each time the option is on. The economy's own option page asks at
--- once (S.worldAssistNow), so an off and on between two polls counts; the sandbox file is only
--- read by the poll. While the watch is disabled (no save can be seen, or none believed) nothing
--- new is set and the option is not followed ("unavailable"); a value set before can still be put
--- back. A first write the engine refuses is logged once and not retried until the option is off
--- and on again; a refused follow or put-back is tried again at every poll and logged once. Any
--- later server option change writes the runtime values into the server ini
+-- the world while it runs, so transfers waiting on a save would wait for a restart. The transfer
+-- side asks for one save when a player's open transfers or the receipt table get near their
+-- bounds, or a transfer is refused until a save judges it (S.needWorldSave). With a request open,
+-- the engine at 0 and no world save seen for
+-- WorldSaveAssistMinutes since the start or the last save, the runtime value is set to that many
+-- minutes. The engine saves once its clock passes the last timed save (or the start) by that much
+-- (ServerMap.java:527-534), so the next tick saves; the first save seen after that ends the
+-- request, and the engine gets its original value back in the same poll ("idle" again, the next
+-- request waits the option's minutes from that save). A refused put-back keeps "set", is logged
+-- once and tried at every poll; while no save shows up the engine keeps the value and saves on that
+-- timer. An engine with a positive value is never touched: it saves on its own schedule. A server
+-- saving some other way (a scheduled `save` command) is asked only when a request is open and its
+-- saves are further apart than the option's minutes. While the engine still holds the value set
+-- here, the option turned to another number of minutes is followed and the option turned 0 brings
+-- the original value back. Once the engine is read with any other value (0: "reverted", another
+-- number: "external") the assist lets go for the uptime and never takes it back, even if the value
+-- later matches again. The option at 0 after that (or the restore itself) clears what was done, so
+-- turning the option on again starts over. The economy's own option page asks at once
+-- (S.worldAssistNow), so an off and on between two polls counts; the sandbox file is only read by
+-- the poll. While the watch is disabled (no save can be seen, or none believed) nothing new is set
+-- ("unavailable") and the option is not followed; a value set before is still put back, at the
+-- next save seen or by the option. A first write the engine refuses is logged once and not retried
+-- until the option is off and on again; a refused follow or put-back is tried again at every poll
+-- and logged once. Any later server option change writes the runtime values into the server ini
 -- (ServerOptions.java:363-371), this one included.
 S.WORLD_OVERDUE = 3                     -- engine save periods without a save seen before its timer stops counting
 
@@ -725,6 +733,7 @@ local function assistWorldSave(now)
     noteEngine(cur, now)
     local want = EC.sandbox("WorldSaveAssistMinutes", 10)
     if w.assistTo ~= nil then
+        local done = false
         if w.assist == "set" and cur ~= nil and cur ~= w.assistTo then
             w.assist = cur == 0 and "reverted" or "external"
         elseif w.assist == "set" and want <= 0 and cur == w.assistTo then
@@ -734,6 +743,20 @@ local function assistWorldSave(now)
                 EC.log("SaveWorldEveryMinutes set back from " .. tostring(w.assistTo) .. " to "
                     .. tostring(w.assistFrom) .. ": sandbox option WorldSaveAssistMinutes is 0")
                 emitEvent("worldSave.assist", { action = "restored", from = w.assistTo, to = w.assistFrom })
+            elseif not w.restoreFailed then
+                w.restoreFailed = true
+                EC.log("SaveWorldEveryMinutes could not be set back from " .. tostring(w.assistTo) .. " to "
+                    .. tostring(w.assistFrom) .. ": the engine refused the write")
+            end
+        elseif w.assist == "set" and cur == w.assistTo and w.saves > w.assistSaves then
+            -- the save asked for was seen: the engine goes back to what it had
+            if pcall(function() opt:setValue(w.assistFrom) end) then
+                EC.log("SaveWorldEveryMinutes set back from " .. tostring(w.assistTo) .. " to "
+                    .. tostring(w.assistFrom) .. ": the world save it was set for was seen")
+                emitEvent("worldSave.assist", { action = "done", from = w.assistTo, to = w.assistFrom })
+                noteEngine(w.assistFrom, now)
+                cur, done = w.assistFrom, true
+                w.assistFrom, w.assistTo, w.assistSaves, w.restoreFailed, w.changeFailed = nil, nil, nil, nil, nil
             elseif not w.restoreFailed then
                 w.restoreFailed = true
                 EC.log("SaveWorldEveryMinutes could not be set back from " .. tostring(w.assistTo) .. " to "
@@ -752,28 +775,31 @@ local function assistWorldSave(now)
                     .. tostring(want) .. ": the engine refused the write")
             end
         end
-        -- the option off after someone undid or replaced the value: nothing of the assist is left
-        if w.assist ~= "set" and want <= 0 then
-            w.assistCleared = true
-            if w.assist ~= "restored" then w.assist = "off" end
+        if not done then
+            -- the option off after someone undid or replaced the value: nothing of the assist is left
+            if w.assist ~= "set" and want <= 0 then
+                w.assistCleared = true
+                if w.assist ~= "restored" then w.assist = "off" end
+            end
+            if not (w.assistCleared and want > 0) then return end
+            w.assistFrom, w.assistTo, w.assistSaves, w.assistCleared, w.restoreFailed, w.changeFailed = nil, nil, nil, nil, nil, nil
         end
-        if not (w.assistCleared and want > 0) then return end
-        w.assistFrom, w.assistTo, w.assistCleared, w.restoreFailed, w.changeFailed = nil, nil, nil, nil, nil
     end
     if want <= 0 then w.assist, w.setFailed = "off", nil; return end
     if cur == nil or w.disabled or w.setFailed then w.assist = "unavailable"; return end
     w.assist = "idle"
-    if cur ~= 0 or md.meta.seq <= w.startSeq or now - (w.lastSaveAt or w.startedAt) < want * 60000 then return end
+    if cur ~= 0 or not w.need or now - (w.lastSaveAt or w.startedAt) < want * 60000 then return end
     if not pcall(function() opt:setValue(want) end) then
         w.assist, w.setFailed = "unavailable", true
         EC.log("SaveWorldEveryMinutes could not be set to " .. tostring(want)
             .. ": the engine refused the write; not tried again until sandbox option WorldSaveAssistMinutes is turned off and on")
         return
     end
-    w.assistFrom, w.assistTo, w.assist = cur, want, "set"
+    w.assistFrom, w.assistTo, w.assist, w.assistSaves = cur, want, "set", w.saves
+    w.assistCount = (w.assistCount or 0) + 1
     noteEngine(want, now)
     EC.log("SaveWorldEveryMinutes was " .. tostring(cur) .. ", set to " .. tostring(want)
-        .. " for this uptime by sandbox option WorldSaveAssistMinutes: the economy is in use and no world save was seen")
+        .. " until the next world save by sandbox option WorldSaveAssistMinutes: transfers are waiting on a save and none was seen")
     emitEvent("worldSave.assist", { action = "set", from = cur, to = want })
 end
 
@@ -875,6 +901,14 @@ function S.worldAssistNow()
     assistWorldSave(EC.now())
 end
 
+-- The transfer side asks for one world save (ECRecovery: a player's open transfers or the receipt
+-- table near their bounds, or a transfer refused until a save judges it). Kept until a save is
+-- seen; the assist acts on it at its next decision.
+function S.needWorldSave()
+    if md == nil then return end
+    world.need = true
+end
+
 -- True when a record stamped (epoch, seq) is inside a world save by the world file's word: the
 -- running epoch, at or below the weak watermark. Once believed, a prefix stays believed for the
 -- uptime: pending records and replays were already dropped on its word, so a source that stops
@@ -886,9 +920,10 @@ function S.worldSaved(epoch, seq)
 end
 
 -- Whether the next world save can be counted on: the engine saves on a timer and its saves are
--- showing up (engineOverdue), the assist set it or is armed and steps in once its minutes pass, or
--- saves were seen at a pace (two or more) and the last one is not overdue by twice the longest gap
--- between them. One save alone proves nothing: it may have been a single manual `save`.
+-- showing up (engineOverdue), the assist set it or is armed (every refusal that waits on a save
+-- asks it for one, S.needWorldSave), or saves were seen at a pace (two or more) and the last one
+-- is not overdue by twice the longest gap between them. One save alone proves nothing: it may
+-- have been a single manual `save`.
 local function saveExpected(now)
     if world.engineSince ~= nil then return not engineOverdue(now) end
     if world.assist == "idle" or world.assist == "set" then return true end
@@ -904,13 +939,14 @@ end
 --                   once the watch is disabled (state no longer says it): nothing confirms then
 --   stallMaxMs      the longest tick gap of the poll windows a save was seen in (nil if none): an
 --                   estimate of the stall a save causes, which something else may have caused
---   assist          "idle" (not stepped in), "set" (set the engine from assistFrom to
---                   assistMinutes, following the option while the engine keeps that value),
---                   "reverted" (set, then someone put the engine back to 0), "external" (set, then
---                   someone put another value in), both only while the option stays on; "restored"
---                   (option turned 0, assistFrom put back), "off" (option is 0 and nothing the
---                   assist set is in the engine), "unavailable" (the engine value cannot be read
---                   or set, or the watch is disabled)
+--   assist          "idle" (armed, waits for a save request), "set" (set the engine from
+--                   assistFrom to assistMinutes until the next save is seen, following the option
+--                   while the engine keeps that value), "reverted" (set, then someone put the engine
+--                   back to 0), "external" (set, then someone put another value in), both only
+--                   while the option stays on; "restored" (option turned 0, assistFrom put back),
+--                   "off" (option is 0 and nothing the assist set is in the engine), "unavailable"
+--                   (the engine value cannot be read or set, or the watch is disabled)
+--   assistCount     the world saves the assist asked for this uptime (nil if none)
 --   engineMinutes   the engine's SaveWorldEveryMinutes at the last reading or write (nil if unreadable)
 local function worldStatus(now)
     local state, reason = worldGate(now)
@@ -919,7 +955,7 @@ local function worldStatus(now)
         sinceSaveMs = world.lastSaveAt and now - world.lastSaveAt or nil,
         expected = saveExpected(now),
         stallMaxMs = world.stallMax,
-        assist = world.assist, assistFrom = world.assistFrom, assistMinutes = world.assistTo,
+        assist = world.assist, assistFrom = world.assistFrom, assistMinutes = world.assistTo, assistCount = world.assistCount,
         engineMinutes = world.engine, lag = companionLags() or nil,
     }
 end
@@ -1128,8 +1164,6 @@ function S.onServerStarted()
         local ok, err = pcall(S.Merge.onStarted)
         if not ok then EC.log("identity start pass failed: " .. tostring(err)) end
     end
-    -- seqs issued by start-up itself are not economy use for the save assist
-    world.startSeq = md.meta.seq
     EC.log("server ready version=" .. EC.VERSION .. " schema=" .. tostring(md.schemaVersion)
         .. " epoch=" .. md.meta.epoch .. " loadedSeq=" .. tostring(md.meta.loadedSeq)
         .. " remoteReadOnly=" .. tostring(EC.sandbox("RemoteReadOnly", true)))
