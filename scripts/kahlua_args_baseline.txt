@@ -26,7 +26,7 @@
 2	client/MinidoracatEconomy/ECAdminPanel.lua|addReaderLine|3~5|numText
 1	client/MinidoracatEconomy/ECAdminPanel.lua|addReaderLine|3~5|sizeText
 4	client/MinidoracatEconomy/ECAdminPanel.lua|addReaderLine|3~5|tr
-28	client/MinidoracatEconomy/ECAdminPanel.lua|addReaderLine|4<5
+27	client/MinidoracatEconomy/ECAdminPanel.lua|addReaderLine|4<5
 22	client/MinidoracatEconomy/ECAdminPanel.lua|addTarget|4<5
 1	client/MinidoracatEconomy/ECAdminPanel.lua|capRow|2~3|numText
 2	client/MinidoracatEconomy/ECAdminPanel.lua|cardHero|2<4
@@ -171,7 +171,6 @@
 1	server/MinidoracatEconomy/ECRecovery.lua|heldCount|1<2
 1	server/MinidoracatEconomy/ECRecovery.lua|matchUnit|2<3
 1	server/MinidoracatEconomy/ECSeasons.lua|publish|2<5
-1	server/MinidoracatEconomy/ECServer.lua|pollDurable|0<1
 1	server/MinidoracatEconomy/ECShop.lua|reloadWith|2<3
 3	server/MinidoracatEconomy/ECStats.lua|census|1<2
 4	server/MinidoracatEconomy/ECTradeRadioRelay.lua|setState|2<3
