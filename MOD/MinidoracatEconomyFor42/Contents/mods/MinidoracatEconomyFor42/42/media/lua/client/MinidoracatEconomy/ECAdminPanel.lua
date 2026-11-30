@@ -3851,7 +3851,12 @@ function Admin:refreshSystemReader()
     addReaderHead(rows, tr("Admin_Sys_Sec_Storage"), saved and "positive" or "warn",
         tr("Admin_Sys_LoadedSeqNote") .. "\n" .. tr("Admin_Sys_SizeNote"))
     addReaderLine(rows, tr("Admin_Sys_Seq"), amountText(sys.seq or 0))
-    addReaderLine(rows, tr("Admin_Sys_Durable"), durable ~= nil and durable.seq ~= nil and amountText(durable.seq) or tr("Admin_Sys_DurableNone"), (not saved) and "warn" or nil)
+    -- the companion's watermark: left out while the world file confirms on its own (no marker in
+    -- sight), where "none yet" would read as nothing being confirmed; the source row says who does
+    if not (durable ~= nil and durable.seq == nil and type(durable.world) == "table"
+            and durable.world.state == "active" and durable.world.reason == nil) then
+        addReaderLine(rows, tr("Admin_Sys_Durable"), durable ~= nil and durable.seq ~= nil and amountText(durable.seq) or tr("Admin_Sys_DurableNone"), (not saved) and "warn" or nil)
+    end
     local receipts = type(sys.recovery) == "table" and sys.recovery or EMPTY_ROW
     for _, row in ipairs(C.AdminRecovery.worldSaveLines(durable and durable.world, receipts.count, receipts.max)) do
         addReaderLine(rows, row.label, row.value, row.token, nil)
