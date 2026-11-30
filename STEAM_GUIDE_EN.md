@@ -252,8 +252,8 @@ A server option.
 [olist]
 [*] [b]Enable the mods[/b]: MinidoracatUIFor42 and MinidoracatEconomyFor42, UI Library first (Workshop IDs 3789836701 / 3801482125). UI Library needs API rev 11 or later; with an older one the economy interface won't open.
 [*] [b]Same versions[/b]: keep server and all clients on the same versions; fully restart both after each update.
-[*] [b]World saves[/b]: set a suitable world save interval and always shut down normally.
-[*] [b]companion[/b]: deploy it on the server host (see "World saves and companion") so item transfers settle and player identities import automatically.
+[*] [b]World saves[/b]: set a suitable world save interval and always shut down normally; with an interval of 0, this mod's World save assist sets one for the current run (see "World saves and companion").
+[*] [b]companion (recommended)[/b]: deploy it on the server host for more reliable save confirmation, paid slots without waiting for a restart, and automatic player identity import. Item transfers still get confirmed without it.
 [*] [b]Recommended: JavaPatch[/b]: dedicated servers should also install [url=https://github.com/Minidoracat/MinidoracatJavaPatchFor42]MinidoracatJavaPatchFor42[/url], which strengthens server-side validation of item data; see its README for installation.
 [*] [b]Review settings[/b]: in game, press Admin in the Economy Center to open [b]Economy Administration[/b] (it opens on Overview) and review each Settings tab and the authorized roles.
 [/olist]
@@ -486,16 +486,32 @@ Three separate role lists, picked from the server's native roles, custom roles i
 === ⚙️ World saves and companion
 [h3]World saves[/h3]
 [list]
-[*] [b]Transfers settle on the world save[/b]: with a save interval of 0 there are no regular world saves, and player saves do not replace them.
-[*] [b]Server settings untouched[/b]: this mod never changes server settings by itself or forces extra saves; back up and restore with your host's tools.
+[*] [b]Transfers settle on the world save[/b]: selling to the shop, listings, auctions, deliveries and paying with items on a buy order all wait for a world save. Player saves do not replace it.
+[*] [b]Two ways to confirm[/b]: with companion, it confirms. Without it, the mod checks when the world save file was last written every 15 seconds; one complete world save confirms the transfers finished before the previous check. No restart, and players do not need to log in again.
+[*] [b]Limit[/b]: each player can have up to 64 unconfirmed item transfers; confirmed ones free up the room.
+[*] [b]Item transfers only[/b]: paid slots of other mods (except ones that work as soon as you pay), mailbox delivery confirmation and taking back old copies after a crash still need companion or a server restart.
+[/list]
+[h3]World save assist[/h3]
+[list]
+[*] [b]What it does[/b]: sandbox option "World save assist (minutes)", default 10, 0 = never step in. When the server option SaveWorldEveryMinutes is 0, the economy is in use and no world save was seen for that many minutes, the mod sets SaveWorldEveryMinutes to this value for the current run; the server then saves the [b]whole world[/b] at that interval.
+[*] [b]Servers that already save are left alone[/b]: SaveWorldEveryMinutes above 0, or a scheduled save command.
+[*] [b]Once per run[/b]: setting the option to 0 puts the original value back, another number of minutes is followed; if someone sets it back to 0, the admin panel only shows it and the mod does not change it again.
+[*] [b]Written to the settings file[/b]: once the mod has set it, any later change of a server option writes this value into the server settings file.
+[*] [b]Saves pause the server[/b]: saving the whole world stalls the server briefly. When Longest save stall in the admin panel reaches 600 ms, raise the minutes, or set 0 and schedule saves yourself.
+[*] [b]Where to look[/b]: Saves and storage on the System page of Economy Administration shows who confirms saves and why, world saves this run and the last one, the longest save stall, the assist state, SaveWorldEveryMinutes, and transfer receipts against their limit.
+[/list]
+[h3]Limits without companion[/h3]
+[list]
+[*] [b]File time only[/b]: confirmation looks only at when the world save file was written, not at its content. While the server runs, do not overwrite or restore the world save from outside, do not run two server processes on the same save folder (once detected, confirmation stays off until restart), keep the save on a local disk, and shut down with quit.
+[*] [b]Worst case[/b]: after one of those and then a crash, items transferred in that time may need an admin to give them back from the recovery records.
+[*] [b]Used companion before[/b]: while its confirmation file (Lua/MinidoracatEconomy/durable.json) is still there, the world save time takes over only after 2 world saves and 10 minutes; delete that file after stopping companion to skip the wait.
 [/list]
 [h3]companion[/h3]
 [list]
 [*] [b]What it is[/b]: a Node 24 tool shipped with the source; it [b]does not run with a Workshop subscription[/b]. Deploy it on the server host.
-[*] [b]Save confirmation[/b]: it reports stable world saves as "save confirmation", which item transfers need to settle.
+[*] [b]Save confirmation[/b]: it reads the content of the world save, which is more reliable than the file time; once it has confirmed this run, the file time is no longer used. Paid slots also need it (or a restart) to start.
 [*] [b]Identity import[/b]: it exports the server whitelist to the economy so player identities import automatically.
-[*] [b]Deploy and update together[/b]: run it for normal operation, and update it whenever you update this mod.
-[*] [b]Without it[/b]: item transfers (selling to the shop, listings, auctions, deliveries, paying with items on a buy order) are only confirmed when the server restarts. Once a player has 64 of them in one server session, new item transfers pause until the next restart.
+[*] [b]Update together[/b]: if you run it, update it whenever you update this mod.
 [/list]
 [h3]Deploying[/h3]
 [olist]
@@ -551,7 +567,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [*] [b]Not every modded item can be traded[/b]: listing needs the server whitelist plus supported item types and state checks.
 [*] [b]Protection has limits[/b]: map ATMs are not protected from fire, explosions or removal by other mods, and removed ATMs are not put back; registered vanilla cabinets can still burn.
 [*] [b]Radio voice[/b]: not private chat; general chat relay and the various distance cases are not fully tested yet.
-[*] [b]No backup feature[/b]: this mod never changes server settings by itself or forces extra saves; back up with your host's tools.
+[*] [b]No backup feature[/b]: apart from World save assist, this mod never changes server settings or forces extra saves; back up with your host's tools.
 [*] [b]Can't be removed from a world that has used it[/b]: every player would be unable to load the world; this is vanilla B42 behavior, see the FAQ "Server owners: can I remove this mod from a world that has used it?".
 [*] [b]Freeze time[/b]: after a crash rollback, freeze time since the last save can be undercounted.
 [/list]
@@ -632,8 +648,8 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [/list]
 [h3]Server owners: players see "These items cannot be transferred" and items cannot move?[/h3]
 [list]
-[*] Usually companion is not running or no world save has happened yet (see "World saves and companion").
-[*] Start it, wait for a normal save and check Needs attention on Overview or the System page.
+[*] Usually the world was not saved yet. If the server never saves on a timer, turn on World save assist (sandbox) or set SaveWorldEveryMinutes; no restart needed.
+[*] Details: Saves and storage on the System page.
 [/list]
 [h3]Server owners: a player sees "Identity not verified"?[/h3]
 [list]
