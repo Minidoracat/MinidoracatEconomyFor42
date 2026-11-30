@@ -138,13 +138,14 @@ function W.worldSaveExpected(world)
 end
 
 -- Whether anything confirms transfers right now: a companion marker of this uptime the world file
--- has not replaced, or the world-file source in use (or waiting out its grace) on a server whose
--- world saves come. The overview's "no save confirmation" item and the system page's storage
--- heading ask this.
+-- has not replaced (world.lag: it has and the companion has not caught up, which a watch disabled
+-- since no longer shows in its state), or the world-file source in use (or waiting out its grace)
+-- on a server whose world saves come. The overview's "no save confirmation" item and the system
+-- page's storage heading ask this.
 function W.saveCovered(durable)
     if type(durable) ~= "table" then return false end
     local world = type(durable.world) == "table" and durable.world or nil
-    if durable.seq ~= nil and not (world ~= nil and world.state == "active") then return true end
+    if durable.seq ~= nil and not (world ~= nil and (world.state == "active" or world.lag == true)) then return true end
     return world ~= nil and (world.state == "active" or world.state == "waiting") and W.worldSaveExpected(world)
 end
 

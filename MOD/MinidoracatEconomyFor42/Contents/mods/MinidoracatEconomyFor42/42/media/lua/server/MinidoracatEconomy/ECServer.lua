@@ -466,10 +466,11 @@ local function readDurableText()
     return text
 end
 
--- Reads the marker at most once per S.DURABLE_POLL_MS; `force` skips the throttle (used once at
--- start). A marker that fails any check is discarded and the watermark already confirmed during
--- this uptime stays exactly as it was: the worst a truncated, foreign or stale file can do is stop
--- the watermark from advancing. The tick calls this directly: it needs no status table built.
+-- Reads the marker at most once per S.DURABLE_POLL_MS; `force` skips the throttle (once at start,
+-- and before the world file stands in for it). A marker that fails any check is discarded and the
+-- watermark already confirmed during this uptime stays exactly as it was: the worst a truncated,
+-- foreign or stale file can do is stop the watermark from advancing. The tick calls this directly:
+-- it needs no status table built.
 local function readDurable(force)
     if md == nil then return end
     local now = EC.now()
@@ -590,7 +591,8 @@ local function saveTrusted()
     return seen and "ok" or "skip"
 end
 
--- One reading. Invalid (no .bin, an unparsable stamp, a failed call): nothing changes. Valid:
+-- One reading. Invalid (no .bin, an unparsable stamp, a failed call, a tmp probe that answered
+-- neither true nor false: a Java error inside it comes back as no value): nothing changes. Valid:
 -- a later minute without a tmp is a save seen, and confirms the seq of the previous reading;
 -- every valid reading then becomes the new base. A tmp (a save failed or still being copied)
 -- confirms nothing, an earlier minute (the clock went back, e.g. a daylight-saving fall-back)
@@ -607,9 +609,9 @@ local function observeWorldSave(now, gap)
     local okB, bin = pcall(checkSaveFileExists, S.WORLD_SAVE_FILE)
     local okS, stamp = pcall(getLastPlayedDate, world.rel)
     local okT, tmp = pcall(checkSaveFileExists, S.WORLD_SAVE_TMP)
-    local minute = okB and bin == true and okS and okT and stampMinute(stamp) or nil
+    local minute = okB and bin == true and okS and okT and type(tmp) == "boolean" and stampMinute(stamp) or nil
     if minute == nil then return end
-    world.sound = tmp ~= true
+    world.sound = not tmp
     local base = world.baseMin
     if base ~= nil and tmp ~= true and minute > base then
         world.saves = world.saves + 1
@@ -656,7 +658,7 @@ local function settleLag()
     if world.lagSeq == nil or durableSeq == nil or durableSeq < world.lagSeq then return end
     if world.lagOn then
         EC.log("world save watch: the companion marker reached seq " .. tostring(durableSeq) .. " and confirms transfers again")
-        emitEvent("worldSave.companion", { action = "back", seq = durableSeq })
+        emitEvent("worldSave.companion", { action = "back", companionSeq = durableSeq })
     end
     if world.seq ~= nil and world.seq > durableSeq then
         world.lagSeq, world.lagAt, world.lagSaves, world.lagOn = world.seq, world.seqAt, world.seqSaves, nil
@@ -821,8 +823,8 @@ end
 -- Throttled by S.WORLD_POLL_MS on its own; every call (every tick) also measures the tick gap.
 -- Observing always runs, companion or not; the weak watermark only takes what was confirmed while
 -- the source is believed, so a source that becomes believed later (the companion grace over, the
--- marker found missing, an accepted companion falling behind) moves it at the next poll without
--- waiting for another save.
+-- marker found missing, an accepted companion falling behind) moves it at the next sound reading
+-- (the .bin seen, no tmp beside it) without waiting for another save.
 function S.pollWorldSave()
     if md == nil then return end
     local now = EC.now()
@@ -834,17 +836,20 @@ function S.pollWorldSave()
     local gap = world.gapMax
     world.gapMax = 0
     settleLag()
-    observeWorldSave(now, gap)
     -- the stand-in starts here, once per point, on a marker read again: the throttled read may be
-    -- S.DURABLE_POLL_MS old and the companion may have reached the point since
+    -- S.DURABLE_POLL_MS old and the companion may have reached the point since. A lag already due
+    -- is read and settled before this poll's own save is counted: counted first, the save would
+    -- go to the point the companion did reach and replace the newer one it has not
+    local read = lagDue(now)
+    if read then readDurable(true); settleLag() end
+    observeWorldSave(now, gap)
     if lagDue(now) then
-        readDurable(true)
-        settleLag()
+        if not read then readDurable(true); settleLag() end
         if lagDue(now) then
             world.lagOn = true
             EC.log("world save watch: the companion marker stays at seq " .. tostring(durableSeq) .. ", behind seq "
                 .. tostring(world.lagSeq) .. " the world file confirmed: transfers clear on world saves until it catches up")
-            emitEvent("worldSave.companion", { action = "behind", seq = durableSeq, worldSeq = world.lagSeq })
+            emitEvent("worldSave.companion", { action = "behind", companionSeq = durableSeq, worldSeq = world.lagSeq })
         end
     end
     -- nothing new is confirmed on a reading that could not see the .bin or saw a tmp beside it:
@@ -895,6 +900,8 @@ end
 --   seq             the weak watermark behind S.worldSaved (nil until a believed save confirmed one)
 --   saves           world saves seen this uptime; sinceSaveMs: since the last one (nil if none)
 --   expected        saveExpected above
+--   lag             true while the world file stands in and the companion has not caught up, kept
+--                   once the watch is disabled (state no longer says it): nothing confirms then
 --   stallMaxMs      the longest tick gap of the poll windows a save was seen in (nil if none): an
 --                   estimate of the stall a save causes, which something else may have caused
 --   assist          "idle" (not stepped in), "set" (set the engine from assistFrom to
@@ -913,7 +920,7 @@ local function worldStatus(now)
         expected = saveExpected(now),
         stallMaxMs = world.stallMax,
         assist = world.assist, assistFrom = world.assistFrom, assistMinutes = world.assistTo,
-        engineMinutes = world.engine,
+        engineMinutes = world.engine, lag = companionLags() or nil,
     }
 end
 

@@ -1266,6 +1266,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 15   -- +15: a newer start is told b
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: an engine timer whose saves the watch never sees stops counting as saving (WA-24); WA-15 now reads the assist as off once the option is 0 after an undone value
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: a companion accepted this uptime that falls behind the world saves (scenario 44d CL-1..8: not replaced after one save or inside the grace, replaced after two saves and the grace without a new save, the source again once it catches up, never replaced when late but inside the grace each time, never by a disabled watch, a marker gone follows the same rule, stuck transfers clear online, the strong verdicts unchanged); the refusal follows the world-file source then (CL-9)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 8    -- +8: review of the stand-in (scenario 44d CL-10..16: nothing new confirmed on a reading with a tmp or no .bin, the marker read again before the stand-in starts, a companion that reached only an older point keeps the newer point's own time and saves (after the saves, and in the poll that sees one), a clock set back ends no stand-in, an unreadable marker is not a removed one, a clock set back does not stop the marker reads); what the overview and the system page call a confirmed save (CL-17)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: second review of the stand-in (scenario 44d CL-10 x2, was x1: no .bin and a tmp each right after a sound reading; CL-18: an older point found only by the read before the stand-in is settled before the poll's own save; CL-19: a tmp probe that answers nothing is no reading; CL-20: the stand-in's events keep their own seq; CL-21: a stand-in the companion has not ended is still reported once the watch is disabled); CL-11 now reads the stale marker inside the read throttle, CL-15 names both marker states, CL-17 covers the disabled watch
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -8951,23 +8952,24 @@ io.write("scenario 44d: the transfer side on the world save watermark\n")
             "CL-7: transfers stuck at the pending bound behind a stopped companion clear online once the world file stands in, and selling works again")
     end)()
     ;(function()
-        local s = fresh()
-        local epoch = S.modData().meta.epoch
-        confirmStrong()
-        assert(sell(s).ok)
-        local a = S.modData().meta.seq
-        confirmWeak(); confirmWeak()
-        saveFilesFake[S.WORLD_SAVE_TMP] = true      -- a later save left its tmp beside the .bin
-        nowMs = nowMs + S.COMPANION_GRACE_MS; poll()
-        local tmpHeld = W().state == "active" and not S.worldSaved(epoch, a)
-        saveFilesFake[S.WORLD_SAVE_TMP] = nil
-        saveFilesFake[S.WORLD_SAVE_FILE] = nil      -- the .bin cannot be seen
-        poll()
-        local goneHeld = W().state == "active" and not S.worldSaved(epoch, a)
-        saveFilesFake[S.WORLD_SAVE_FILE] = true
-        poll()
-        check(tmpHeld and goneHeld and S.worldSaved(epoch, a) and W().reason == "companion_stale",
-            "CL-10: the stand-in confirms nothing new on a reading that saw a tmp or no .bin; the next sound reading does, no new save needed")
+        -- the poll that decides reads no .bin, or a tmp beside it, right after a sound reading
+        local function held(name, during, after)
+            local s = fresh()
+            local epoch = S.modData().meta.epoch
+            confirmStrong()
+            assert(sell(s).ok)
+            local a = S.modData().meta.seq
+            confirmWeak(); confirmWeak()
+            saveFilesFake[name] = during
+            nowMs = nowMs + S.COMPANION_GRACE_MS; poll()
+            local kept = W().state == "active" and not S.worldSaved(epoch, a)
+            saveFilesFake[name] = after
+            poll()
+            return kept and S.worldSaved(epoch, a) and W().reason == "companion_stale"
+        end
+        check(held(S.WORLD_SAVE_FILE, nil, true),
+            "CL-10: the stand-in confirms nothing new on a reading that cannot see the .bin, whatever the reading before saw; the next sound reading does, no new save needed")
+        check(held(S.WORLD_SAVE_TMP, true, nil), "CL-10: the same on a reading that saw a tmp beside the .bin")
     end)()
     ;(function()
         local s = fresh()
@@ -8976,13 +8978,16 @@ io.write("scenario 44d: the transfer side on the world save watermark\n")
         assert(sell(s).ok)
         local a = S.modData().meta.seq
         confirmWeak(); confirmWeak()
-        -- the companion wrote the point inside the grace; the throttled read has not seen the file since
+        -- the stale marker is read shortly before the grace ends, the companion then writes the point,
+        -- and the poll that decides comes inside the read throttle (S.DURABLE_POLL_MS) of that read
+        nowMs = nowMs + S.COMPANION_GRACE_MS - 60000
+        local stale = S.pollDurable(true).seq < a
         local meta = S.modData().meta
         files[S.DURABLE_FILE] = { lines = { EC.jsonEncode({ realmId = meta.realmId, epoch = meta.epoch, seq = meta.seq, ts = nowMs }) } }
-        nowMs = nowMs + S.COMPANION_GRACE_MS; poll()
-        check(W().state == "companion" and W().reason == nil and W().seq == nil and not S.worldSaved(epoch, a)
+        poll(); poll(); poll()
+        check(stale and W().state == "companion" and W().reason == nil and W().seq == nil and not S.worldSaved(epoch, a)
             and S.durableStatus().seq == meta.seq,
-            "CL-11: the marker is read again before the world file stands in, so a companion that wrote the point in time is not replaced")
+            "CL-11: the marker is read again before the world file stands in, past the read throttle, so a companion that wrote the point in time is not replaced")
     end)()
     ;(function()
         local s = fresh()
@@ -9046,10 +9051,14 @@ io.write("scenario 44d: the transfer side on the world save watermark\n")
         nowMs = nowMs + S.COMPANION_GRACE_MS; poll()
         local stale = W().reason == "companion_stale"
         files[S.DURABLE_FILE] = { lines = { "{" } }
-        local broken = S.pollDurable(true).status ~= "confirmed" and W().state == "active" and W().reason == "companion_stale"
+        local broken = S.pollDurable(true).status == "malformed" and W().state == "active" and W().reason == "companion_stale"
+        local reader = getFileReader
+        getFileReader = function(path, create) if path == S.DURABLE_FILE then return nil end; return reader(path, create) end
+        local unreadable = S.pollDurable(true).status == "unreadable" and W().state == "active" and W().reason == "companion_stale"
+        getFileReader = reader
         files[S.DURABLE_FILE] = nil
-        check(stale and broken and S.pollDurable(true).status == "missing" and W().state == "active" and W().reason == nil,
-            "CL-15: a marker that cannot be read is still called stale; a removed one stops being called stale at its next read, no new save needed")
+        check(stale and broken and unreadable and S.pollDurable(true).status == "missing" and W().state == "active" and W().reason == nil,
+            "CL-15: a marker that is broken or cannot be read is still called stale; a removed one stops being called stale at its next read, no new save needed")
     end)()
     ;(function()
         local s = fresh()
@@ -9062,6 +9071,81 @@ io.write("scenario 44d: the transfer side on the world save watermark\n")
         local read = S.durableStatus().seq == meta.seq
         nowMs = nowMs + 1800000
         check(read, "CL-16: a clock set back does not stop the marker from being read")
+    end)()
+    ;(function()
+        local s = fresh()
+        local epoch = S.modData().meta.epoch
+        confirmStrong()
+        assert(sell(s).ok)
+        local a = S.modData().meta.seq
+        confirmWeak()                               -- save 1 confirms a
+        assert(sell(s).ok)
+        confirmWeak()                               -- save 2 confirms b
+        assert(sell(s).ok)
+        local c = S.modData().meta.seq
+        poll()                                      -- the reading before save 3
+        -- the companion wrote the older point; the server has not read it when that point's grace ends
+        local meta = S.modData().meta
+        files[S.DURABLE_FILE] = { lines = { EC.jsonEncode({ realmId = meta.realmId, epoch = meta.epoch, seq = a, ts = nowMs }) } }
+        nowMs = nowMs + S.COMPANION_GRACE_MS
+        saveNow()                                   -- save 3, in the poll that reads the marker again
+        check(S.durableStatus().seq == a and W().state == "active" and W().reason == "companion_stale" and S.worldSaved(epoch, c),
+            "CL-18: an older point the read before the stand-in finds reached is settled before the poll's own save is counted: save 3 is the second one of point b")
+    end)()
+    ;(function()
+        local s = fresh()
+        local epoch = S.modData().meta.epoch
+        S.pollDurable(true)                         -- no marker file: the world file confirms at once
+        assert(sell(s).ok)
+        local a = S.modData().meta.seq
+        poll()                                      -- the reading a save confirms
+        local probe = checkSaveFileExists
+        checkSaveFileExists = function(name) if name == S.WORLD_SAVE_TMP then return nil end; return probe(name) end
+        saveNow()
+        checkSaveFileExists = probe
+        local unread = W().saves == 0 and not S.worldSaved(epoch, a)
+        poll()
+        check(unread and W().saves == 1 and S.worldSaved(epoch, a),
+            "CL-19: a tmp probe that answers nothing is no reading: the save counts once a probe answers that no tmp is there")
+    end)()
+    ;(function()
+        local s = fresh()
+        confirmStrong()
+        local d = S.durableStatus().seq
+        assert(sell(s).ok)
+        confirmWeak(); confirmWeak()
+        local emit, seen = S.Export.emit, {}
+        S.Export.emit = function(kind, fields)
+            local rec = emit(kind, fields)
+            if kind == "worldSave.companion" then seen[#seen + 1] = rec end
+            return rec
+        end
+        nowMs = nowMs + S.COMPANION_GRACE_MS; poll()
+        local at = S.modData().meta.seq
+        assert(sell(s).ok)
+        local caught = marker(at) == "confirmed"
+        poll()
+        S.Export.emit = emit
+        local behind, back = seen[1] or {}, seen[2] or {}
+        check(caught and #seen == 2 and behind.action == "behind" and behind.seq == at and behind.companionSeq == d
+            and back.action == "back" and back.seq == S.modData().meta.seq and back.companionSeq == at,
+            "CL-20: the stand-in's start and end events carry the companion's seq beside their own, which stays the ledger's")
+    end)()
+    ;(function()
+        local s = fresh()
+        confirmStrong()
+        assert(sell(s).ok)
+        confirmWeak(); confirmWeak()
+        nowMs = nowMs + S.COMPANION_GRACE_MS; poll()
+        local on = W().state == "active" and W().lag == true
+        local real = modDataStore[EC.MODDATA_KEY]
+        modDataStore[EC.MODDATA_KEY] = {}
+        saveNow()                                   -- the watch stops for the uptime
+        modDataStore[EC.MODDATA_KEY] = real
+        local stopped = W().state == "disabled" and W().lag == true
+        local caught = marker(S.modData().meta.seq) == "confirmed"
+        check(on and stopped and caught and W().state == "disabled" and W().lag == nil,
+            "CL-21: a stand-in the companion has not ended is still reported once the watch is disabled, until the companion catches up")
     end)()
     listening = false
 
@@ -23598,6 +23682,7 @@ end
     local function covered(seq, w) return W.saveCovered ~= nil and W.saveCovered({ seq = seq, status = "confirmed", world = w }) end
     check(okW and covered(5, world("companion", false, "off")) == true
         and covered(5, world("disabled", false, "off", "newer_epoch")) == true
+        and covered(5, { state = "disabled", reason = "newer_epoch", expected = false, assist = "off", lag = true }) == false
         and covered(5, world("active", true, "set", "companion_stale")) == true
         and covered(5, world("active", false, "off", "companion_stale")) == false
         and covered(5, world("active", false, "off")) == false
