@@ -162,9 +162,12 @@ local function recoveryError(detail, recovery)
     -- Which save frees a transfer waiting on one. A companion marker of this uptime, or the
     -- world-file source (active, or waiting out its grace) on a server whose world saves come,
     -- clears it with the next save. That source on a server that never saves the world waits for
-    -- the host to turn saving on, which needs no restart; a disabled source only clears at a
-    -- restart. A status from an older server without `world`: no marker ever ("missing") means a
-    -- restart. A unit still in an unfinished transfer clears at login, so it keeps its own step.
+    -- the host to turn saving on, which needs no restart: the option when the assist never stepped
+    -- in or put the original value back, the engine value (or the option off and on again) when
+    -- someone changed what the assist set, since the assist leaves that alone. A disabled source
+    -- only clears at a restart. A status from an older server without `world`: no marker ever
+    -- ("missing") means a restart. A unit still in an unfinished transfer clears at login, so it
+    -- keeps its own step.
     local step = detail.action
     if step == "wait_save" and detail.reason ~= "unit_in_pending_operation" and type(recovery) == "table"
         and recovery.durableSource ~= "companion" then
@@ -174,7 +177,7 @@ local function recoveryError(detail, recovery)
         elseif world.state == "disabled" then
             step = "wait_restart"
         elseif (world.state == "active" or world.state == "waiting") and not W.worldSaveExpected(world) then
-            step = "wait_world_save"
+            step = (world.assist == "reverted" or world.assist == "external") and "wait_engine_save" or "wait_world_save"
         end
     end
     local action = type(step) == "string" and getTextOrNull(T .. "Recovery_Next_" .. step)

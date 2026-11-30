@@ -2326,9 +2326,10 @@ end
 -- the evidence is only cleared by M.reconcile. Waiting for the next login would keep a player
 -- who stays online at the pending and receipt bounds, so every time a watermark moves the online
 -- logins that may have something to settle are queued and reconciled one per tick, the same pass
--- a login runs. The listener is told of moves the world-file source may not be believed for;
--- the pass itself asks R.transferVerdict, so a needless pass changes nothing.
-local watermarkQueue, watermarkSet, watermarkAt = {}, {}, 1
+-- a login runs. The pass itself asks R.transferVerdict, so a needless pass changes nothing.
+-- A queue with explicit head and tail: once its head is taken the table has a hole at the front,
+-- and Kahlua's length of such a table is 0 (KahluaTableImpl.len), so `#` is never used on it.
+local watermarkQueue, watermarkSet, watermarkHead, watermarkTail = {}, {}, 1, 0
 
 -- A dead object is skipped: until the next character exists its pending records are in
 -- carryOver, and a pass on the corpse would read them as gone.
@@ -2341,24 +2342,21 @@ local function queueOnline()
     S.forEachOnline(function(player)
         local login = S.login(player)
         if login == nil or watermarkSet[login] or isDead(player) or not R.session(player).reconciled then return end
-        local due = false
-        for _, receipt in ipairs(R.ownerReceipts(login)) do
-            if not receipt.closed then due = true; break end
-        end
         -- (the player's own table only decides whether a pass is worth running, never its outcome)
-        if not due and EC.countKeys(R.playerData(player).pendingOuts) == 0 then return end
+        if R.openReceiptCount(login) == 0 and EC.countKeys(R.playerData(player).pendingOuts) == 0 then return end
         watermarkSet[login] = true
-        watermarkQueue[#watermarkQueue + 1] = login
+        watermarkTail = watermarkTail + 1
+        watermarkQueue[watermarkTail] = login
     end)
 end
 S.onWatermark(queueOnline)
 
 local function drainWatermark()
-    local login = watermarkQueue[watermarkAt]
-    if login == nil then return end
-    watermarkQueue[watermarkAt], watermarkSet[login] = nil, nil
-    watermarkAt = watermarkAt + 1
-    if watermarkQueue[watermarkAt] == nil then watermarkQueue, watermarkAt = {}, 1 end
+    if watermarkHead > watermarkTail then return end
+    local login = watermarkQueue[watermarkHead]
+    watermarkQueue[watermarkHead], watermarkSet[login] = nil, nil
+    watermarkHead = watermarkHead + 1
+    if watermarkHead > watermarkTail then watermarkQueue, watermarkSet, watermarkHead, watermarkTail = {}, {}, 1, 0 end
     local player = S.onlineLogin(login)
     if player == nil or isDead(player) or not R.session(player).reconciled then return end
     local ok, err = pcall(M.reconcile, player)

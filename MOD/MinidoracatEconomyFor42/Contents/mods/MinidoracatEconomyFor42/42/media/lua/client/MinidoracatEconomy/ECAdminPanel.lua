@@ -2667,6 +2667,12 @@ function Admin:rebuildAttention()
         if durable.seq == nil and durable.status ~= nil and durable.status ~= "idle" and not worldCovers(durable) then
             add("warn", tr("Admin_Ov_Durable"), tr("Admin_Ov_DurableDetail"), "System")
         end
+        -- a companion marker never accepted this uptime, past the grace: transfers clear on world
+        -- saves, while delivery stamps, old copies and paid entitlements still wait on the marker
+        local world = type(durable.world) == "table" and durable.world or EMPTY_ROW
+        if world.reason == "companion_stale" then
+            add("warn", tr("Admin_Ov_CompanionStale"), tr("Admin_Ov_CompanionStaleDetail"), "System")
+        end
         local gaps = type(sys.ledgerGaps) == "table" and #sys.ledgerGaps or 0
         if gaps > 0 then
             add("warn", getText(T .. "Admin_Ov_LedgerGaps", numText(gaps)), tr("Admin_Ov_LedgerGapsDetail"), "System")

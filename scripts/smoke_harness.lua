@@ -1255,6 +1255,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: wrapText keeps a hard li
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 24   -- +24: world save watch without a companion (scenario 44b WS-1..16: base, previous-reading seq only, same minute, tmp, invalid readings, clock back, stall, ModData root, restart, epochs.json, path, marker grace, companion; verdicts untouched) and the world save assist (scenario 44c WA-1..8)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 16   -- +16: the transfer side on the world save watermark (scenario 44d WW-1..16: pending bound released by the receipt not the record, insurance, stamps and old copies untouched, closure age and coverage before a drop, online pass without relogin, replay and replay hold, capacity rounds on either watermark, refusal with nothing dropped, one login per tick, no pass on a corpse, entitlements unchanged)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 14   -- +14: what frees a transfer waiting on a save, by the world save status (TX-1f x9, was x2: companion, an older server without it, engine timer, assist armed, saves seen, never saved, assist undone, source disabled, unit in an unfinished transfer); the save confirmation rows of the admin pages (RW-6..8); the assist follows the option it set (scenario 44c-2 WA-9..10); admin.system and the reconciliation overview carry the world save status and receipts (scenario 51b WR-1..2)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 14   -- +14: the weak watermark once believed (WW-17: the online queue takes a login again after its turn; WW-18..21: told when the grace ends with no new save, kept when a lower companion marker is accepted, kept but frozen when a marker appears or the source is disabled; WW-22: a prefix confirmed and pruned raises no replay hold once disabled); why the source is in use or waits (WS-17: companion_stale after the grace) and the four world fields a player's status carries (WS-18); the assist lets go of a value someone else changed, starts over after the option is off, and stays out while no save can be seen (WA-11..14); TX-1f x10, was x9 (an assist someone else undid names the engine value); RW-9 (the assist left to another value)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -7942,9 +7943,9 @@ io.write("scenario 44b: world save watch without a companion\n")
     issue(); stamp("01/12/2026 09:08"); poll()
     modDataStore[EC.MODDATA_KEY] = real
     issue(); stamp("01/12/2026 09:09"); poll()
-    check(W().state == "disabled" and W().reason == "root_replaced" and W().seq == before and not S.worldSaved(epoch, before)
+    check(W().state == "disabled" and W().reason == "root_replaced" and W().seq == before and S.worldSaved(epoch, before)
         and events["worldSave.disabled"] == 1 and W().saves == saves + 2,
-        "WS-11: a replaced ModData root stops the source for the uptime; saves are still counted")
+        "WS-11: a replaced ModData root stops the watermark for the uptime, what it confirmed before stays; saves are still counted")
     nowMs = nowMs + 1000
     fire("OnServerStarted")
     local fresh = W()
@@ -7957,6 +7958,7 @@ io.write("scenario 44b: world save watch without a companion\n")
     files[S.EPOCHS_FILE] = { lines = {}, opens = 0 }
     issue(); stamp("01/12/2026 09:11"); poll()
     local skipped = W().seq == nil and W().state == "active"
+    local missingReason = W().reason == nil and S.durableStatus().status == "missing"
     files[S.EPOCHS_FILE] = own
     local s3 = S.modData().meta.seq
     stamp("01/12/2026 09:12"); poll()
@@ -7986,21 +7988,38 @@ io.write("scenario 44b: world save watch without a companion\n")
     local e3, g1 = restartWithOldMarker()
     stamp("01/12/2026 09:21"); poll()
     nowMs = nowMs + S.COMPANION_GRACE_MS
-    local oneSave = W().state == "waiting" and W().reason == "companion_grace" and W().seq == g1 and not S.worldSaved(e3, g1)
+    local oneSave = W().state == "waiting" and W().reason == "companion_grace" and W().seq == nil and not S.worldSaved(e3, g1)
     local e4, g2 = restartWithOldMarker()
     stamp("01/12/2026 09:21"); poll(); stamp("01/12/2026 09:22"); poll()
     local inGrace = W().state == "waiting" and W().saves == 2 and not S.worldSaved(e4, g2)
+    local graceReason = W().reason
     nowMs = nowMs + S.COMPANION_GRACE_MS
-    check(S.durableStatus().status == "other_epoch" and oneSave and inGrace and W().state == "active" and S.worldSaved(e4, g2),
-        "WS-15: with a marker never accepted this uptime the source waits for two saves and the grace after the first")
+    local quietUntilPolled = not S.worldSaved(e4, g2)
+    poll()
+    local staleReason = W().reason
+    check(S.durableStatus().status == "other_epoch" and oneSave and inGrace and quietUntilPolled and W().state == "active"
+        and S.worldSaved(e4, g2) and W().seq == g2 and heard[#heard] == "world:" .. tostring(g2),
+        "WS-15: with a marker never accepted this uptime the source waits for two saves and the grace after the first; the next poll then takes what they confirmed")
+    local shown = S.Recovery.status("worldwatch-nobody").world
+    local onlyFour = { state = true, engineMinutes = true, assist = true, saves = true }
+    local extra = false
+    for k in pairs(shown) do if not onlyFour[k] then extra = true end end
+    check(not extra and shown.state == "active" and shown.saves == W().saves and shown.assist == W().assist
+        and W().seq ~= nil and W().reason ~= nil and W().sinceSaveMs ~= nil,
+        "WS-18: a player's recovery status carries only the world fields the next step is chosen from; the rest stays with the admin replies")
     local m = S.modData().meta
     files[S.DURABLE_FILE] = { lines = { EC.jsonEncode({ realmId = m.realmId, epoch = m.epoch, seq = g2, ts = nowMs }) } }
     S.pollDurable(true)
     local heardCompanion = heard[#heard] == "companion:" .. tostring(g2)
     files[S.DURABLE_FILE] = nil
     S.pollDurable(true)
-    check(heardCompanion and S.durableStatus().status == "missing" and W().state == "companion" and not S.worldSaved(m.epoch, g2),
-        "WS-16: once a marker was accepted this uptime the world-file source is never believed, even after the marker goes")
+    local g3 = issue(); poll()
+    stamp("01/12/2026 09:23"); poll()
+    check(heardCompanion and S.durableStatus().status == "missing" and W().state == "companion" and S.worldSaved(m.epoch, g2)
+        and W().seq == g2 and not S.worldSaved(m.epoch, g3) and heard[#heard] == "companion:" .. tostring(g2),
+        "WS-16: once a marker was accepted this uptime the world file moves nothing, even after the marker goes; what it confirmed before stays")
+    check(missingReason and graceReason == "companion_grace" and staleReason == "companion_stale" and W().reason == nil,
+        "WS-17: no marker gives no reason; a marker never accepted reads companion_grace in the grace and companion_stale after it; an accepted one none")
     throwing = false
     S.Export.emit = emit
     saveFilesFake, lastPlayedFake = {}, {}
@@ -8060,7 +8079,7 @@ io.write("scenario 44c: world save assist\n")
     serverOptionsFake[OPT] = 30
     SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 0
     after(1)
-    check(serverOptionsFake[OPT] == 30 and serverOptionSets == 1 and W().assist == "set",
+    check(serverOptionsFake[OPT] == 30 and serverOptionSets == 1 and W().assist == "external",
         "WA-4: a value changed by someone else since is left alone when the option turns 0")
     start(5, nil); S.newId(); after(30)
     check(serverOptionsFake[OPT] == 5 and serverOptionSets == 0 and W().assist == "idle" and W().engineMinutes == 5,
@@ -8141,9 +8160,54 @@ io.write("scenario 44c-2: the save assist follows the option\n")
     serverOptionsFake[OPT] = 20
     SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 30
     after(1)
-    check(wasSet and serverOptionsFake[OPT] == 20 and serverOptionSets == 1 and W().assist == "set" and W().assistMinutes == 10
+    check(wasSet and serverOptionsFake[OPT] == 20 and serverOptionSets == 1 and W().assist == "external" and W().assistMinutes == 10
         and assists[#assists] == "set:0>10",
         "WA-10: an engine value someone else changed since is not followed when the option changes")
+    -- the assist lets go for good once it reads a value it did not write, even if that value comes back
+    wasSet = start()
+    SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 10
+    serverOptionsFake[OPT] = 20
+    after(1)
+    local letGo = W().assist == "external"
+    serverOptionsFake[OPT] = 10
+    after(1)
+    local stillGone = W().assist == "external"
+    SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 0
+    after(1)
+    local notRestored = serverOptionsFake[OPT] == 10
+    SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 30
+    after(1)
+    check(wasSet and letGo and stillGone and notRestored and serverOptionsFake[OPT] == 10 and serverOptionSets == 1
+        and W().assist == "idle",
+        "WA-11: an engine value someone else changed is let go for the uptime: not put back when it matches again and the option turns 0, nor followed after")
+    -- the option off clears what was done: on again, the assist starts over under the same conditions
+    wasSet = start()
+    SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 0
+    after(1)
+    local restored = W().assist == "restored" and serverOptionsFake[OPT] == 0 and serverOptionSets == 2
+    SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = nil
+    after(1)
+    check(wasSet and restored and serverOptionsFake[OPT] == 10 and serverOptionSets == 3 and W().assist == "set"
+        and W().assistFrom == 0 and W().assistMinutes == 10 and assists[#assists] == "set:0>10",
+        "WA-12: after a restore the option turned on again steps in again once its conditions hold")
+    wasSet = start()
+    serverOptionsFake[OPT] = 0
+    after(1); after(30)
+    local stays = W().assist == "reverted" and serverOptionsFake[OPT] == 0 and serverOptionSets == 1
+    SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 0
+    after(1)
+    local quietAtZero = W().assist == "reverted" and serverOptionSets == 1
+    SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 10
+    after(1)
+    check(wasSet and stays and quietAtZero and serverOptionsFake[OPT] == 10 and serverOptionSets == 2 and W().assist == "set",
+        "WA-13: an engine put back to 0 stays alone while the option stays on; the option off and on again starts over")
+    currentSaveDirFake = "servertest"
+    wasSet = start()
+    after(30)
+    currentSaveDirFake = "C:/fake/Zomboid/Saves/Multiplayer/servertest"
+    check(not wasSet and serverOptionsFake[OPT] == 0 and serverOptionSets == 0 and W().assist == "unavailable"
+        and W().state == "disabled" and W().reason == "path_unknown",
+        "WA-14: with the world save file not found no save can be seen, so the assist stays out")
     S.Export.emit = emit
     SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = nil
     serverOptionsFake, serverOptionSets = {}, 0
@@ -8406,6 +8470,135 @@ io.write("scenario 44d: the transfer side on the world save watermark\n")
     local ent = src.getEntitlement(user, "slot").entitlement
     check(ent.usable == 0 and ent.pendingQuantity == 1 and ent.wait ~= nil and ent.wait.code == "await_restart",
         "WW-14: a paid entitlement stays pending on world saves alone and still waits for a restart")
+
+    -- the online queue: a login taken from its head may queue again behind the others
+    ;(function()
+        local a, b = fresh({ "worldwatch-qa", "worldwatch-qb" })
+        assert(sell(a).ok and sell(b).ok)
+        confirmWeak()
+        ticks(1)
+        local aFirst = pend(a) == 0 and pend(b) == 1
+        assert(sell(a).ok)
+        confirmWeak()
+        ticks(1)
+        local bNext = pend(b) == 0 and pend(a) == 1
+        ticks(1)
+        local aAgain = pend(a) == 0
+        assert(sell(a).ok and sell(b).ok)
+        confirmWeak()
+        ticks(2)
+        check(aFirst and bNext and aAgain and pend(a) + pend(b) == 0,
+            "WW-17: a login queued again while others wait gets its turn after them, and both queue again on the next save")
+    end)()
+
+    -- the weak watermark moves only while it is believed, and what it confirmed stays confirmed
+    local worldHeard, listening = 0, true
+    S.onWatermark(function(source) if listening and source == "world" then worldHeard = worldHeard + 1 end end)
+    local function oldMarker()             -- a marker this uptime never accepts
+        local meta = S.modData().meta
+        files[S.DURABLE_FILE] = { lines = { EC.jsonEncode({ realmId = meta.realmId,
+            epoch = tostring(tonumber(meta.epoch) - 1), seq = 0, ts = nowMs }) } }
+        return S.pollDurable(true).status
+    end
+    ;(function()
+        local s = fresh()
+        local login = s:getUsername()
+        local status = oldMarker()
+        for _ = 1, 3 do assert(sell(s).ok) end
+        local before = worldHeard
+        confirmWeak(); ticks(3)
+        confirmWeak(); ticks(3)
+        local w = S.durableStatus().world
+        local waited = status == "other_epoch" and w.state == "waiting" and w.saves == 2 and w.seq == nil
+            and pend(s) == 3 and worldHeard == before
+        nowMs = nowMs + S.COMPANION_GRACE_MS
+        poll(); poll()
+        ticks(3)
+        local allSaved = #R.ownerReceipts(login) == 3
+        for _, r in ipairs(R.ownerReceipts(login)) do
+            if not S.worldSaved(r.epoch, r.seq) then allSaved = false end
+        end
+        check(waited and worldHeard == before + 1 and allSaved and pend(s) == 0 and openReceipts(login) == 0,
+            "WW-18: saves seen in the companion grace are taken at the first poll after it, told once, and an online player's pending clear without relogin")
+    end)()
+    ;(function()
+        local s = fresh()
+        local login = s:getUsername()
+        assert(sell(s).ok)
+        local id = R.ownerReceipts(login)[1].id
+        confirmWeak(); ticks(3)
+        local receipt = R.receipt(id)
+        local settled = pend(s) == 0 and receipt ~= nil and receipt.closed and receipt.replay == nil
+        local meta = S.modData().meta
+        files[S.DURABLE_FILE] = { lines = { EC.jsonEncode({ realmId = meta.realmId, epoch = meta.epoch,
+            seq = receipt.seq - 1, ts = nowMs }) } }
+        local accepted = S.pollDurable(true).status == "confirmed" and S.durableStatus().world.state == "companion"
+        M.reconcile(s)
+        proofPump(login)
+        ticks(3)
+        check(settled and accepted and S.worldSaved(receipt.epoch, receipt.seq) and R.transferVerdict(receipt) == "survived"
+            and pend(s) == 0 and R.heldRecord(login, "receipt:" .. id) == nil and M.recoveryStatus(login).held == 0,
+            "WW-19: a companion marker accepted below what world saves confirmed takes nothing back: no pending re-added, no replay hold")
+    end)()
+    ;(function()
+        local s = fresh()
+        local login = s:getUsername()
+        assert(sell(s).ok)
+        confirmWeak(); ticks(3)
+        local first = R.ownerReceipts(login)[1]
+        local mark = S.durableStatus().world.seq
+        local status = oldMarker()
+        assert(sell(s).ok)
+        local later = S.modData().meta.seq
+        confirmWeak(); ticks(3)
+        local w = S.durableStatus().world
+        check(mark ~= nil and status == "other_epoch" and w.state == "waiting" and w.seq == mark
+            and S.worldSaved(first.epoch, first.seq) and not S.worldSaved(first.epoch, later) and pend(s) == 1,
+            "WW-20: a marker that appears after world saves were believed freezes the watermark where it is")
+    end)()
+    ;(function()
+        local s = fresh()
+        local login = s:getUsername()
+        assert(sell(s).ok)
+        confirmWeak(); ticks(3)
+        local first = R.ownerReceipts(login)[1]
+        local mark = S.durableStatus().world.seq
+        local own = files[S.EPOCHS_FILE]
+        own.lines[#own.lines + 1] = EC.jsonEncode({ epoch = tostring(tonumber(S.modData().meta.epoch) + 1), loadedSeq = 0 })
+        assert(sell(s).ok)
+        local later = S.modData().meta.seq
+        confirmWeak(); confirmWeak(); ticks(3)
+        local w = S.durableStatus().world
+        check(mark ~= nil and w.state == "disabled" and w.reason == "newer_epoch" and w.seq == mark
+            and S.worldSaved(first.epoch, first.seq) and not S.worldSaved(first.epoch, later) and pend(s) == 1,
+            "WW-21: a disabled source keeps what it confirmed and confirms nothing more")
+    end)()
+    ;(function()
+        local s = fresh()
+        local login = s:getUsername()
+        for _ = 1, R.HELD_LIMIT do assert(sell(s).ok) end
+        confirmWeak(); ticks(3)
+        local pruned = pend(s) == 0 and #R.ownerReceipts(login) == R.HELD_LIMIT
+        for _, r in ipairs(R.ownerReceipts(login)) do
+            if not r.closed or r.replay ~= nil then pruned = false end
+        end
+        local heldBefore = R.heldCount(login, true)
+        local own = files[S.EPOCHS_FILE]
+        own.lines[#own.lines + 1] = EC.jsonEncode({ epoch = tostring(tonumber(S.modData().meta.epoch) + 1), loadedSeq = 0 })
+        confirmWeak()
+        local disabled = S.durableStatus().world.state == "disabled"
+        M.reconcile(s)
+        proofPump(login)
+        local replayHolds = 0
+        for _, r in ipairs(R.ownerReceipts(login)) do
+            if R.heldRecord(login, "receipt:" .. r.id) ~= nil then replayHolds = replayHolds + 1 end
+        end
+        local heldAfter = R.heldCount(login, true)
+        local again = sell(s)
+        check(pruned and disabled and replayHolds == 0 and heldAfter == heldBefore and again.ok,
+            "WW-22: receipts whose replay was dropped on world saves raise no replay hold once the source is disabled, and new work is not refused for held records")
+    end)()
+    listening = false
 
     SV.ShopBuybackEnabled, SV.ShopBuybackPerAccountDaily, SV.ShopBuybackServerDaily = saved[1], saved[2], saved[3]
     saveFilesFake, lastPlayedFake = {}, {}
@@ -22885,7 +23078,7 @@ end
     local function has(s, key) return type(s) == "string" and say(key) ~= nil and string.find(s, say(key), 1, true) ~= nil end
     local function step(s)   -- the one next step the refusal carries, nil for none or several
         local found = {}
-        for _, k in ipairs({ "wait_save", "wait_restart", "wait_world_save" }) do
+        for _, k in ipairs({ "wait_save", "wait_restart", "wait_world_save", "wait_engine_save" }) do
             if has(s, "Recovery_Next_" .. k) then found[#found + 1] = k end
         end
         return #found == 1 and found[1] or nil
@@ -22917,9 +23110,13 @@ end
     check(okW and step(never) == "wait_world_save" and has(never, "Recovery_Reason_pending_cap_unconfirmed")
         and not has(never, "Recovery_NoWatermark"),
         "TX-1f: a world never saved, the assist off: ask the host to turn saving on, no restart named")
-    check(okW and step(noCompanion(world("active", 0, "reverted", 3))) == "wait_world_save"
-        and step(noCompanion(world("waiting", 0, "restored", 0, "companion_grace"))) == "wait_world_save",
-        "TX-1f: an assist undone (engine put back to 0, or option turned 0) leaves no save coming, even after earlier saves")
+    check(okW and step(noCompanion(world("waiting", 0, "restored", 0, "companion_grace"))) == "wait_world_save"
+        and step(noCompanion(world("active", 0, "restored", 3))) == "wait_world_save",
+        "TX-1f: an assist that put the original value back (option turned 0) asks for the option again, even after earlier saves")
+    check(okW and step(noCompanion(world("active", 0, "reverted", 3))) == "wait_engine_save"
+        and step(noCompanion(world("waiting", 0, "external", 1, "companion_grace"))) == "wait_engine_save"
+        and step(noCompanion(world("active", 20, "external", 0))) == "wait_save",
+        "TX-1f: an assist someone else undid names the engine value or the option off and on; another value that saves waits for the next save")
     check(okW and step(noCompanion(world("disabled", 10, "idle", 5, "newer_epoch"))) == "wait_restart",
         "TX-1f: a disabled world-file source frees it only at a restart, whatever the engine saves")
     -- a unit left in an unfinished transfer clears at the next login, whatever confirms saves
@@ -23446,6 +23643,11 @@ check(#approvedFacts == 5 and has(approvedFacts, say("Admin_Tx_Pair", say("Admin
         and row(waiting, 5).value == say("Common_Unknown")
         and #receiptsOnly == 1 and row(receiptsOnly, 1).label == say("Admin_Sys_Receipts"),
         "RW-8: a waiting source names why, no stall reads as a dash, an unreadable engine value as unknown; without a world status only the receipts remain")
+    local external = rows({ state = "active", saves = 1, sinceSaveMs = 60000, assist = "external", assistFrom = 0,
+        assistMinutes = 10, engineMinutes = 20 })
+    check(okR and #external == 5 and row(external, 4).value == say("Admin_Sys_Assist_external") and row(external, 4).token == nil
+        and row(external, 5).value == "20",
+        "RW-9: an assist let go of a value someone else set reads as such, not flagged")
 end)()
 require, getText, getTextOrNull, EC.Client, EC.log = saved.require, saved.getText, saved.getTextOrNull, saved.client, saved.log
 ISButton, ISPanel = saved.ISButton, saved.ISPanel

@@ -2202,6 +2202,7 @@ local function recoveryReply(player, target, requestId, page, extra)
     res.requestId, res.username = requestId, target
     res.online = S.onlineLogin(target) ~= nil
     res.status = M.recoveryStatus(target)
+    res.status.world = S.durableStatus().world   -- the whole world status, kept off player replies
     res.perms = { read = true, write = A.isAdmin(player) }
     local shown, pageNo, pages, total = EC.filterPage(rows, { perPage = A.RECOVERY_PER_PAGE, page = page })
     res.records, res.page, res.pages, res.total = shown, pageNo, pages, total

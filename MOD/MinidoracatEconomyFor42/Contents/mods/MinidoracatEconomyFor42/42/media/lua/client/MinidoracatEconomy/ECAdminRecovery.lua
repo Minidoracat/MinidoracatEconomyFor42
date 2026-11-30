@@ -295,9 +295,10 @@ end
 
 -- The world save behind transfer confirmations as { label, value, token } rows, shared by the
 -- system page and this page's help: which source confirms (S.durableStatus().world.state, with
--- why it waits or stopped), the world saves seen this uptime, the longest stall a save caused, the
--- save assist and the engine's SaveWorldEveryMinutes, then the receipts against their cap
--- (R.OPS_MAX). A row with no value is a hint under the one before it. `world` nil: receipts only.
+-- why it waits, stopped, or stands in for a companion marker never accepted this uptime), the
+-- world saves seen this uptime, the longest stall a save caused, the save assist and the engine's
+-- SaveWorldEveryMinutes, then the receipts against their cap (R.OPS_MAX). A row with no value is a
+-- hint under the one before it. `world` nil: receipts only.
 P.STALL_WARN_MS = 600   -- a save stall from this long on is flagged (design threshold, ServerMap.java:365-371)
 function P.worldSaveLines(world, ...)
     local receipts, receiptsMax = ...
@@ -306,10 +307,11 @@ function P.worldSaveLines(world, ...)
     if type(world) == "table" then
         local state = world.state
         local source = enumText("Admin_Sys_SaveSource_", "save confirmation source", state)
-        if state == "waiting" or state == "disabled" then
-            source = getText(T .. "Paren", source, enumText("Admin_Sys_SaveReason_", "save confirmation reason", world.reason))
+        local reason = type(world.reason) == "string" and world.reason or nil
+        if reason ~= nil then
+            source = getText(T .. "Paren", source, enumText("Admin_Sys_SaveReason_", "save confirmation reason", reason))
         end
-        add("Admin_Sys_SaveSource", source, state == "disabled" and "negative" or (state == "waiting" and "warn" or nil))
+        add("Admin_Sys_SaveSource", source, state == "disabled" and "negative" or ((state == "waiting" or reason ~= nil) and "warn" or nil))
         local since = tonumber(world.sinceSaveMs)
         add("Admin_Sys_WorldSaves", since ~= nil
             and getText(T .. "Admin_Sys_WorldSavesValue", amountText(intOf(world.saves) or 0), U.durationText(since))

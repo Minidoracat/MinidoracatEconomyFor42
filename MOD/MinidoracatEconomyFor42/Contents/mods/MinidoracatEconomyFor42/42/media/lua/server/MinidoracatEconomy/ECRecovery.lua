@@ -824,10 +824,12 @@ function R.status(username)
     local data = player and player:getModData()[EC.PLAYER_MODDATA_KEY] or nil
     local pending = type(data) == "table" and data.pendingOuts or nil
     local durable = S.durableStatus()
-    -- `world`: the world-file source behind R.transferVerdict (S.durableStatus().world)
+    local world = durable.world
+    -- `world`: only what the player's next step is chosen from (ECPanelWidgets); the whole of
+    -- S.durableStatus().world goes to the admin replies alone
     return { held = R.heldCount(username), open = type(pending) == "table" and EC.countKeys(pending) or 0,
         max = R.PENDING_MAX, durableSource = durable.source, durableStatus = durable.status, durableSeq = durable.seq,
-        world = durable.world }
+        world = { state = world.state, engineMinutes = world.engineMinutes, assist = world.assist, saves = world.saves } }
 end
 
 -- ---------- player sessions and the rollback ledger (moddata trust boundary) ----------
@@ -1783,6 +1785,12 @@ function R.ownerReceipts(username)
     end
     EC.sortSafe(out, function(a, b) return (a.at or 0) < (b.at or 0) end)
     return out
+end
+
+-- How many of the account's receipts are open, from the owner's own count (no table built).
+function R.openReceiptCount(username)
+    local o = ownerRec(username, false)
+    return o and o.open or 0
 end
 
 -- Closed = this server watched the owner's player data stop referring to the operation: the data

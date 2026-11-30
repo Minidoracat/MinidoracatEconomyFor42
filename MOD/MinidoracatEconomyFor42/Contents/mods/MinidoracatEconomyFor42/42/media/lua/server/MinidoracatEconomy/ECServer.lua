@@ -48,10 +48,12 @@ local durableConfirmed = false         -- a marker was accepted at least once th
 -- World-file watch of THIS uptime (see the world save watch section below), process memory too.
 -- polledAt/tickAt/gapMax: its throttle and the longest tick gap of the current poll window;
 -- path: nil until the .bin was located once, then "ok" or why not; rel: that .bin under the
--- saves root; baseMin/baseSeq: file minute and md.meta.seq at the last valid reading; seq: the
--- world-file watermark; saves/firstSaveAt/lastSaveAt/stallMax: the saves seen; disabled: why
--- S.worldSaved stays false; startedAt/startSeq: the start and its seq once start-up was done;
--- assist/assistFrom/assistTo/engine: the save assist and the engine value read last.
+-- saves root; baseMin/baseSeq: file minute and md.meta.seq at the last valid reading; seq: what
+-- the world file confirmed; trusted: the highest of that confirmed while the source was believed,
+-- never lowered this uptime (the weak watermark); saves/firstSaveAt/lastSaveAt/stallMax: the saves
+-- seen; disabled: why the watermark stops moving; startedAt/startSeq: the start and its seq once
+-- start-up was done; assist/assistFrom/assistTo/assistCleared/engine: the save assist and the
+-- engine value read last.
 local function newWorldWatch(startSeq)
     return { polledAt = 0, gapMax = 0, saves = 0, startedAt = EC.now(), startSeq = startSeq, assist = "idle" }
 end
@@ -410,7 +412,9 @@ local function finiteInt(v)
 end
 
 -- fn(source, seq) runs, each inside pcall, every time a watermark of this uptime moves up:
--- source "companion" (S.durableStatus().seq) or "world" (the one behind S.worldSaved).
+-- source "companion" (S.durableStatus().seq) or "world" (the weak watermark behind S.worldSaved,
+-- told only when it is believed and moves, which may be the first poll after the source became
+-- believed).
 local watermarkListeners = {}
 function S.onWatermark(fn)
     watermarkListeners[#watermarkListeners + 1] = fn
@@ -595,7 +599,6 @@ local function observeWorldSave(now, gap)
             disableWorld(trust)
         elseif trust == "ok" and (world.seq == nil or world.baseSeq > world.seq) then
             world.seq = world.baseSeq
-            notifyWatermark("world", world.seq)
         end
     elseif base ~= nil and tmp ~= true and minute < base then
         emitEvent("worldSave.clockBack", {})
@@ -606,16 +609,21 @@ end
 -- ---------- world save assist ----------
 
 -- An engine left at SaveWorldEveryMinutes = 0 (its default, ServerOptions.java:81) never saves
--- the world while it runs, so the watch above has nothing to see. Once per uptime, when the
--- economy issued a seq after start-up and no world save was seen for WorldSaveAssistMinutes since
--- the start or the last save, the runtime value is set to that many minutes (ServerMap.java:
--- 527-534 saves on that timer). A server saving on its own (a positive value, or a scheduled
--- `save` command, seen as saves) is never touched. Afterwards the engine value is only watched:
--- set back to 0 it is reported, never fought; while the engine still holds the value set here, the
--- option turned to another number of minutes is followed (the admin page suggests a longer wait
--- when saves stall the server) and the option turned 0 brings the original value back. A value
--- someone else put in the engine is left alone. Any later server option change writes the runtime
--- values into the server ini (ServerOptions.java:363-371), this one included.
+-- the world while it runs, so the watch above has nothing to see. When the economy issued a seq
+-- after start-up and no world save was seen for WorldSaveAssistMinutes since the start or the last
+-- save, the runtime value is set to that many minutes (ServerMap.java:527-534 saves on that
+-- timer). A server saving on its own (a positive value, or a scheduled `save` command, seen as
+-- saves) is never touched. While the engine still holds the value set here, the option turned to
+-- another number of minutes is followed (the admin page suggests a longer wait when saves stall
+-- the server) and the option turned 0 brings the original value back. Once the engine is read
+-- with any other value (0: "reverted", another number: "external") the assist lets go for the
+-- uptime and never takes it back, even if the value later matches again. The option seen at 0
+-- after that (or the restore itself) clears what was done, so turning the option on again starts
+-- over: the same conditions, the same single step. While the world save file cannot be found or
+-- does not match this world no save can be seen, so a server saving on its own (a scheduled `save`
+-- command) cannot be told apart from one that never saves: the assist stays out ("unavailable").
+-- Any later server option change writes the runtime values into the server ini
+-- (ServerOptions.java:363-371), this one included.
 local function saveEveryOption()
     local ok, opt = pcall(function() return getServerOptions():getOptionByName("SaveWorldEveryMinutes") end)
     return ok and opt or nil
@@ -629,9 +637,11 @@ local function assistWorldSave(now)
     w.engine = cur
     local want = EC.sandbox("WorldSaveAssistMinutes", 10)
     if w.assistTo ~= nil then
-        if w.assist == "set" and want <= 0 and cur == w.assistTo then
+        if w.assist == "set" and cur ~= nil and cur ~= w.assistTo then
+            w.assist = cur == 0 and "reverted" or "external"
+        elseif w.assist == "set" and want <= 0 and cur == w.assistTo then
             if pcall(function() opt:setValue(w.assistFrom) end) then
-                w.assist = "restored"
+                w.assist, w.assistCleared = "restored", true
                 EC.log("SaveWorldEveryMinutes set back from " .. tostring(w.assistTo) .. " to "
                     .. tostring(w.assistFrom) .. ": sandbox option WorldSaveAssistMinutes is 0")
                 emitEvent("worldSave.assist", { action = "restored", from = w.assistTo, to = w.assistFrom })
@@ -643,13 +653,14 @@ local function assistWorldSave(now)
                 emitEvent("worldSave.assist", { action = "changed", from = w.assistTo, to = want })
                 w.assistTo, w.engine = want, want
             end
-        elseif w.assist == "set" and cur == 0 then
-            w.assist = "reverted"
+        elseif w.assist ~= "set" and want <= 0 then
+            w.assistCleared = true
         end
-        return
+        if not (w.assistCleared and want > 0) then return end
+        w.assistFrom, w.assistTo, w.assistCleared = nil, nil, nil
     end
     if want <= 0 then w.assist = "off"; return end
-    if cur == nil then w.assist = "unavailable"; return end
+    if cur == nil or w.path ~= "ok" then w.assist = "unavailable"; return end
     w.assist = "idle"
     if cur ~= 0 or md.meta.seq <= w.startSeq or now - (w.lastSaveAt or w.startedAt) < want * 60000 then return end
     if not pcall(function() opt:setValue(want) end) then w.assist = "unavailable"; return end
@@ -659,8 +670,28 @@ local function assistWorldSave(now)
     emitEvent("worldSave.assist", { action = "set", from = cur, to = want })
 end
 
+-- Whether the world-file watermark may move right now, and why not:
+--   "active"    - no marker file at all: believed at once; "companion_stale": a marker exists but
+--                 was never accepted this uptime, believed after the grace below (transfers clear
+--                 on world saves while delivery stamps and paid entitlements still wait on it)
+--   "waiting"   - "companion_grace": a marker exists but was never accepted this uptime; believed
+--                 once 2 saves were seen and S.COMPANION_GRACE_MS passed since the first one;
+--                 "companion_unpolled": the marker was not read yet
+--   "companion" - the companion's marker was accepted this uptime: the world file moves nothing
+--   "disabled"  - "path_unknown", "path_mismatch", "root_replaced" or "newer_epoch"
+local function worldGate(now)
+    if world.disabled then return "disabled", world.disabled end
+    if durableConfirmed then return "companion", nil end
+    if durableState == "missing" then return "active", nil end
+    if durableState == "idle" then return "waiting", "companion_unpolled" end
+    if world.saves >= 2 and now - world.firstSaveAt >= S.COMPANION_GRACE_MS then return "active", "companion_stale" end
+    return "waiting", "companion_grace"
+end
+
 -- Throttled by S.WORLD_POLL_MS on its own; every call (every tick) also measures the tick gap.
--- Observing always runs, companion or not; S.worldSaved decides whether it is believed.
+-- Observing always runs, companion or not; the weak watermark only takes what was confirmed while
+-- the source is believed, so a source that becomes believed later (the companion grace over, the
+-- marker found missing) moves it at the next poll without waiting for another save.
 function S.pollWorldSave()
     if md == nil then return end
     local now = EC.now()
@@ -672,48 +703,39 @@ function S.pollWorldSave()
     local gap = world.gapMax
     world.gapMax = 0
     observeWorldSave(now, gap)
+    if world.seq ~= nil and (world.trusted == nil or world.seq > world.trusted) and (worldGate(now)) == "active" then
+        world.trusted = world.seq
+        notifyWatermark("world", world.trusted)
+    end
     assistWorldSave(now)
 end
 
--- Whether the world-file watermark may be believed right now, and why not:
---   "active"    - no marker file at all: believed at once
---   "waiting"   - "companion_grace": a marker exists but was never accepted this uptime; believed
---                 once 2 saves were seen and S.COMPANION_GRACE_MS passed since the first one;
---                 "companion_unpolled": the marker was not read yet
---   "companion" - the companion's marker was accepted this uptime: never believed
---   "disabled"  - "path_unknown", "path_mismatch", "root_replaced" or "newer_epoch"
-local function worldGate(now)
-    if world.disabled then return "disabled", world.disabled end
-    if durableConfirmed then return "companion", nil end
-    if durableState == "missing" then return "active", nil end
-    if durableState == "idle" then return "waiting", "companion_unpolled" end
-    if world.saves >= 2 and now - world.firstSaveAt >= S.COMPANION_GRACE_MS then return "active", nil end
-    return "waiting", "companion_grace"
-end
-
 -- True when a record stamped (epoch, seq) is inside a world save by the world file's word: the
--- running epoch, at or below the world-file watermark, while that source is "active". The only
--- entry to the weak watermark; everything else keeps asking S.epochVerdict.
+-- running epoch, at or below the weak watermark. Once believed, a prefix stays believed for the
+-- uptime: pending records and replays were already dropped on its word, so a source that stops
+-- being believed later (a marker accepted, the grace started over, the watch disabled) only stops
+-- the watermark from moving. The only entry to the weak watermark; everything else keeps asking
+-- S.epochVerdict.
 function S.worldSaved(epoch, seq)
-    if md == nil or world.seq == nil or epoch ~= md.meta.epoch or not finiteInt(seq) or seq > world.seq then return false end
-    return (worldGate(EC.now())) == "active"
+    return md ~= nil and world.trusted ~= nil and epoch == md.meta.epoch and finiteInt(seq) and seq <= world.trusted
 end
 
 -- S.durableStatus().world:
 --   state, reason   worldGate above
---   seq             the world-file watermark (nil until a save confirmed one)
+--   seq             the weak watermark behind S.worldSaved (nil until a believed save confirmed one)
 --   saves           world saves seen this uptime; sinceSaveMs: since the last one (nil if none)
 --   stallMaxMs      longest stall a seen save caused, estimated from the tick gaps (nil if none)
 --   assist          "idle" (not stepped in), "set" (set the engine from assistFrom to
 --                   assistMinutes, following the option while the engine keeps that value),
---                   "reverted" (set, then someone put the engine back to 0), "restored" (option
---                   turned 0, assistFrom put back), "off" (option is 0 and nothing was set),
---                   "unavailable" (the engine value cannot be read or set)
+--                   "reverted" (set, then someone put the engine back to 0), "external" (set, then
+--                   someone put another value in), "restored" (option turned 0, assistFrom put
+--                   back), "off" (option is 0 and nothing was set), "unavailable" (the engine
+--                   value cannot be read or set, or world saves cannot be seen)
 --   engineMinutes   the engine's SaveWorldEveryMinutes at the last reading (nil if unreadable)
 local function worldStatus(now)
     local state, reason = worldGate(now)
     return {
-        state = state, reason = reason, seq = world.seq, saves = world.saves,
+        state = state, reason = reason, seq = world.trusted, saves = world.saves,
         sinceSaveMs = world.lastSaveAt and now - world.lastSaveAt or nil,
         stallMaxMs = world.stallMax,
         assist = world.assist, assistFrom = world.assistFrom, assistMinutes = world.assistTo,
