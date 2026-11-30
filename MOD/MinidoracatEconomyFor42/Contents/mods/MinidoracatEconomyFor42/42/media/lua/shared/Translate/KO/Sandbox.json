@@ -119,6 +119,8 @@
   "Sandbox_MinidoracatEconomy_LeaderboardEnabled_tooltip": "플레이어 패널에 공개 순위표를 표시합니다: 화폐별 총 보유액(사용 가능 + 예약) 순이며, 오프라인 플레이어는 포함하고 시스템 계정은 제외합니다. 끄면 서버가 순위표 요청을 바로 거부합니다. 기본값은 켜짐입니다.",
   "Sandbox_MinidoracatEconomy_LeaderboardShowAmounts": "순위표에 다른 플레이어 금액 표시",
   "Sandbox_MinidoracatEconomy_LeaderboardShowAmounts_tooltip": "켜면 순위표에 각 플레이어의 실제 보유액이 표시되고, 끄면 순위와 계정 이름만 표시되며 각 플레이어는 여전히 자신의 금액과 순위를 볼 수 있습니다. 순위표에는 접속 상태, 동결 상태, 사용 가능 / 예약 구분이 절대 표시되지 않습니다. 기본값은 꺼짐(보수적)입니다.",
+  "Sandbox_MinidoracatEconomy_WorldSaveAssistMinutes": "월드 저장 보조(분)",
+  "Sandbox_MinidoracatEconomy_WorldSaveAssistMinutes_tooltip": "실행 중에 월드를 한 번도 저장하지 않는 서버(서버 옵션 SaveWorldEveryMinutes = 0) 전용입니다. 경제 시스템이 사용 중이고 이 시간(분) 동안 월드 저장이 보이지 않으면, MOD가 이번 실행 동안 SaveWorldEveryMinutes를 이 값으로 설정해 대기 중인 거래를 재시작 없이 확정할 수 있게 합니다. 이후 서버는 이 간격마다 월드 전체를 저장합니다. 0 = 개입하지 않음. 이미 스스로 저장하는 서버(SaveWorldEveryMinutes가 0보다 크거나 예약된 save 명령이 있음)는 건드리지 않습니다. 나중에 이 값을 0으로 바꾸면 원래 값으로 되돌립니다. 참고: MOD가 설정한 뒤 누군가 서버 옵션을 바꾸면 이 값도 서버 설정 파일에 기록됩니다.",
   "Sandbox_MinidoracatEconomy_ShopCatBuybackPerAccountDaily": "계정당 일일 매입 (고양이 코인)",
   "Sandbox_MinidoracatEconomy_ShopCatBuybackPerAccountDaily_tooltip": "계정 하나가 보상일마다 매입으로 받을 수 있는 고양이 코인 최대량입니다(총 발행 기준, 소각해도 다시 늘어나지 않음). 이를 넘는 판매는 전체가 거부됩니다. 기본값 0이며, 이는 고양이 코인 매입을 완전히 멈춥니다(0은 꺼짐이며 제한 없음이 아님). 열려면 이 값과 서버 전체 한도 모두 0보다 커야 합니다.",
   "Sandbox_MinidoracatEconomy_ShopCatBuybackServerDaily": "서버 전체 일일 매입 (고양이 코인)",

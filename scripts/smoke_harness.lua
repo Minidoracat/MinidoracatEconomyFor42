@@ -46,6 +46,7 @@ ModData = {
         return modDataStore[key]
     end,
     exists = function(key) return modDataStore[key] ~= nil end,
+    get = function(key) return modDataStore[key] end,
 }
 
 -- AdminSelfAdjustRoles 預設空字串＝沒有人可以自己調自己的帳（sandbox 檔與程式碼預設同值，
@@ -70,6 +71,25 @@ function getSteamModeActive() return steamModeActive end
 -- getServerName()（LuaManager.java:4099-4105：伺服器上回 GameServer.serverName）；companion 匯出檔的 header 要對上它。
 serverNameFake = "servertest"
 function getServerName() return serverNameFake end
+-- 世界存檔（ECServer 存檔觀察）：saveFilesFake[name] = true 表示目前存檔目錄下有該檔
+-- （checkSaveFileExists，LuaManager.java:5533-5539）；lastPlayedFake[rel] 是 getLastPlayedDate(rel)
+-- 尾端的 "dd/MM/yyyy HH:mm"（:7994-8008，沒有就是 ???）；getCurrentSaveName 回存檔目錄絕對路徑。
+-- 預設沒有 .bin：其他情境讀到的永遠是無效讀數。全域：主函式已逼近 200 個 local。
+saveFilesFake, lastPlayedFake = {}, {}
+currentSaveDirFake = "C:/fake/Zomboid/Saves/Multiplayer/servertest"
+function checkSaveFileExists(name) return saveFilesFake[name] == true end
+function getLastPlayedDate(rel) return "Last played:" .. (lastPlayedFake[rel] or "???") end
+function getCurrentSaveName() return currentSaveDirFake end
+-- getServerOptions():getOptionByName(name)：serverOptionsFake[name] 是數字才有該選項（getValue／setValue，
+-- setValue 次數記在 serverOptionSets）。故意不給 getInteger：ECEntitlements 讀不到存檔間隔，行為和沒有這個假物件時一樣。
+serverOptionsFake, serverOptionSets = {}, 0
+function getServerOptions()
+    return { getOptionByName = function(_, name)
+        if type(serverOptionsFake[name]) ~= "number" then return nil end
+        return { getValue = function() return serverOptionsFake[name] end,
+            setValue = function(_, v) serverOptionSets = serverOptionSets + 1; serverOptionsFake[name] = v end }
+    end }
+end
 
 -- getRoles()：原生角色清單（LuaManager.java:3359-3365 -> Roles.getRoles，專用伺服器上也回得出來），
 -- size()/get(i) 0-based，每個 Role 有 getName()／getPosition()（原版 ISRolesList.lua:74-79 的用法）。
@@ -1232,6 +1252,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 8    -- +8: a paused consent is told
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a catalog.json and a whitelist.json saved with a UTF-8 BOM load (the raw bytes and Kahlua's U+FEFF char)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: the rotate guard forwards exactly the arguments past the object (two-argument vanilla call, three-argument cursor call)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: wrapText keeps a hard line break as a line of its own (TX-1e); a transfer waiting on a save says what to do with and without the save confirmation service, an item in an unfinished transfer keeps the relogin step (TX-1f x2)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 24   -- +24: world save watch without a companion (scenario 44b WS-1..16: base, previous-reading seq only, same minute, tmp, invalid readings, clock back, stall, ModData root, restart, epochs.json, path, marker grace, companion; verdicts untouched) and the world save assist (scenario 44c WA-1..8)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -7842,6 +7863,231 @@ io.write("scenario 44: durable watermark trust boundary\n")
     fire("OnServerStarted")
     check(S.durableStatus().source == "none" and S.durableStatus().status == "other_epoch",
         "a restarted process rejects the preceding process's leftover marker")
+end)()
+
+-- ===== 情境 44b：沒有 companion 時看世界存檔（S.pollWorldSave／S.worldSaved）=====
+io.write("scenario 44b: world save watch without a companion\n")
+;(function()
+    modDataStore[EC.MODDATA_KEY] = nil
+    files, writerDeny, sentCommands = {}, {}, {}
+    nowMs = nowMs + 61000
+    fire("OnServerStarted")
+    local BIN, TMP = S.WORLD_SAVE_FILE, S.WORLD_SAVE_TMP
+    local rel = "Multiplayer/servertest/" .. BIN
+    local events, heard, throwing = {}, {}, true
+    local emit = S.Export.emit
+    S.Export.emit = function(kind, fields) events[kind] = (events[kind] or 0) + 1; return emit(kind, fields) end
+    S.onWatermark(function() if throwing then error("listener broke") end end)
+    S.onWatermark(function(source, seq) heard[#heard + 1] = source .. ":" .. tostring(seq) end)
+    local function stamp(text) lastPlayedFake[rel] = text end
+    -- one reading per call, in three ticks 5 s apart
+    local function poll() for _ = 1, 3 do nowMs = nowMs + math.floor(S.WORLD_POLL_MS / 3); S.pollWorldSave() end end
+    local function issue() local _, seq = EC.parseId(S.newId()); return seq end
+    local function W() return S.durableStatus().world end
+    local epoch = S.modData().meta.epoch
+
+    saveFilesFake[BIN] = true
+    stamp("01/12/2026 10:00")
+    poll()
+    local s1 = S.modData().meta.seq
+    local a = issue()
+    check(W().state == "active" and W().seq == nil and W().saves == 0 and not S.worldSaved(epoch, s1),
+        "WS-1: with no marker file the world-file source is active, and the first valid reading of an uptime only sets the base")
+    stamp("01/12/2026 10:01"); poll()
+    check(W().seq == s1 and W().saves == 1 and S.worldSaved(epoch, s1) and not S.worldSaved(epoch, a)
+        and not S.worldSaved(epoch .. "x", s1),
+        "WS-2: a later minute without a tmp confirms the seq of the previous reading and nothing issued after it")
+    check(heard[#heard] == "world:" .. tostring(s1), "WS-3: a watermark listener hears the world source move, past a listener that throws")
+    check(S.epochVerdict(epoch, s1) == "current" and S.claimVerdict(epoch, s1) == "current"
+        and S.durableStatus().seq == nil and S.durableStatus().source == "none" and S.durableStatus().status == "missing",
+        "WS-4: a world-file confirmation leaves epochVerdict, claimVerdict and the companion watermark as they were")
+    local b = issue(); poll()
+    local sameMinute = W().seq == s1
+    stamp("01/12/2026 10:02"); poll()
+    check(sameMinute and W().seq == b, "WS-5: the same minute confirms nothing and only moves the base seq")
+    issue(); poll()
+    saveFilesFake[TMP] = true; stamp("01/12/2026 10:03"); poll()
+    local withTmp = W().seq == b
+    local d = issue()
+    saveFilesFake[TMP] = nil; poll()
+    local tmpGone = W().seq == b
+    stamp("01/12/2026 10:04"); poll()
+    check(withTmp and tmpGone and W().seq == d,
+        "WS-6: a reading with a tmp confirms nothing but is the new base, so its minute without the tmp confirms nothing either")
+    local e = issue(); poll()
+    issue(); stamp(nil); poll()
+    issue(); stamp("01/01/1970 00:00"); poll()
+    issue(); stamp("1/12/2026 10:05"); poll()
+    -- the stamp of a reading without a .bin is an earlier minute: taken as valid, it would move the base
+    issue(); saveFilesFake[BIN] = nil; stamp("01/12/2026 10:03"); poll()
+    issue(); saveFilesFake[BIN] = true; stamp("01/12/2026 10:05"); poll()
+    check(W().seq == e, "WS-7: ???, a 1970 stamp, an unparsable stamp and a missing .bin leave the base where it was")
+    issue(); stamp(nil); poll(); stamp("01/12/2026 10:05"); poll()
+    check(W().seq == e, "WS-8: a reading back from an invalid one at the base minute confirms nothing")
+    local h = issue()
+    stamp("01/12/2026 09:05"); poll()
+    local back = W().seq == e and W().state == "active" and events["worldSave.clockBack"] == 1
+    issue(); stamp("01/12/2026 09:06"); poll()
+    check(back and W().seq == h, "WS-9: an earlier minute confirms nothing, keeps the source on and is the new base")
+    local j = issue(); poll()
+    stamp("01/12/2026 09:07"); nowMs = nowMs + 7000; S.pollWorldSave(); poll()
+    check(W().seq == j and W().stallMaxMs == 7000 and W().sinceSaveMs <= S.WORLD_POLL_MS,
+        "WS-10: the longest tick gap of the window a save was seen in is kept as its stall")
+    local real, before, saves = modDataStore[EC.MODDATA_KEY], W().seq, W().saves
+    modDataStore[EC.MODDATA_KEY] = {}
+    issue(); stamp("01/12/2026 09:08"); poll()
+    modDataStore[EC.MODDATA_KEY] = real
+    issue(); stamp("01/12/2026 09:09"); poll()
+    check(W().state == "disabled" and W().reason == "root_replaced" and W().seq == before and not S.worldSaved(epoch, before)
+        and events["worldSave.disabled"] == 1 and W().saves == saves + 2,
+        "WS-11: a replaced ModData root stops the source for the uptime; saves are still counted")
+    nowMs = nowMs + 1000
+    fire("OnServerStarted")
+    local fresh = W()
+    local epoch2 = S.modData().meta.epoch
+    stamp("01/12/2026 09:10"); poll()
+    check(fresh.state == "active" and fresh.seq == nil and fresh.saves == 0 and fresh.stallMaxMs == nil
+        and not S.worldSaved(epoch, before) and W().seq == nil,
+        "WS-12: a restart forgets the watermark, the saves and the stop, and its first reading only sets the base")
+    local own = files[S.EPOCHS_FILE]
+    files[S.EPOCHS_FILE] = { lines = {}, opens = 0 }
+    issue(); stamp("01/12/2026 09:11"); poll()
+    local skipped = W().seq == nil and W().state == "active"
+    files[S.EPOCHS_FILE] = own
+    local s3 = S.modData().meta.seq
+    stamp("01/12/2026 09:12"); poll()
+    local confirmed = W().seq == s3
+    own.lines[#own.lines + 1] = EC.jsonEncode({ epoch = tostring(tonumber(epoch2) + 1), loadedSeq = 0 })
+    issue(); stamp("01/12/2026 09:13"); poll()
+    check(skipped and confirmed and W().state == "disabled" and W().reason == "newer_epoch" and W().seq == s3,
+        "WS-13: without its own epochs.json line a save confirms nothing; a newer epoch there stops the source")
+    nowMs = nowMs + 1000; fire("OnServerStarted")
+    lastPlayedFake[rel] = nil
+    poll()
+    local mismatch = W().state == "disabled" and W().reason == "path_mismatch"
+    nowMs = nowMs + 1000; fire("OnServerStarted")
+    currentSaveDirFake = "servertest"
+    stamp("01/12/2026 09:14"); poll()
+    currentSaveDirFake = "C:/fake/Zomboid/Saves/Multiplayer/servertest"
+    check(mismatch and W().state == "disabled" and W().reason == "path_unknown",
+        "WS-14: a .bin the stamp says is missing, or a save directory without mode and world, stops the source at the first reading")
+    -- a marker this uptime never accepts: the previous process's
+    local function restartWithOldMarker()
+        local m = S.modData().meta
+        files[S.DURABLE_FILE] = { lines = { EC.jsonEncode({ realmId = m.realmId, epoch = m.epoch, seq = 0, ts = nowMs }) } }
+        nowMs = nowMs + 1000; fire("OnServerStarted")
+        stamp("01/12/2026 09:20"); poll()
+        return S.modData().meta.epoch, S.modData().meta.seq
+    end
+    local e3, g1 = restartWithOldMarker()
+    stamp("01/12/2026 09:21"); poll()
+    nowMs = nowMs + S.COMPANION_GRACE_MS
+    local oneSave = W().state == "waiting" and W().reason == "companion_grace" and W().seq == g1 and not S.worldSaved(e3, g1)
+    local e4, g2 = restartWithOldMarker()
+    stamp("01/12/2026 09:21"); poll(); stamp("01/12/2026 09:22"); poll()
+    local inGrace = W().state == "waiting" and W().saves == 2 and not S.worldSaved(e4, g2)
+    nowMs = nowMs + S.COMPANION_GRACE_MS
+    check(S.durableStatus().status == "other_epoch" and oneSave and inGrace and W().state == "active" and S.worldSaved(e4, g2),
+        "WS-15: with a marker never accepted this uptime the source waits for two saves and the grace after the first")
+    local m = S.modData().meta
+    files[S.DURABLE_FILE] = { lines = { EC.jsonEncode({ realmId = m.realmId, epoch = m.epoch, seq = g2, ts = nowMs }) } }
+    S.pollDurable(true)
+    local heardCompanion = heard[#heard] == "companion:" .. tostring(g2)
+    files[S.DURABLE_FILE] = nil
+    S.pollDurable(true)
+    check(heardCompanion and S.durableStatus().status == "missing" and W().state == "companion" and not S.worldSaved(m.epoch, g2),
+        "WS-16: once a marker was accepted this uptime the world-file source is never believed, even after the marker goes")
+    throwing = false
+    S.Export.emit = emit
+    saveFilesFake, lastPlayedFake = {}, {}
+    files = {}
+end)()
+
+-- ===== 情境 44c：世界存檔輔助（SaveWorldEveryMinutes）=====
+io.write("scenario 44c: world save assist\n")
+;(function()
+    local OPT = "SaveWorldEveryMinutes"
+    local rel = "Multiplayer/servertest/" .. S.WORLD_SAVE_FILE
+    local assists, logs = {}, {}
+    local emit = S.Export.emit
+    S.Export.emit = function(kind, fields)
+        if kind == "worldSave.assist" then assists[#assists + 1] = fields.action .. ":" .. tostring(fields.from) .. ">" .. tostring(fields.to) end
+        return emit(kind, fields)
+    end
+    local function start(engine, option)
+        modDataStore[EC.MODDATA_KEY] = nil
+        files, writerDeny, sentCommands = {}, {}, {}
+        saveFilesFake, lastPlayedFake = {}, {}
+        serverOptionsFake, serverOptionSets = { [OPT] = engine }, 0
+        SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = option
+        nowMs = nowMs + 61000
+        fire("OnServerStarted")
+    end
+    local function after(minutes) nowMs = nowMs + math.floor(minutes * 60000); S.pollWorldSave() end
+    local function W() return S.durableStatus().world end
+
+    start(0, nil)
+    S.newId()
+    after(9)
+    local early = serverOptionsFake[OPT]
+    local quiet = print
+    print = function(text) logs[#logs + 1] = tostring(text) end
+    after(1.1)
+    print = quiet
+    after(30)
+    local logged = false
+    for _, line in ipairs(logs) do
+        if string.find(line, "SaveWorldEveryMinutes was 0, set to 10", 1, true) and string.find(line, "WorldSaveAssistMinutes", 1, true) then logged = true end
+    end
+    check(early == 0 and serverOptionsFake[OPT] == 10 and serverOptionSets == 1 and W().assist == "set" and W().assistFrom == 0
+        and W().assistMinutes == 10 and W().engineMinutes == 10 and logged and assists[#assists] == "set:0>10",
+        "WA-1: an engine at 0, the economy in use and no save seen for the option's minutes: set once, logged and recorded")
+    serverOptionsFake[OPT] = 0
+    after(1); after(30)
+    check(W().assist == "reverted" and serverOptionsFake[OPT] == 0 and serverOptionSets == 1,
+        "WA-2: an engine put back to 0 afterwards is reported and never set again")
+    start(0, nil); S.newId(); after(11)
+    local wasSet = serverOptionsFake[OPT] == 10
+    SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 0
+    after(1)
+    check(wasSet and serverOptionsFake[OPT] == 0 and W().assist == "restored" and serverOptionSets == 2 and assists[#assists] == "restored:10>0",
+        "WA-3: the option turned 0 puts the original value back while the engine still holds the one set")
+    start(0, nil); S.newId(); after(11)
+    serverOptionsFake[OPT] = 30
+    SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 0
+    after(1)
+    check(serverOptionsFake[OPT] == 30 and serverOptionSets == 1 and W().assist == "set",
+        "WA-4: a value changed by someone else since is left alone when the option turns 0")
+    start(5, nil); S.newId(); after(30)
+    check(serverOptionsFake[OPT] == 5 and serverOptionSets == 0 and W().assist == "idle" and W().engineMinutes == 5,
+        "WA-5: an engine that already saves on a timer is never touched")
+    start(0, 0); S.newId(); after(30)
+    local off = serverOptionsFake[OPT] == 0 and serverOptionSets == 0 and W().assist == "off"
+    start(nil, nil); S.newId(); after(30)
+    check(off and W().assist == "unavailable" and W().engineMinutes == nil,
+        "WA-6: option 0 never steps in, and an unreadable engine value is reported as such")
+    start(0, nil); after(30)
+    local unused = serverOptionsFake[OPT] == 0 and serverOptionSets == 0 and W().assist == "idle"
+    S.newId(); after(0.5)
+    check(unused and serverOptionsFake[OPT] == 10 and serverOptionSets == 1,
+        "WA-7: no economy use this uptime, no assist; the first use after the wait gets it")
+    start(0, nil)
+    saveFilesFake[S.WORLD_SAVE_FILE] = true
+    lastPlayedFake[rel] = "01/12/2026 10:00"
+    after(0.5)
+    S.newId()
+    lastPlayedFake[rel] = "01/12/2026 10:05"
+    after(5)
+    after(6)
+    local notYet = serverOptionsFake[OPT] == 0 and W().saves == 1
+    after(4.1)
+    check(notYet and serverOptionsFake[OPT] == 10 and serverOptionSets == 1,
+        "WA-8: the wait counts from the last world save seen, not from the start")
+    S.Export.emit = emit
+    SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = nil
+    serverOptionsFake, serverOptionSets = {}, 0
+    saveFilesFake, lastPlayedFake = {}, {}
+    files = {}
 end)()
 
 -- ===== 情境四十五：Gen0 舊資產綁定與管理對帳（回報 #2／#4）=====

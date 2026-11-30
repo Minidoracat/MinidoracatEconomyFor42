@@ -47,6 +47,19 @@ option MinidoracatEconomy.LeaderboardShowAmounts
     translation = MinidoracatEconomy_LeaderboardShowAmounts,
 }
 
+/* Only acts while the engine's SaveWorldEveryMinutes is 0: once per run, when the economy is in
+   use and no world save was seen for this many minutes, the runtime value is set to it (ECServer
+   world save assist). 0 never steps in. */
+option MinidoracatEconomy.WorldSaveAssistMinutes
+{
+    type = integer,
+    min = 0,
+    max = 120,
+    default = 10,
+    page = MinidoracatEconomy,
+    translation = MinidoracatEconomy_WorldSaveAssistMinutes,
+}
+
 /* 0 stops the daily check-in completely (no coins, nothing to claim); survival milestones below
    are unaffected. Ranges here match the runtime option schema (ECCore EC.OPTIONS). */
 option MinidoracatEconomy.CheckinAmount

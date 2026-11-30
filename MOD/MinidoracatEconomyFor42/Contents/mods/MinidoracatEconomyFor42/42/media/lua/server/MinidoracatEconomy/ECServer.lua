@@ -43,6 +43,19 @@ local durableSeq = nil                  -- highest seq of this epoch confirmed t
 local durableAt = nil                   -- local ms when that marker was accepted
 local durableState = "idle"             -- outcome of the last poll (S.durableStatus().status)
 local durablePolledAt = 0
+local durableConfirmed = false         -- a marker was accepted at least once this uptime
+
+-- World-file watch of THIS uptime (see the world save watch section below), process memory too.
+-- polledAt/tickAt/gapMax: its throttle and the longest tick gap of the current poll window;
+-- path: nil until the .bin was located once, then "ok" or why not; rel: that .bin under the
+-- saves root; baseMin/baseSeq: file minute and md.meta.seq at the last valid reading; seq: the
+-- world-file watermark; saves/firstSaveAt/lastSaveAt/stallMax: the saves seen; disabled: why
+-- S.worldSaved stays false; startedAt/startSeq: the start and its seq once start-up was done;
+-- assist/assistFrom/assistTo/engine: the save assist and the engine value read last.
+local function newWorldWatch(startSeq)
+    return { polledAt = 0, gapMax = 0, saves = 0, startedAt = EC.now(), startSeq = startSeq, assist = "idle" }
+end
+local world = newWorldWatch(0)
 
 -- The engine writes every packet to a player into one fixed 1,000,000-byte buffer
 -- (UdpConnection.java:40, 198-202). sendServerCommand (GameServer.java:3460-3482) catches only
@@ -296,9 +309,10 @@ end
 function S.initModData()
     md = ModData.getOrCreate(EC.MODDATA_KEY)
     -- A new process has confirmed nothing yet, and neither has a harness restart.
-    durableSeq, durableAt, durableState, durablePolledAt = nil, nil, "idle", 0
+    durableSeq, durableAt, durableState, durablePolledAt, durableConfirmed = nil, nil, "idle", 0, false
     local prevMeta = type(md.meta) == "table" and md.meta or {}
     local prevSeq = type(prevMeta.seq) == "number" and prevMeta.seq or 0
+    world = newWorldWatch(prevSeq)
     md.schemaVersion = md.schemaVersion or EC.SCHEMA_VERSION
     -- Epoch history: which seq each previous epoch was loaded back to. A receipt line from epoch E
     -- with seq > history[E].loadedSeq was rolled back (spec 19.6). Bounded to the last 20 starts.
@@ -393,6 +407,20 @@ local function finiteInt(v)
     return type(v) == "number" and v == math.floor(v) and v >= 0 and v < math.huge
 end
 
+-- fn(source, seq) runs, each inside pcall, every time a watermark of this uptime moves up:
+-- source "companion" (S.durableStatus().seq) or "world" (the one behind S.worldSaved).
+local watermarkListeners = {}
+function S.onWatermark(fn)
+    watermarkListeners[#watermarkListeners + 1] = fn
+end
+
+local function notifyWatermark(source, seq)
+    for _, fn in ipairs(watermarkListeners) do
+        local ok, err = pcall(fn, source, seq)
+        if not ok then EC.log("watermark listener failed: " .. tostring(err)) end
+    end
+end
+
 -- Text of the marker, or nil plus the status saying why. "missing" stays distinct from
 -- "unreadable": getFileReader catches IOException in Java and returns nil even for a file that
 -- exists (LuaManager.java:5949-5960) while cacheFileExists shares the same Lua cache root
@@ -450,11 +478,235 @@ function S.pollDurable(force)
     elseif durableSeq ~= nil and doc.seq < durableSeq then
         durableState = "regressed"
     else
+        local advanced = durableSeq == nil or doc.seq > durableSeq
         durableSeq = doc.seq
         durableAt = now
         durableState = "confirmed"
+        durableConfirmed = true
+        if advanced then notifyWatermark("companion", durableSeq) end
     end
     return S.durableStatus()
+end
+
+-- ---------- world save watch (no companion) ----------
+
+-- Without a companion nothing reads the save's content. What Lua can see is the minute the save's
+-- global_mod_data.bin was last written (getLastPlayedDate, LuaManager.java:7994-8008) and whether
+-- a file exists in the save directory (checkSaveFileExists, :5533-5539). GlobalModData.save()
+-- writes global_mod_data.tmp, copies it over the .bin and only then deletes the tmp
+-- (GlobalModData.java:218-272), all on the main thread between two ticks. So a .bin minute past
+-- the one read at the previous valid reading, with no tmp left, means a complete save of the whole
+-- table ran after that reading: every seq issued before it is in that save. It trusts that
+-- nothing else writes the file while the server runs, which is weaker than the companion's parsed
+-- content, so it only answers S.worldSaved (the transfer side). S.epochVerdict, S.claimVerdict and
+-- S.durableStatus().seq keep meaning the companion's watermark alone.
+S.WORLD_POLL_MS = 15000                 -- its own throttle: a confirmation lags one reading behind
+S.COMPANION_GRACE_MS = 600000           -- a marker never accepted this uptime: wait this long after the first save seen
+S.WORLD_SAVE_FILE = "global_mod_data.bin"
+S.WORLD_SAVE_TMP = "global_mod_data.tmp"
+
+local function emitEvent(type_, fields)
+    if S.Export then pcall(S.Export.emit, type_, fields) end
+end
+
+-- The "dd/MM/yyyy HH:mm" ending the stamp (its prefix is a translated label) as one comparable
+-- number, or nil: "???" (no file), a year before 2000 (lastModified failed and gave 0), or text
+-- that does not parse.
+local function stampMinute(stamp)
+    if type(stamp) ~= "string" then return nil end
+    local d, mo, y, h, mi = string.match(stamp, "(%d%d)/(%d%d)/(%d%d%d%d) (%d%d):(%d%d)$")
+    if not d then return nil end
+    d, mo, y, h, mi = tonumber(d), tonumber(mo), tonumber(y), tonumber(h), tonumber(mi)
+    if y < 2000 or mo < 1 or mo > 12 or d < 1 or d > 31 or h > 23 or mi > 59 then return nil end
+    return (((y * 12 + mo - 1) * 31 + d - 1) * 24 + h) * 60 + mi
+end
+
+local function disableWorld(reason)
+    if world.disabled then return end
+    world.disabled = reason
+    EC.log("world save watch: no save confirmations this uptime (" .. reason .. ")")
+    emitEvent("worldSave.disabled", { reason = reason })
+end
+
+-- The .bin under the saves root: the last two parts of the current save directory, which is
+-- always <saves root>/<mode>/<world> (ZomboidFileSystem.java:135-150). Checked once per uptime:
+-- the save directory and the stamp must agree on whether that file exists, else the path names
+-- some other file. Returns nil or why the watch stops.
+local function locateWorldSave()
+    local ok, dir = pcall(getCurrentSaveName)
+    local mode, name = nil, nil
+    if ok and type(dir) == "string" then mode, name = string.match(dir, "([^/\\]+)[/\\]+([^/\\]+)[/\\]*$") end
+    if not name then return "path_unknown" end
+    world.rel = mode .. "/" .. name .. "/" .. S.WORLD_SAVE_FILE
+    local okB, bin = pcall(checkSaveFileExists, S.WORLD_SAVE_FILE)
+    local okS, stamp = pcall(getLastPlayedDate, world.rel)
+    if not okB or not okS or type(stamp) ~= "string" then return "path_unknown" end
+    if (bin == true) ~= (string.sub(stamp, -3) ~= "???") then return "path_mismatch" end
+    return nil
+end
+
+-- Before a save confirms anything: the ModData root must still be the table this process
+-- writes, and no process started after this one may have registered in epochs.json (a second
+-- server on the same save directory writes the same files). "skip" = this start's own line is
+-- not there, so the file says nothing either way.
+local function saveTrusted()
+    local ok, root = pcall(ModData.get, EC.MODDATA_KEY)
+    if not ok or root ~= md then return "root_replaced" end
+    local mine, seen = tonumber(md.meta.epoch) or 0, false
+    for _, h in ipairs(readEpochLines()) do
+        if h.epoch == md.meta.epoch then
+            seen = true
+        elseif (tonumber(h.epoch) or 0) > mine then
+            return "newer_epoch"
+        end
+    end
+    return seen and "ok" or "skip"
+end
+
+-- One reading. Invalid (no .bin, an unparsable stamp, a failed call): nothing changes. Valid:
+-- a later minute without a tmp is a save seen, and confirms the seq of the previous reading;
+-- every valid reading then becomes the new base. A tmp (a save failed or still being copied)
+-- confirms nothing, an earlier minute (the clock went back, e.g. a daylight-saving fall-back)
+-- neither, and the first valid reading of an uptime only sets the base: a new world needs its
+-- .bin to appear and then move once more.
+local function observeWorldSave(now, gap)
+    if world.path == nil then
+        local why = locateWorldSave()
+        world.path = why or "ok"
+        if why then disableWorld(why) end
+    end
+    if world.path ~= "ok" then return end
+    local okB, bin = pcall(checkSaveFileExists, S.WORLD_SAVE_FILE)
+    local okS, stamp = pcall(getLastPlayedDate, world.rel)
+    local okT, tmp = pcall(checkSaveFileExists, S.WORLD_SAVE_TMP)
+    local minute = okB and bin == true and okS and okT and stampMinute(stamp) or nil
+    if minute == nil then return end
+    local base = world.baseMin
+    if base ~= nil and tmp ~= true and minute > base then
+        world.saves = world.saves + 1
+        world.firstSaveAt = world.firstSaveAt or now
+        world.lastSaveAt = now
+        -- the save ran between two ticks of this window: its longest gap is the stall it caused
+        if world.stallMax == nil or gap > world.stallMax then world.stallMax = gap end
+        local trust = world.disabled == nil and saveTrusted() or nil
+        if trust == "root_replaced" or trust == "newer_epoch" then
+            disableWorld(trust)
+        elseif trust == "ok" and (world.seq == nil or world.baseSeq > world.seq) then
+            world.seq = world.baseSeq
+            notifyWatermark("world", world.seq)
+        end
+    elseif base ~= nil and tmp ~= true and minute < base then
+        emitEvent("worldSave.clockBack", {})
+    end
+    world.baseMin, world.baseSeq = minute, md.meta.seq
+end
+
+-- ---------- world save assist ----------
+
+-- An engine left at SaveWorldEveryMinutes = 0 (its default, ServerOptions.java:81) never saves
+-- the world while it runs, so the watch above has nothing to see. Once per uptime, when the
+-- economy issued a seq after start-up and no world save was seen for WorldSaveAssistMinutes since
+-- the start or the last save, the runtime value is set to that many minutes (ServerMap.java:
+-- 527-534 saves on that timer). A server saving on its own (a positive value, or a scheduled
+-- `save` command, seen as saves) is never touched. Afterwards the engine value is only watched:
+-- set back to 0 it is reported, never fought; when the option turns 0 while the engine still
+-- holds the value set here, the original value comes back. Any later server option change writes
+-- the runtime values into the server ini (ServerOptions.java:363-371), this one included.
+local function saveEveryOption()
+    local ok, opt = pcall(function() return getServerOptions():getOptionByName("SaveWorldEveryMinutes") end)
+    return ok and opt or nil
+end
+
+local function assistWorldSave(now)
+    local w, opt = world, saveEveryOption()
+    local ok, cur = false, nil
+    if opt then ok, cur = pcall(function() return opt:getValue() end) end
+    cur = ok and type(cur) == "number" and cur or nil
+    w.engine = cur
+    local want = EC.sandbox("WorldSaveAssistMinutes", 10)
+    if w.assistTo ~= nil then
+        if w.assist == "set" and want <= 0 and cur == w.assistTo then
+            if pcall(function() opt:setValue(w.assistFrom) end) then
+                w.assist = "restored"
+                EC.log("SaveWorldEveryMinutes set back from " .. tostring(w.assistTo) .. " to "
+                    .. tostring(w.assistFrom) .. ": sandbox option WorldSaveAssistMinutes is 0")
+                emitEvent("worldSave.assist", { action = "restored", from = w.assistTo, to = w.assistFrom })
+            end
+        elseif w.assist == "set" and cur == 0 then
+            w.assist = "reverted"
+        end
+        return
+    end
+    if want <= 0 then w.assist = "off"; return end
+    if cur == nil then w.assist = "unavailable"; return end
+    w.assist = "idle"
+    if cur ~= 0 or md.meta.seq <= w.startSeq or now - (w.lastSaveAt or w.startedAt) < want * 60000 then return end
+    if not pcall(function() opt:setValue(want) end) then w.assist = "unavailable"; return end
+    w.assistFrom, w.assistTo, w.assist = cur, want, "set"
+    EC.log("SaveWorldEveryMinutes was " .. tostring(cur) .. ", set to " .. tostring(want)
+        .. " for this uptime by sandbox option WorldSaveAssistMinutes: the economy is in use and no world save was seen")
+    emitEvent("worldSave.assist", { action = "set", from = cur, to = want })
+end
+
+-- Throttled by S.WORLD_POLL_MS on its own; every call (every tick) also measures the tick gap.
+-- Observing always runs, companion or not; S.worldSaved decides whether it is believed.
+function S.pollWorldSave()
+    if md == nil then return end
+    local now = EC.now()
+    if world.tickAt ~= nil and now - world.tickAt > world.gapMax then world.gapMax = now - world.tickAt end
+    world.tickAt = now
+    local since = now - world.polledAt
+    if since >= 0 and since < S.WORLD_POLL_MS then return end
+    world.polledAt = now
+    local gap = world.gapMax
+    world.gapMax = 0
+    observeWorldSave(now, gap)
+    assistWorldSave(now)
+end
+
+-- Whether the world-file watermark may be believed right now, and why not:
+--   "active"    - no marker file at all: believed at once
+--   "waiting"   - "companion_grace": a marker exists but was never accepted this uptime; believed
+--                 once 2 saves were seen and S.COMPANION_GRACE_MS passed since the first one;
+--                 "companion_unpolled": the marker was not read yet
+--   "companion" - the companion's marker was accepted this uptime: never believed
+--   "disabled"  - "path_unknown", "path_mismatch", "root_replaced" or "newer_epoch"
+local function worldGate(now)
+    if world.disabled then return "disabled", world.disabled end
+    if durableConfirmed then return "companion", nil end
+    if durableState == "missing" then return "active", nil end
+    if durableState == "idle" then return "waiting", "companion_unpolled" end
+    if world.saves >= 2 and now - world.firstSaveAt >= S.COMPANION_GRACE_MS then return "active", nil end
+    return "waiting", "companion_grace"
+end
+
+-- True when a record stamped (epoch, seq) is inside a world save by the world file's word: the
+-- running epoch, at or below the world-file watermark, while that source is "active". The only
+-- entry to the weak watermark; everything else keeps asking S.epochVerdict.
+function S.worldSaved(epoch, seq)
+    if md == nil or world.seq == nil or epoch ~= md.meta.epoch or not finiteInt(seq) or seq > world.seq then return false end
+    return (worldGate(EC.now())) == "active"
+end
+
+-- S.durableStatus().world:
+--   state, reason   worldGate above
+--   seq             the world-file watermark (nil until a save confirmed one)
+--   saves           world saves seen this uptime; sinceSaveMs: since the last one (nil if none)
+--   stallMaxMs      longest stall a seen save caused, estimated from the tick gaps (nil if none)
+--   assist          "idle" (not stepped in), "set" (set the engine from assistFrom to
+--                   assistMinutes), "reverted" (set, then someone put the engine back to 0),
+--                   "restored" (option turned 0, assistFrom put back), "off" (option is 0 and
+--                   nothing was set), "unavailable" (the engine value cannot be read or set)
+--   engineMinutes   the engine's SaveWorldEveryMinutes at the last reading (nil if unreadable)
+local function worldStatus(now)
+    local state, reason = worldGate(now)
+    return {
+        state = state, reason = reason, seq = world.seq, saves = world.saves,
+        sinceSaveMs = world.lastSaveAt and now - world.lastSaveAt or nil,
+        stallMaxMs = world.stallMax,
+        assist = world.assist, assistFrom = world.assistFrom, assistMinutes = world.assistTo,
+        engineMinutes = world.engine,
+    }
 end
 
 -- What this process knows about the save, for the callers that must not guess and for the status
@@ -478,6 +730,7 @@ function S.durableStatus()
         seq = durableSeq,
         ageMs = durableAt ~= nil and (EC.now() - durableAt) or nil,
         status = durableState,
+        world = worldStatus(EC.now()),
     }
 end
 
@@ -658,6 +911,8 @@ function S.onServerStarted()
         local ok, err = pcall(S.Merge.onStarted)
         if not ok then EC.log("identity start pass failed: " .. tostring(err)) end
     end
+    -- seqs issued by start-up itself are not economy use for the save assist
+    world.startSeq = md.meta.seq
     EC.log("server ready version=" .. EC.VERSION .. " schema=" .. tostring(md.schemaVersion)
         .. " epoch=" .. md.meta.epoch .. " loadedSeq=" .. tostring(md.meta.loadedSeq)
         .. " remoteReadOnly=" .. tostring(EC.sandbox("RemoteReadOnly", true)))
@@ -778,6 +1033,7 @@ end
 
 Events.OnTickEvenPaused.Add(function()
     S.pollDurable()
+    S.pollWorldSave()
     S.pollWatched()
     S.flushItemSyncs()
 end)
