@@ -2059,7 +2059,9 @@ function Page:refreshStatus()
         self.worldLines = world and P.worldSaveLines(world) or nil
         -- without a companion marker the world-file source (ECServer S.worldSaved) confirms transfers
         self.noWatermark = status.durableSource ~= "companion" and not (world ~= nil and world.state == "active")
-        if status.durableSource == "companion" then
+        -- the world file standing in for a companion of this uptime (fallen behind: a warning; its
+        -- marker removed: none) is told by the world-file line below, not by the stopped marker
+        if status.durableSource == "companion" and not (world ~= nil and world.state == "active") then
             if state ~= nil and state ~= "confirmed" then
                 pill("Admin_Rec_PillWatermark", stateText, "warn")
             else

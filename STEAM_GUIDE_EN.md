@@ -510,8 +510,8 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [h3]companion[/h3]
 [list]
 [*] [b]What it is[/b]: a Node 24 tool shipped with the source; it [b]does not run with a Workshop subscription[/b]. Deploy it on the server host.
-[*] [b]Save confirmation[/b]: it reads the content of the world save, which is more reliable than the file time; once it has confirmed this run, the file time is no longer used. Paid slots also need it (or a restart) to start.
-[*] [b]Stopped mid-run[/b]: if it stops after it has confirmed this run, the world save time does not take over for this run; item transfers stop at 64 until it is back or the server restarts, and deleting the confirmation file does not help then.
+[*] [b]Save confirmation[/b]: it reads the content of the world save, which is more reliable than the file time; once it has confirmed this run, the file time is normally not used. Paid slots also need it (or a restart) to start.
+[*] [b]Stopped mid-run[/b]: if it stops after it has confirmed this run, the world save time takes over for item transfers once companion has not caught up with a world save for 10 minutes and through the next world save, and the admin overview warns that the companion file is not being updated. It switches back when companion catches up; if you no longer use companion, delete the confirmation file and the warning goes away.
 [*] [b]Identity import[/b]: it exports the server whitelist to the economy so player identities import automatically.
 [*] [b]Update together[/b]: if you run it, update it whenever you update this mod.
 [/list]

@@ -49,14 +49,16 @@ local durableConfirmed = false         -- a marker was accepted at least once th
 -- polledAt/tickAt/gapMax: its throttle and the longest tick gap of the current poll window;
 -- path: nil until the .bin was located once, then "ok" or why not; rel: that .bin under the
 -- saves root; baseMin/baseSeq: file minute and md.meta.seq at the last valid reading; seq: what
--- the world file confirmed; trusted: the highest of that confirmed while the source was believed,
--- never lowered this uptime (the weak watermark); saves/firstSaveAt/lastSaveAt/stallMax: the saves
--- seen; saveGapMax: the longest time between two of them; skipRun: saves in a row this start's own
--- epochs.json line was missing for; disabled: why the watermark stops moving; startedAt/startSeq:
--- the start and its seq once start-up was done; assist/assistFrom/assistTo/assistCleared/engine:
--- the save assist and the engine value read last; engineSince: since when that value is positive;
--- overdueLogged: its saves not showing up was logged; setFailed/restoreFailed/changeFailed: an
--- engine write that was refused, logged once.
+-- the world file confirmed, seqAt: when it last moved; trusted: the highest of that confirmed while
+-- the source was believed, never lowered this uptime (the weak watermark); lagSeq/lagAt/lagSaves:
+-- the oldest point the world file confirmed that an accepted companion marker has not reached
+-- yet, when the world file confirmed it, and the believed saves seen since (that one included);
+-- saves/firstSaveAt/lastSaveAt/stallMax: the saves seen; saveGapMax: the longest time between two
+-- of them; skipRun: saves in a row this start's own epochs.json line was missing for; disabled:
+-- why the watermark stops moving; startedAt/startSeq: the start and its seq once start-up was
+-- done; assist/assistFrom/assistTo/assistCleared/engine: the save assist and the engine value read
+-- last; engineSince: since when that value is positive; overdueLogged: its saves not showing up
+-- was logged; setFailed/restoreFailed/changeFailed: an engine write that was refused, logged once.
 local function newWorldWatch(startSeq)
     return { polledAt = 0, gapMax = 0, saves = 0, skipRun = 0, startedAt = EC.now(), startSeq = startSeq, assist = "idle" }
 end
@@ -397,9 +399,10 @@ end
 -- record of that epoch stamped seq <= that seq is therefore inside a save on disk. This is the
 -- strong watermark: the only one paid entitlements, delivery stamps and the removal of stale
 -- copies accept (S.epochVerdict, S.claimVerdict), and the one thing the epoch history alone can
--- never say about the running epoch. Without a companion, the transfer side clears on the weaker
--- world-file watermark below (S.worldSaved) without a restart; the rest still waits for a
--- companion marker or a restart.
+-- never say about the running epoch. Without a companion, or with one that stopped confirming
+-- the saves the world file sees (see worldGate), the transfer side clears on the weaker world-file
+-- watermark below (S.worldSaved) without a restart; the rest still waits for a companion marker
+-- or a restart.
 --
 -- One line, {realmId, epoch, seq, ts}, under the same Lua cache root as our own exports: a local
 -- companion file a client cannot reach. No client command may ever report a watermark, and this
@@ -515,7 +518,7 @@ end
 -- content, so it only answers S.worldSaved (the transfer side). S.epochVerdict, S.claimVerdict and
 -- S.durableStatus().seq keep meaning the companion's watermark alone.
 S.WORLD_POLL_MS = 15000                 -- its own throttle: a confirmation lags one reading behind
-S.COMPANION_GRACE_MS = 600000           -- a marker never accepted this uptime: wait this long after the first save seen
+S.COMPANION_GRACE_MS = 600000           -- a marker not accepted, or behind a world save: wait this long after that save
 S.WORLD_SKIP_MAX = 3                    -- saves in a row without this start's epochs.json line before the watch stops
 S.WORLD_SAVE_FILE = "global_mod_data.bin"
 S.WORLD_SAVE_TMP = "global_mod_data.tmp"
@@ -617,13 +620,33 @@ local function observeWorldSave(now, gap)
             disableWorld(trust)
         elseif trust == "skip" and world.skipRun >= S.WORLD_SKIP_MAX then
             disableWorld("journal_missing")
-        elseif trust == "ok" and (world.seq == nil or world.baseSeq > world.seq) then
-            world.seq = world.baseSeq
+        elseif trust == "ok" then
+            if world.seq == nil or world.baseSeq > world.seq then world.seq, world.seqAt = world.baseSeq, now end
+            -- a companion that confirmed this uptime but has not reached what this save confirmed
+            if durableConfirmed and durableSeq ~= nil and world.seq > durableSeq then
+                if world.lagSeq == nil then
+                    world.lagSeq, world.lagAt, world.lagSaves = world.seq, now, 1
+                else
+                    world.lagSaves = world.lagSaves + 1
+                end
+            end
         end
     elseif base ~= nil and tmp ~= true and minute < base then
         emitEvent("worldSave.clockBack", {})
     end
     world.baseMin, world.baseSeq = minute, md.meta.seq
+end
+
+-- The companion reached the point it lagged behind: the lag starts over at what the world file
+-- confirmed since, if the companion is behind that too (counted from when the world file
+-- confirmed it, one save), else it is gone.
+local function settleLag()
+    if world.lagSeq == nil or durableSeq == nil or durableSeq < world.lagSeq then return end
+    if world.seq ~= nil and world.seq > durableSeq then
+        world.lagSeq, world.lagAt, world.lagSaves = world.seq, world.seqAt, 1
+    else
+        world.lagSeq, world.lagAt, world.lagSaves = nil, nil, nil
+    end
 end
 
 -- ---------- world save assist ----------
@@ -736,19 +759,37 @@ local function assistWorldSave(now)
     emitEvent("worldSave.assist", { action = "set", from = cur, to = want })
 end
 
+-- A companion marker accepted this uptime that stays behind a point the world file confirmed, for
+-- 2 believed saves and S.COMPANION_GRACE_MS since that point: the companion stopped (its file gone
+-- or invalid counts the same). A companion that confirms every save late but reaches each point
+-- within the grace never matches. Reads durableSeq itself, so a marker accepted since the last
+-- poll ends it at once.
+local function companionLags(now)
+    return world.lagSeq ~= nil and durableSeq ~= nil and durableSeq < world.lagSeq and world.lagSaves >= 2
+        and now - world.lagAt >= S.COMPANION_GRACE_MS
+end
+
 -- Whether the world-file watermark may move right now, and why not:
 --   "active"    - no marker file at all: believed at once; "companion_stale": a marker exists but
---                 was never accepted this uptime, believed after the grace below (transfers clear
---                 on world saves while delivery stamps and paid entitlements still wait on it)
+--                 was never accepted this uptime, believed after the grace below, or one accepted
+--                 this uptime lags behind the world file (companionLags) and is believed until the
+--                 companion catches up (transfers clear on world saves while delivery stamps and
+--                 paid entitlements still wait on the marker). That lagging marker removed (the
+--                 companion never deletes it, so someone took it away): believed with no reason,
+--                 as a server that no longer runs a companion
 --   "waiting"   - "companion_grace": a marker exists but was never accepted this uptime; believed
 --                 once 2 saves were seen and S.COMPANION_GRACE_MS passed since the first one;
 --                 "companion_unpolled": the marker was not read yet
---   "companion" - the companion's marker was accepted this uptime: the world file moves nothing
+--   "companion" - the companion's marker was accepted this uptime and keeps up: the world file
+--                 moves nothing; what it confirmed before stays
 --   "disabled"  - "path_unknown", "path_mismatch", "root_replaced", "newer_epoch" or
 --                 "journal_missing" (this start's epochs.json line missing for S.WORLD_SKIP_MAX saves)
 local function worldGate(now)
     if world.disabled then return "disabled", world.disabled end
-    if durableConfirmed then return "companion", nil end
+    if durableConfirmed then
+        if companionLags(now) then return "active", durableState ~= "missing" and "companion_stale" or nil end
+        return "companion", nil
+    end
     if durableState == "missing" then return "active", nil end
     if durableState == "idle" then return "waiting", "companion_unpolled" end
     if world.saves >= 2 and now - world.firstSaveAt >= S.COMPANION_GRACE_MS then return "active", "companion_stale" end
@@ -758,7 +799,8 @@ end
 -- Throttled by S.WORLD_POLL_MS on its own; every call (every tick) also measures the tick gap.
 -- Observing always runs, companion or not; the weak watermark only takes what was confirmed while
 -- the source is believed, so a source that becomes believed later (the companion grace over, the
--- marker found missing) moves it at the next poll without waiting for another save.
+-- marker found missing, an accepted companion falling behind) moves it at the next poll without
+-- waiting for another save.
 function S.pollWorldSave()
     if md == nil then return end
     local now = EC.now()
@@ -770,6 +812,7 @@ function S.pollWorldSave()
     local gap = world.gapMax
     world.gapMax = 0
     observeWorldSave(now, gap)
+    settleLag()
     if world.seq ~= nil and (world.trusted == nil or world.seq > world.trusted) and (worldGate(now)) == "active" then
         world.trusted = world.seq
         notifyWatermark("world", world.trusted)
@@ -839,9 +882,11 @@ local function worldStatus(now)
 end
 
 -- What this process knows about the save, for the callers that must not guess and for the status
--- UI. `source` is "companion" only while a marker accepted during THIS uptime is being trusted;
--- "none" means "no watermark for this uptime" and never means "the companion is not running" -
--- `status` is the one that says which it was:
+-- UI. `source` is "companion" once a marker was accepted during THIS uptime, and stays so: a
+-- companion that stopped writing leaves its last marker "confirmed" here, and only `world` (state
+-- "active", reason "companion_stale") says it fell behind the world saves. "none" means "no
+-- watermark for this uptime" and never means "the companion is not running" - `status` is the one
+-- that says which it was:
 --   "idle"          - not polled yet this uptime
 --   "missing"       - no such file (companion never wrote one, or not since this start)
 --   "unreadable"    - the file is there but could not be opened or read

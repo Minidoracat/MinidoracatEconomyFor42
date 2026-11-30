@@ -1264,6 +1264,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 14   -- +14: the weak watermark once
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: an administrator's void decision on the world save watermark (scenario 44d WW-23..26: held before any save, still held by a save that began before it, cleared as admin_discarded by the online pass once a save covers it, and the hold it opened resolved with it)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 15   -- +15: a newer start is told by its start count, not its epoch clock (WS-19..21); a missing own epochs.json line stops the source only on the third save in a row (WS-22..23); the assist re-decides after the option is off in the same reading as an undone value or off and on from the admin page (WA-15..16), never writes or follows once the watch is disabled but still puts back (WA-17..18), reads its own write in the same poll (WA-19), tries and logs a refused write once (WA-20..21); whether the next save is expected (WA-22..23); the stall hint names the assist only when it set the engine (RW-10)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: an engine timer whose saves the watch never sees stops counting as saving (WA-24); WA-15 now reads the assist as off once the option is 0 after an undone value
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: a companion accepted this uptime that falls behind the world saves (scenario 44d CL-1..8: not replaced after one save or inside the grace, replaced after two saves and the grace without a new save, the source again once it catches up, never replaced when late but inside the grace each time, never by a disabled watch, a marker gone follows the same rule, stuck transfers clear online, the strong verdicts unchanged); the refusal follows the world-file source then (CL-9)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -8831,6 +8832,122 @@ io.write("scenario 44d: the transfer side on the world save watermark\n")
         check(heldUnsaved == 1 and M.recoveryStatus(login).held == 0 and R.heldRecord(login, "pend:" .. id) ~= nil
             and R.heldRecord(login, "pend:" .. id).resolvedAt ~= nil,
             "WW-26: the hold the unsaved void decision opened is resolved once the record clears, so the player has no open hold left")
+    end)()
+    -- a companion marker accepted this uptime that then stops: the world file stands in once a point
+    -- it confirmed stays unreached for 2 believed saves and the grace (CL-1..8)
+    local lagHeard = {}
+    S.onWatermark(function(source, seq) if listening then lagHeard[#lagHeard + 1] = source .. ":" .. tostring(seq) end end)
+    local function W() return S.durableStatus().world end
+    local function marker(seq)
+        local meta = S.modData().meta
+        files[S.DURABLE_FILE] = { lines = { EC.jsonEncode({ realmId = meta.realmId, epoch = meta.epoch, seq = seq, ts = nowMs }) } }
+        return S.pollDurable(true).status
+    end
+    ;(function()
+        local s = fresh()
+        local epoch = S.modData().meta.epoch
+        confirmStrong()
+        assert(sell(s).ok)
+        local a = S.modData().meta.seq
+        confirmWeak()
+        local oneSave = W().state == "companion" and W().reason == nil and not S.worldSaved(epoch, a)
+        nowMs = nowMs + S.COMPANION_GRACE_MS; poll()
+        local oneSaveLate = W().state == "companion" and W().reason == nil and not S.worldSaved(epoch, a)
+        local s2 = fresh()
+        confirmStrong()
+        assert(sell(s2).ok)
+        local b = S.modData().meta.seq
+        confirmWeak(); confirmWeak()
+        check(oneSave and oneSaveLate and W().state == "companion" and W().reason == nil and W().seq == nil
+            and not S.worldSaved(S.modData().meta.epoch, b) and s ~= nil,
+            "CL-1: an accepted companion behind the world file stays the source after one save past the grace, or two saves inside it")
+        local heardBefore = #lagHeard
+        nowMs = nowMs + S.COMPANION_GRACE_MS; poll()
+        local takenOver = W().state == "active" and W().reason == "companion_stale" and S.worldSaved(S.modData().meta.epoch, b)
+            and W().seq ~= nil and W().seq >= b and #lagHeard == heardBefore + 1 and lagHeard[#lagHeard] == "world:" .. tostring(W().seq)
+        check(takenOver and epoch ~= nil,
+            "CL-2: two saves and the grace with the companion still behind: the world file stands in at the next poll, no new save needed, and listeners hear it")
+        local durable, trusted = S.durableStatus().seq, W().seq
+        local mid = durable + 1
+        check(takenOver and durable < trusted and S.epochVerdict(S.modData().meta.epoch, mid) == "current"
+            and S.claimVerdict(S.modData().meta.epoch, mid) == "current" and S.durableStatus().source == "companion"
+            and S.durableStatus().status == "confirmed",
+            "CL-8: while the world file stands in, epochVerdict and claimVerdict between the companion's watermark and the weak one stay current")
+        -- the companion catches up: its gate at once, before any poll
+        local caught = marker(S.modData().meta.seq) == "confirmed" and W().state == "companion" and W().reason == nil
+        assert(sell(s2).ok)
+        local c = S.modData().meta.seq
+        confirmWeak(); confirmWeak()
+        local kept = W().state == "companion" and W().seq == trusted and S.worldSaved(S.modData().meta.epoch, b)
+            and not S.worldSaved(S.modData().meta.epoch, c)
+        nowMs = nowMs + S.COMPANION_GRACE_MS; poll()
+        check(caught and kept and W().state == "active" and W().reason == "companion_stale" and S.worldSaved(S.modData().meta.epoch, c),
+            "CL-3: a companion that catches up is the source again at once; the weak watermark stays and stops, and falling behind again needs two saves and the grace again")
+    end)()
+    ;(function()
+        local s = fresh()
+        confirmStrong()
+        local behind, everTaken = nil, false
+        local start = nowMs
+        for _ = 1, 15 do
+            assert(sell(s).ok)
+            local point = S.modData().meta.seq
+            nowMs = nowMs + 4 * 60000
+            confirmWeak()
+            if W().state ~= "companion" then everTaken = true end
+            -- the companion reaches the previous save's point only after this save was seen
+            if behind ~= nil then marker(behind) end
+            poll()
+            if W().state ~= "companion" then everTaken = true end
+            behind = point
+        end
+        check(not everTaken and W().seq == nil and nowMs - start > 5 * S.COMPANION_GRACE_MS,
+            "CL-4: a companion that confirms every save one save late but reaches each point inside the grace is never replaced, however long it runs")
+    end)()
+    ;(function()
+        local s = fresh()
+        confirmStrong()
+        assert(sell(s).ok)
+        confirmWeak(); confirmWeak()
+        local own = files[S.EPOCHS_FILE]
+        own.lines[#own.lines + 1] = EC.jsonEncode({ epoch = tostring(tonumber(S.modData().meta.epoch) + 1), loadedSeq = 0, n = S.startIndex + 1 })
+        confirmWeak()
+        nowMs = nowMs + S.COMPANION_GRACE_MS; poll()
+        check(W().state == "disabled" and W().reason == "newer_epoch" and W().seq == nil,
+            "CL-5: a disabled watch never stands in for a companion that fell behind")
+    end)()
+    ;(function()
+        local s = fresh()
+        local epoch = S.modData().meta.epoch
+        confirmStrong()
+        files[S.DURABLE_FILE] = nil
+        local gone = S.pollDurable(true).status == "missing"
+        assert(sell(s).ok)
+        local a = S.modData().meta.seq
+        confirmWeak()
+        local notYet = W().state == "companion" and W().reason == nil and not S.worldSaved(epoch, a)
+        confirmWeak()
+        nowMs = nowMs + S.COMPANION_GRACE_MS; poll()
+        local stoodIn = W().state == "active" and W().reason == nil and S.worldSaved(epoch, a)
+        -- written again, the companion is the source again
+        local back = marker(S.modData().meta.seq) == "confirmed" and W().state == "companion" and W().reason == nil
+        check(gone and notYet and S.durableStatus().source == "companion" and stoodIn and back,
+            "CL-6: an accepted marker that is removed is not replaced at once; after the same two saves and grace the world file stands in with nothing called stale, until a marker is accepted again")
+    end)()
+    ;(function()
+        local s = fresh()
+        local login = s:getUsername()
+        confirmStrong()
+        for _ = 1, R.PENDING_MAX do assert(sell(s).ok) end
+        local full = sell(s)
+        confirmWeak(); ticks(3); confirmWeak(); ticks(3)
+        local stillFull = pend(s) == R.PENDING_MAX and W().state == "companion"
+        nowMs = nowMs + S.COMPANION_GRACE_MS; poll()
+        ticks(3)
+        local again = sell(s)
+        check(full.error == "recovery_pending" and stillFull and W().reason == "companion_stale" and openReceipts(login) == 1
+            and again.ok and pend(s) == 1,
+            "CL-7: transfers stuck at the pending bound behind a stopped companion clear online once the world file stands in, and selling works again")
     end)()
     listening = false
 
@@ -23355,6 +23472,13 @@ end
         "TX-1f: an assist someone else undid names the engine value or the option off and on; another value that saves waits for the next save")
     check(okW and step(noCompanion(world("disabled", true, "idle", "newer_epoch"))) == "wait_restart",
         "TX-1f: a disabled world-file source frees it only at a restart, whatever the engine saves")
+    -- CL-9: a companion of this uptime that fell behind leaves the world-file source active, whose rules apply
+    local function lagging(w) return refusal("companion", "confirmed", w, detail) end
+    check(okW and step(lagging(world("active", false, "off", "companion_stale"))) == "wait_world_save"
+        and step(lagging(world("active", false, "external", "companion_stale"))) == "wait_engine_save"
+        and step(lagging(world("active", true, "off", "companion_stale"))) == "wait_save"
+        and step(lagging(world("companion", false, "off"))) == "wait_save",
+        "CL-9: with a companion marker that fell behind, the refusal follows the world-file source; a companion keeping up waits for the next save")
     -- a unit left in an unfinished transfer clears at the next login, whatever confirms saves
     check(okW and step(noCompanion(world("active", false, "off"), { reason = "unit_in_pending_operation", action = "wait_save" })) == "wait_save"
         and step(refusal("none", "missing", nil, { reason = "unit_in_pending_operation", action = "wait_save" })) == "wait_save",

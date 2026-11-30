@@ -156,19 +156,20 @@ local function recoveryError(detail, recovery)
         local verdict = getTextOrNull(T .. "Admin_Rec_Verdict_" .. detail.verdict)
         if verdict then lines[#lines + 1] = getText(T .. "Recovery_SourceVerdict", verdict) end
     end
-    -- Which save frees a transfer waiting on one. A companion marker of this uptime, or the
-    -- world-file source (active, or waiting out its grace) on a server whose world saves come,
-    -- clears it with the next save. That source on a server that never saves the world waits for
-    -- the host to turn saving on, which needs no restart: the option when the assist never stepped
-    -- in or put the original value back, the engine value (or the option off and on again) when
-    -- someone changed what the assist set, since the assist leaves that alone. A disabled source
-    -- only clears at a restart. A status from an older server without `world`: no marker ever
-    -- ("missing") means a restart. A unit still in an unfinished transfer clears at login, so it
-    -- keeps its own step.
+    -- Which save frees a transfer waiting on one. A companion marker of this uptime that keeps up,
+    -- or the world-file source (active, or waiting out its grace) on a server whose world saves
+    -- come, clears it with the next save. A companion that fell behind leaves the world-file source
+    -- active, and that source's rules apply. That source on a server that never saves the world
+    -- waits for the host to turn saving on, which needs no restart: the option when the assist
+    -- never stepped in or put the original value back, the engine value (or the option off and on
+    -- again) when someone changed what the assist set, since the assist leaves that alone. A
+    -- disabled source only clears at a restart. A status from an older server without `world`: no
+    -- marker ever ("missing") means a restart. A unit still in an unfinished transfer clears at
+    -- login, so it keeps its own step.
     local step = detail.action
+    local world = type(recovery) == "table" and type(recovery.world) == "table" and recovery.world or nil
     if step == "wait_save" and detail.reason ~= "unit_in_pending_operation" and type(recovery) == "table"
-        and recovery.durableSource ~= "companion" then
-        local world = type(recovery.world) == "table" and recovery.world or nil
+        and (recovery.durableSource ~= "companion" or (world ~= nil and world.state == "active")) then
         if world == nil then
             if recovery.durableStatus == "missing" then step = "wait_restart" end
         elseif world.state == "disabled" then

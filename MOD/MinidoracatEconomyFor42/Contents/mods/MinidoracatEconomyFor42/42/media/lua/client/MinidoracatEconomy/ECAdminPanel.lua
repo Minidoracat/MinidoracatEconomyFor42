@@ -3852,13 +3852,16 @@ function Admin:refreshSystemReader()
         tr("Admin_Sys_LoadedSeqNote") .. "\n" .. tr("Admin_Sys_SizeNote"))
     addReaderLine(rows, tr("Admin_Sys_Seq"), amountText(sys.seq or 0))
     -- the companion's watermark: left out while the world file confirms on its own (no marker in
-    -- sight), where "none yet" would read as nothing being confirmed; the source row says who does.
-    -- Shown without one it is a warning even when the world file covers transfers: a marker is
-    -- there and the companion has confirmed nothing this uptime (grace, companion_stale).
-    if not (durable ~= nil and durable.seq == nil and type(durable.world) == "table"
+    -- sight, or the marker of this uptime removed), where "none yet" or a stopped value would read
+    -- as the thing to watch; the source row says who confirms. Shown without one it is a warning
+    -- even when the world file covers transfers: a marker is there and the companion has confirmed
+    -- nothing this uptime (grace, companion_stale). Shown with one while the world file stands in
+    -- (companion_stale) it is the companion's last, stopped value: a warning too.
+    if not (durable ~= nil and type(durable.world) == "table"
             and durable.world.state == "active" and durable.world.reason == nil) then
+        local stale = durable ~= nil and type(durable.world) == "table" and durable.world.reason == "companion_stale"
         if durable ~= nil and durable.seq ~= nil then
-            addReaderLine(rows, tr("Admin_Sys_Durable"), amountText(durable.seq), nil, nil)
+            addReaderLine(rows, tr("Admin_Sys_Durable"), amountText(durable.seq), stale and "warn" or nil, nil)
         else
             addReaderLine(rows, tr("Admin_Sys_Durable"), tr("Admin_Sys_DurableNone"), "warn", nil)
         end
