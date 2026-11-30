@@ -61,9 +61,11 @@ local durableConfirmed = false         -- a marker was accepted at least once th
 -- one, and whether the assist had asked for that one; paceAt/saveGapMax: the last save the assist
 -- did not ask for and the longest time between two of those; skipRun: saves in a row this start's
 -- own epochs.json line was missing for; disabled: why the watermark stops moving; startedAt: the
--- start; need: the seq at which the transfer side last asked for a world save (S.needWorldSave),
--- until a save confirmation reaches it; assist/assistFrom/assistTo/assistCleared/engine: the save
--- assist and the engine value read last; assistSaves: the saves seen when it set the engine;
+-- start; need: the newest seq the transfer side asked a world save for (S.needWorldSave), until a
+-- save confirmation reaches it; assist/assistFrom/assistTo/assistCleared/engine: the save
+-- assist and the engine value read last; assistLoose: the assist's value left the engine before
+-- its save was seen, so the next save seen may still be that one;
+-- assistSaves: the saves seen when it set the engine;
 -- assistCount: the saves it asked for this uptime; engineSince: since when that value is positive;
 -- overdueLogged: its saves not showing up was logged; setFailed/restoreFailed/changeFailed: an
 -- engine write that was refused, logged once.
@@ -620,8 +622,11 @@ local function observeWorldSave(now, gap)
     if base ~= nil and tmp ~= true and minute > base then
         world.saves = world.saves + 1
         world.firstSaveAt = world.firstSaveAt or now
-        -- a save the assist asked for is no sample of a schedule of the server's own
-        local asked = world.assist == "set"
+        -- A save the assist asked for is no sample of a schedule of the server's own. Nor is the
+        -- first one after its value left the engine unseen: the engine does not withdraw a save
+        -- it already queued (ServerMap.java:527-539, e.g. behind a backup still running).
+        local asked = world.assist == "set" or world.assistLoose == true
+        world.assistLoose = nil
         if not asked then
             if world.paceAt ~= nil and (world.saveGapMax == nil or now - world.paceAt > world.saveGapMax) then
                 world.saveGapMax = now - world.paceAt
@@ -752,10 +757,10 @@ local function assistWorldSave(now)
     if w.assistTo ~= nil then
         local done = false
         if w.assist == "set" and cur ~= nil and cur ~= w.assistTo then
-            w.assist = cur == 0 and "reverted" or "external"
+            w.assist, w.assistLoose = cur == 0 and "reverted" or "external", w.saves == w.assistSaves or nil
         elseif w.assist == "set" and want <= 0 and cur == w.assistTo then
             if pcall(function() opt:setValue(w.assistFrom) end) then
-                w.assist, w.assistCleared = "restored", true
+                w.assist, w.assistCleared, w.assistLoose = "restored", true, w.saves == w.assistSaves or nil
                 noteEngine(w.assistFrom, now)
                 EC.log("SaveWorldEveryMinutes set back from " .. tostring(w.assistTo) .. " to "
                     .. tostring(w.assistFrom) .. ": sandbox option WorldSaveAssistMinutes is 0")
@@ -925,13 +930,14 @@ function S.worldAssistNow()
     readWorldSave(EC.now())
 end
 
--- The transfer side asks for a world save (ECRecovery: a player's open receipts or the receipt
--- table near their bounds, or a transfer of this server's own refused until a save judges it).
--- The request is the seq it was made at: everything waiting was issued at or below it. Kept until
--- a save confirmation reaches it; the assist acts on it at its next decision.
-function S.needWorldSave()
-    if md == nil then return end
-    world.need = md.meta.seq
+-- The transfer side asks for a world save (ECRecovery: a player's unconfirmed transfers or the
+-- receipt table near their bounds, or a transfer of this server's own refused until a save judges
+-- it). The request is a seq, the receipt's own that waits (the running seq when the whole table
+-- does): everything waiting was issued at or below it. Several requests keep the newest. Kept
+-- until a save confirmation reaches it; the assist acts on it at its next decision.
+function S.needWorldSave(seq)
+    if md == nil or not finiteInt(seq) then return end
+    if world.need == nil or seq > world.need then world.need = seq end
 end
 
 -- True when a record stamped (epoch, seq) is inside a world save by the world file's word: the

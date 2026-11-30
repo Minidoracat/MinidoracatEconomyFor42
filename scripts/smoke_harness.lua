@@ -1270,6 +1270,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: second review of the sta
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 7    -- +7: the save assist asks for one save at a time (scenario 44c-2 WA-25..27: put back in the poll that sees the save, recorded under the current seq; the request ends with it and a later one waits for the option's minutes since that save; a refused put-back keeps it set and is tried every poll), asked only by the transfer side (scenario 44d WA-28..31: a player's open transfers reaching R.PENDING_ASK, a refusal at the pending bound, the receipt table at R.OPS_PRUNE_AT or refused at R.OPS_MAX, a refusal over an item still in an unfinished transfer); WA-1/7/8 now ask with S.needWorldSave, WA-7 lets economy use alone never step in, WA-18 puts the value back at the save that disables the watch, RW-10 counts an assist that asked this uptime and the idle row names the count
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: review of the one-save assist (scenario 44d WA-32: records in the player's own table with no receipt behind them ask for nothing; WA-33: a save that does not reach the transfer that asked keeps the request; WA-34: a marker never accepted this uptime gets the second save its grace needs; scenario 44c-2 WA-35: saves the assist asked for are no pace of the server's own; WA-36: the longest stall remembers whether the assist asked for that save); WA-26 asks at a seq no save covers yet, WA-31 claims the item in a transfer this server holds a receipt for, RW-10 reads the stall's own flag
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: the other lanes of that review (scenario 44c-2 WA-37: a save seen in the same poll never overrides a value someone else set or the option turned 0, and the put-back after a followed option restores the original; WA-38: S.worldAssistNow reads the world save before it asks; scenario 44d WA-39: a companion that stopped mid-run gets the second save its stand-in needs); RW-10 also reads the row of an engine that saves on its own timer
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 6    -- +6: second review of the one-save assist (scenario 44c-2 WA-40: the save asked for seen in the poll that finds the option at other minutes is put back, never followed; WA-41: a save that lands after the assist's value left the engine is no sample of the server's own pace; scenario 44d WA-42: receipts a save already covered do not count toward R.PENDING_ASK, however many stay open; WA-43: a receipt written for an operation id issued earlier asks on its own seq; WA-44: a claimed item the receipt does not hold asks for nothing; WA-45: a refusal no save moves on does not tell the player to wait for one); WA-29 reads the refusal's next step, WA-31 puts the claimed unit in the server's receipt, the pending-bound fixture of the refusal-detail scenario sets the bound to the records present (a smaller bound is the oversized-table refusal now)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -8115,7 +8116,7 @@ io.write("scenario 44c: world save assist\n")
     local function W() return S.durableStatus().world end
 
     start(0, nil)
-    S.needWorldSave()
+    S.needWorldSave(S.modData().meta.seq)
     after(9)
     local early = serverOptionsFake[OPT]
     local quiet = print
@@ -8134,30 +8135,30 @@ io.write("scenario 44c: world save assist\n")
     after(1); after(30)
     check(W().assist == "reverted" and serverOptionsFake[OPT] == 0 and serverOptionSets == 1,
         "WA-2: an engine put back to 0 afterwards is reported and never set again")
-    start(0, nil); S.needWorldSave(); after(11)
+    start(0, nil); S.needWorldSave(S.modData().meta.seq); after(11)
     local wasSet = serverOptionsFake[OPT] == 10
     SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 0
     after(1)
     check(wasSet and serverOptionsFake[OPT] == 0 and W().assist == "restored" and serverOptionSets == 2 and assists[#assists] == "restored:10>0",
         "WA-3: the option turned 0 puts the original value back while the engine still holds the one set")
-    start(0, nil); S.needWorldSave(); after(11)
+    start(0, nil); S.needWorldSave(S.modData().meta.seq); after(11)
     serverOptionsFake[OPT] = 30
     SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 0
     after(1)
     check(serverOptionsFake[OPT] == 30 and serverOptionSets == 1 and W().assist == "off",
         "WA-4: a value changed by someone else since is left alone when the option turns 0, and the assist reads as off")
-    start(5, nil); S.needWorldSave(); after(30)
+    start(5, nil); S.needWorldSave(S.modData().meta.seq); after(30)
     check(serverOptionsFake[OPT] == 5 and serverOptionSets == 0 and W().assist == "idle" and W().engineMinutes == 5,
         "WA-5: an engine that already saves on a timer is never touched")
-    start(0, 0); S.needWorldSave(); after(30)
+    start(0, 0); S.needWorldSave(S.modData().meta.seq); after(30)
     local off = serverOptionsFake[OPT] == 0 and serverOptionSets == 0 and W().assist == "off"
-    start(nil, nil); S.needWorldSave(); after(30)
+    start(nil, nil); S.needWorldSave(S.modData().meta.seq); after(30)
     check(off and W().assist == "unavailable" and W().engineMinutes == nil,
         "WA-6: option 0 never steps in, and an unreadable engine value is reported as such")
     start(0, nil)
     for _ = 1, 40 do S.newId(); after(1) end
     local unused = serverOptionsFake[OPT] == 0 and serverOptionSets == 0 and W().assist == "idle" and W().assistCount == nil
-    S.needWorldSave(); after(0.5)
+    S.needWorldSave(S.modData().meta.seq); after(0.5)
     check(unused and serverOptionsFake[OPT] == 10 and serverOptionSets == 1 and W().assistCount == 1,
         "WA-7: economy use alone never steps in however long it goes on; a save request after the wait gets it")
     start(0, nil)
@@ -8166,7 +8167,7 @@ io.write("scenario 44c: world save assist\n")
     after(0.5)
     lastPlayedFake[rel] = "01/12/2026 10:05"
     after(5)
-    S.newId(); S.needWorldSave()
+    S.newId(); S.needWorldSave(S.modData().meta.seq)
     after(6)
     local notYet = serverOptionsFake[OPT] == 0 and W().saves == 1
     after(4.1)
@@ -8204,7 +8205,7 @@ io.write("scenario 44c-2: the save assist follows the option\n")
         SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = nil
         nowMs = nowMs + 61000
         fire("OnServerStarted")
-        S.needWorldSave()
+        S.needWorldSave(S.modData().meta.seq)
         after(11)
         return serverOptionsFake[OPT] == 10 and W().assist == "set" and serverOptionSets == 1
     end
@@ -8326,7 +8327,7 @@ io.write("scenario 44c-2: the save assist follows the option\n")
     lines[#lines + 1] = EC.jsonEncode({ epoch = "1", loadedSeq = 0, n = S.startIndex + 1 })
     lastPlayedFake[rel] = "01/12/2026 10:01"; after(0.5)
     local stopped = W().state == "disabled" and W().reason == "newer_epoch"
-    S.needWorldSave(); after(11); after(30)
+    S.needWorldSave(S.modData().meta.seq); after(11); after(30)
     check(stopped and serverOptionsFake[OPT] == 0 and serverOptionSets == 0 and W().assist == "unavailable",
         "WA-17: once the watch is disabled the assist never writes the engine, however long no save is seen")
     wasSet = start()
@@ -8336,7 +8337,7 @@ io.write("scenario 44c-2: the save assist follows the option\n")
     lines[#lines + 1] = EC.jsonEncode({ epoch = "1", loadedSeq = 0, n = S.startIndex + 1 })
     lastPlayedFake[rel] = "01/12/2026 10:01"; after(0.5)
     local putBack = W().state == "disabled" and serverOptionsFake[OPT] == 0 and serverOptionSets == 2 and W().assist == "unavailable"
-    S.needWorldSave(); after(11)
+    S.needWorldSave(S.modData().meta.seq); after(11)
     check(wasSet and putBack and serverOptionsFake[OPT] == 0 and serverOptionSets == 2 and W().assist == "unavailable",
         "WA-18: the save that disables the watch still ends a request made before it: the original value is put back, and nothing is set again")
     wasSet = start()
@@ -8347,7 +8348,7 @@ io.write("scenario 44c-2: the save assist follows the option\n")
         "WA-19: the engine value the assist writes, set or put back, is what the status reads in the same poll, and the expected flag follows it")
     startQuiet(nil)
     serverOptionRefuse = true
-    S.needWorldSave()
+    S.needWorldSave(S.modData().meta.seq)
     local refused = capture(function() after(11); after(1); after(1); after(30) end)
     local tries, refusedState = serverOptionSets, W().assist
     SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 0; after(1)
@@ -8411,7 +8412,7 @@ io.write("scenario 44c-2: the save assist follows the option\n")
     startQuiet(nil)
     saveFilesFake[S.WORLD_SAVE_FILE] = true
     lastPlayedFake[rel] = "01/12/2026 12:00"; after(0.5)
-    S.needWorldSave(); after(11)
+    S.needWorldSave(S.modData().meta.seq); after(11)
     local asked = serverOptionsFake[OPT] == 10 and W().assist == "set" and W().assistCount == 1
     after(30)
     local kept = serverOptionsFake[OPT] == 10 and W().assist == "set" and serverOptionSets == 1
@@ -8426,7 +8427,7 @@ io.write("scenario 44c-2: the save assist follows the option\n")
     after(11); after(30)
     local noRepeat = serverOptionsFake[OPT] == 0 and serverOptionSets == 2 and W().assist == "idle"
     lastPlayedFake[rel] = "01/12/2026 13:30"; after(0.5)
-    S.newId(); S.needWorldSave(); after(5); after(4)
+    S.newId(); S.needWorldSave(S.modData().meta.seq); after(5); after(4)
     local waits = serverOptionsFake[OPT] == 0 and serverOptionSets == 2
     after(1.1)
     check(noRepeat and waits and serverOptionsFake[OPT] == 10 and serverOptionSets == 3 and W().assist == "set"
@@ -8446,9 +8447,9 @@ io.write("scenario 44c-2: the save assist follows the option\n")
     startQuiet(nil)
     saveFilesFake[S.WORLD_SAVE_FILE] = true
     lastPlayedFake[rel] = "01/12/2026 14:00"; after(0.5)
-    S.newId(); S.needWorldSave(); after(11)
+    S.newId(); S.needWorldSave(S.modData().meta.seq); after(11)
     lastPlayedFake[rel] = "01/12/2026 14:12"; after(0.5)
-    S.newId(); S.needWorldSave(); after(11)
+    S.newId(); S.needWorldSave(S.modData().meta.seq); after(11)
     lastPlayedFake[rel] = "01/12/2026 14:24"; after(0.5)
     local twice = W().saves == 2 and W().assistCount == 2 and W().assist == "idle" and W().expected == true
     local askedStall = W().stallAssist == true
@@ -8465,7 +8466,7 @@ io.write("scenario 44c-2: the save assist follows the option\n")
         startQuiet(nil)
         saveFilesFake[S.WORLD_SAVE_FILE] = true
         lastPlayedFake[rel] = "01/12/2026 16:00"; after(0.5)
-        S.newId(); S.needWorldSave(); after(11)
+        S.newId(); S.needWorldSave(S.modData().meta.seq); after(11)
         return serverOptionsFake[OPT] == 10
     end
     local armed = asked()
@@ -8488,7 +8489,7 @@ io.write("scenario 44c-2: the save assist follows the option\n")
     saveFilesFake[S.WORLD_SAVE_FILE] = true
     lastPlayedFake[rel] = "01/12/2026 17:00"; after(0.5)
     after(11)
-    S.newId(); S.needWorldSave()                 -- a transfer since the last poll
+    S.newId(); S.needWorldSave(S.modData().meta.seq)                 -- a transfer since the last poll
     SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 10
     S.worldAssistNow()
     local atOnce = serverOptionsFake[OPT] == 10 and W().assistCount == 1
@@ -8497,6 +8498,29 @@ io.write("scenario 44c-2: the save assist follows the option\n")
     after(11); after(30)
     check(atOnce and covered and serverOptionsFake[OPT] == 0 and W().assistCount == 1,
         "WA-38: the option turned on from the economy's own page reads the world save first, so the one save asked for covers the transfer made since the last poll")
+    -- the save asked for, seen in the poll that also finds the option at other minutes: done, not followed
+    armed = asked()
+    local setsBefore = serverOptionSets
+    SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 30
+    lastPlayedFake[rel] = "01/12/2026 16:12"; after(0.5)
+    check(armed and serverOptionsFake[OPT] == 0 and serverOptionSets == setsBefore + 1 and W().assist == "idle"
+        and assists[#assists] == "done:10>0",
+        "WA-40: the save asked for, seen in the poll that also finds the option turned to other minutes, puts the original value back in one write and is never followed first")
+    -- the engine keeps a save it already queued: one that shows after the assist's value left the engine is still the assist's
+    startQuiet(nil)
+    saveFilesFake[S.WORLD_SAVE_FILE] = true
+    lastPlayedFake[rel] = "01/12/2026 18:00"; after(0.5)
+    lastPlayedFake[rel] = "01/12/2026 18:05"; after(0.5)          -- one save of the server's own
+    S.newId(); S.needWorldSave(S.modData().meta.seq); after(11)
+    local queued = serverOptionsFake[OPT] == 10 and W().saves == 1
+    SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 0
+    after(1)
+    local takenBack = serverOptionsFake[OPT] == 0 and W().assist == "restored"
+    lastPlayedFake[rel] = "01/12/2026 18:20"; after(0.5)          -- the queued save lands
+    local late = W().saves == 2 and W().expected == false
+    lastPlayedFake[rel] = "01/12/2026 18:30"; after(0.5)
+    check(queued and takenBack and late and W().saves == 3 and W().expected == true,
+        "WA-41: a save that lands after the assist's value left the engine is no sample of the server's own pace; the save after it is one again")
     S.Export.emit = emit
     SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = nil
     serverOptionsFake, serverOptionSets = {}, 0
@@ -9266,8 +9290,9 @@ io.write("scenario 44d: the transfer side on the world save watermark\n")
         local quiet = serverOptionsFake[OPT] == 0 and serverOptionSets == 0
         local refused = sell(s)
         poll()
-        check(quiet and refused.error == "recovery_pending" and serverOptionsFake[OPT] == 10 and W().assistCount == 1,
-            "WA-29: a transfer refused at the pending bound asks the assist for a world save")
+        check(quiet and refused.error == "recovery_pending" and (refused.recoveryDetail or {}).action == "wait_save"
+            and serverOptionsFake[OPT] == 10 and W().assistCount == 1,
+            "WA-29: a transfer refused at the pending bound while a transfer of this server's waits on a save tells the player to wait for one, and asks the assist for it")
         s = fresh()
         engineAt(0)
         S.modData().recovery.count = R.OPS_PRUNE_AT - 2
@@ -9288,16 +9313,18 @@ io.write("scenario 44d: the transfer side on the world save watermark\n")
         engineAt(0)
         assert(sell(s).ok)
         local claimedItem = native(s)
-        for _, pending in pairs(s.modData[KEY].pendingOuts) do      -- the one transfer this server holds a receipt for
+        for id, pending in pairs(s.modData[KEY].pendingOuts) do     -- the one transfer this server holds a receipt for
             pending.origins[#pending.origins + 1] = { src = "native", nativeId = claimedItem.id, unit = "claimed#1", owner = "x",
                 epoch = "9999", seq = 7, item = "Base.CannedCorn" }
+            local units = R.receipt(id).units
+            units[#units + 1] = { n = claimedItem.id }
         end
         waited()
         local calm = serverOptionsFake[OPT] == 0 and serverOptionSets == 0
         local claimed = sell(s, claimedItem)
         poll()
         check(calm and claimed.error == "recovery_conflict" and serverOptionsFake[OPT] == 10 and W().assistCount == 1,
-            "WA-31: a transfer refused over an item still in an unfinished transfer of this server's waits on a save too, and asks the assist for one")
+            "WA-31: a transfer refused over an item the receipt of an unconfirmed transfer of this server's holds waits on a save too, and asks the assist for one")
         -- the player's table is the client's: only a receipt this server holds is a transfer waiting on a save
         s = fresh()
         engineAt(0)
@@ -9373,6 +9400,58 @@ io.write("scenario 44d: the transfer side on the world save watermark\n")
         waited()
         check(lagFirst and lagWait and lagSecond and standIn and serverOptionsFake[OPT] == 0 and W().assistCount == 2,
             "WA-39: with a companion that stopped mid-run the first save only starts its grace, so the request stays and the assist asks again; the save that starts the stand-in ends it")
+        -- only transfers no save covers yet count toward R.PENDING_ASK: a receipt stays open for as long as its listing is live
+        s = fresh()
+        engineAt(0)
+        local login = s:getUsername()
+        for _ = 1, ASK - 1 do assert(sell(s).ok) end
+        poll(); wrote(); poll()
+        waited()
+        for _, r in ipairs(R.ownerReceipts(login)) do R.reopenReceipt(login, r) end
+        local keptOpen = R.openReceiptCount(login) == ASK - 1
+        assert(sell(s).ok); poll()
+        check(keptOpen and serverOptionsFake[OPT] == 0 and serverOptionSets == 0,
+            "WA-42: open receipts a save already covered do not count toward R.PENDING_ASK: one more transfer asks for nothing")
+        -- a receipt written for an operation id issued earlier (a recovery) asks on its own seq
+        s = fresh()
+        engineAt(0)
+        login = s:getUsername()
+        assert(sell(s).ok)
+        poll(); wrote(); poll()
+        local reached = S.worldSaved(S.modData().meta.epoch, S.modData().meta.seq)
+        S.modData().recovery.count = R.OPS_PRUNE_AT - 1
+        waited()
+        local admitted = R.reserveOut(login, "recovered:1")
+        local written = R.finishOut(login, "recovered:1", { kind = "listing", qty = 1, origins = {} }, "listing", "recovered:1")
+        poll()
+        check(reached and admitted and written and serverOptionsFake[OPT] == 10 and W().assistCount == 1,
+            "WA-43: a receipt that takes the table to R.OPS_PRUNE_AT asks on its own seq, so a save that only reached the seq before it does not end the request")
+        -- the record naming the item is the client's: the server's receipt has to hold that unit
+        s = fresh()
+        engineAt(0)
+        assert(sell(s).ok)
+        local otherItem = native(s)
+        for _, pending in pairs(s.modData[KEY].pendingOuts) do
+            pending.origins[#pending.origins + 1] = { src = "native", nativeId = otherItem.id, unit = "claimed#1", owner = "x",
+                epoch = "9999", seq = 7, item = "Base.CannedCorn" }
+        end
+        waited()
+        local unbacked = sell(s, otherItem); poll()
+        check(unbacked.error == "recovery_conflict" and serverOptionsFake[OPT] == 0 and serverOptionSets == 0,
+            "WA-44: a claimed item the receipt of that transfer does not hold asks for nothing, though the receipt itself waits on a save")
+        -- a refusal no save would move on does not send the player to wait for one
+        s = fresh()
+        engineAt(0)
+        outs = R.playerData(s).pendingOuts
+        for i = 1, R.PENDING_MAX do outs["forged-" .. i] = { kind = "listing" } end
+        local bound = sell(s).recoveryDetail or {}
+        outs["forged-over"] = { kind = "listing" }
+        local over = sell(s).recoveryDetail or {}
+        waited()
+        check(bound.reason == "pending_cap_unconfirmed" and bound.action == "admin_review"
+            and over.reason == "pending_table_oversized" and over.action == "admin_review"
+            and serverOptionsFake[OPT] == 0 and serverOptionSets == 0,
+            "WA-45: the pending bound with no transfer of this server's waiting on a save, and a table past it, send the player to an administrator instead of a save that is not coming")
         serverOptionsFake, serverOptionSets = {}, 0
     end)()
     listening = false
@@ -10421,17 +10500,17 @@ check(d2.reason == "unit_in_pending_operation" and d2.opId == "9999:7" and d2.in
     and d2.itemId == axe2.id and d2.action == "wait_save",
     "an object another unfinished operation already claims names that operation and waits for a save")
 
--- 3. 待確認作業達到上限：說出還有幾筆在等，而且一筆證據都沒有被擠掉
+-- 3. 待確認作業達到上限：說出還有幾筆在等，而且一筆證據都沒有被擠掉（上限設成現有筆數；設得更小會先撞到「表過大」那條）
 p.pendingOuts["9999:7"].origins[1].nativeId = -12345      -- 不再與手上的物品衝突
 local savedMax = R.PENDING_MAX
-R.PENDING_MAX = 1
 local openBefore = EC.countKeys(p.pendingOuts)
+R.PENDING_MAX = openBefore
 local r3 = list(axe2)
 R.PENDING_MAX = savedMax
 local d3 = det(r3)
 check(r3.error == "recovery_pending" and d3.reason == "pending_cap_unconfirmed" and d3.qty == openBefore
     and d3.action == "wait_save" and EC.countKeys(p.pendingOuts) == openBefore,
-    "the pending bound reports how many operations are still unconfirmed and evicts none of them")
+    "the pending bound reports how many operations are still unconfirmed and evicts none of them; a transfer of this server's among them waits on a save")
 
 -- 4. 待人工對帳的紀錄達到上限：和上面那個「上限」不是同一句話
 R.hold("ann", "n5:fixture", "inventory_unreadable", { detail = "fixture" })
