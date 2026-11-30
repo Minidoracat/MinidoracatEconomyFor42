@@ -1256,6 +1256,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 24   -- +24: world save watch withou
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 16   -- +16: the transfer side on the world save watermark (scenario 44d WW-1..16: pending bound released by the receipt not the record, insurance, stamps and old copies untouched, closure age and coverage before a drop, online pass without relogin, replay and replay hold, capacity rounds on either watermark, refusal with nothing dropped, one login per tick, no pass on a corpse, entitlements unchanged)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 14   -- +14: what frees a transfer waiting on a save, by the world save status (TX-1f x9, was x2: companion, an older server without it, engine timer, assist armed, saves seen, never saved, assist undone, source disabled, unit in an unfinished transfer); the save confirmation rows of the admin pages (RW-6..8); the assist follows the option it set (scenario 44c-2 WA-9..10); admin.system and the reconciliation overview carry the world save status and receipts (scenario 51b WR-1..2)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 14   -- +14: the weak watermark once believed (WW-17: the online queue takes a login again after its turn; WW-18..21: told when the grace ends with no new save, kept when a lower companion marker is accepted, kept but frozen when a marker appears or the source is disabled; WW-22: a prefix confirmed and pruned raises no replay hold once disabled); why the source is in use or waits (WS-17: companion_stale after the grace) and the four world fields a player's status carries (WS-18); the assist lets go of a value someone else changed, starts over after the option is off, and stays out while no save can be seen (WA-11..14); TX-1f x10, was x9 (an assist someone else undid names the engine value); RW-9 (the assist left to another value)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: an administrator's void decision on the world save watermark (scenario 44d WW-23..26: held before any save, still held by a save that began before it, cleared as admin_discarded by the online pass once a save covers it, and the hold it opened resolved with it)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -8226,11 +8227,14 @@ io.write("scenario 44d: the transfer side on the world save watermark\n")
     local rel = "Multiplayer/servertest/" .. S.WORLD_SAVE_FILE
     local minute, serial = 0, 0
     local function poll() for _ = 1, 3 do nowMs = nowMs + math.floor(S.WORLD_POLL_MS / 3); S.pollWorldSave() end end
-    local function confirmWeak()
-        poll()
+    local function saveNow()               -- a world save confirming the seq of the last reading
         minute = minute + 1
         lastPlayedFake[rel] = string.format("02/12/2026 %02d:%02d", 10 + math.floor(minute / 60), minute % 60)
         poll()
+    end
+    local function confirmWeak()
+        poll()
+        saveNow()
     end
     local function confirmStrong()
         local meta = S.modData().meta
@@ -8597,6 +8601,45 @@ io.write("scenario 44d: the transfer side on the world save watermark\n")
         local again = sell(s)
         check(pruned and disabled and replayHolds == 0 and heldAfter == heldBefore and again.ok,
             "WW-22: receipts whose replay was dropped on world saves raise no replay hold once the source is disabled, and new work is not refused for held records")
+    end)()
+    -- an administrator's void decision closes the player's record once a world save covers it
+    ;(function()
+        local s = fresh()
+        local login = s:getUsername()
+        assert(sell(s).ok)
+        local sale = R.ownerReceipts(login)[1]
+        poll()                              -- the last reading before the decision
+        local id = "7300:1"
+        local voidPend = { itemId = 990101, itemIds = { 990101 }, qty = 1,
+            snapshot = { type = "Base.Saw", condition = 10, uses = 1, age = 0, repaired = 0 },
+            kind = "buyback", price = 35, seq = 1, epoch = "7300", at = nowMs }
+        assert(R.reserveOut(login, id) and R.finishOut(login, id, R.copyReplay(voidPend), "discard", id) == true)
+        s.modData[KEY].pendingOuts[id] = voidPend
+        local void = R.receipt(id)
+        local function judged() return R.judgePending(login, id, voidPend, R.scanUnits(s.inventory)) end
+        M.reconcile(s)
+        proofPump(login)
+        local unsaved = judged()
+        local heldUnsaved = M.recoveryStatus(login).held
+        check(unsaved.action == "hold" and unsaved.reason == "legacy_discard_unsaved"
+            and s.modData[KEY].pendingOuts[id] ~= nil and S.durableStatus().world.seq == nil,
+            "WW-23: a void decision no world save has seen holds the player's record")
+        saveNow()                           -- a save that confirms the sale but began before the decision
+        ticks(3)
+        local before = judged()
+        check(S.worldSaved(sale.epoch, sale.seq) and not S.worldSaved(void.epoch, void.seq)
+            and before.action == "hold" and before.reason == "legacy_discard_unsaved"
+            and s.modData[KEY].pendingOuts[id] ~= nil and pend(s) == 1,
+            "WW-24: a world save that covers only what came before the void decision still holds the record after the online pass")
+        confirmWeak(); ticks(3)
+        local saved = judged()
+        check(R.receiptVerdict(void) == "current" and R.transferVerdict(void) == "survived"
+            and saved.action == "clear" and saved.reason == "admin_discarded"
+            and s.modData[KEY].pendingOuts[id] == nil and pend(s) == 0,
+            "WW-25: once a world save covers the void decision the online pass clears the record as admin_discarded")
+        check(heldUnsaved == 1 and M.recoveryStatus(login).held == 0 and R.heldRecord(login, "pend:" .. id) ~= nil
+            and R.heldRecord(login, "pend:" .. id).resolvedAt ~= nil,
+            "WW-26: the hold the unsaved void decision opened is resolved once the record clears, so the player has no open hold left")
     end)()
     listening = false
 
