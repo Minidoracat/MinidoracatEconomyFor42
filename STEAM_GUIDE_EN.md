@@ -494,11 +494,11 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [h3]World save assist[/h3]
 [list]
 [*] [b]What it does[/b]: sandbox option "World save assist (minutes)", default 10, 0 = never step in. When the server option SaveWorldEveryMinutes is 0, the economy is in use and no world save was seen for that many minutes, the mod sets SaveWorldEveryMinutes to this value for the current run; the server then saves the [b]whole world[/b] at that interval.
-[*] [b]Servers that already save are left alone[/b]: SaveWorldEveryMinutes above 0, or a scheduled save command.
-[*] [b]Once per run[/b]: setting the option to 0 puts the original value back, another number of minutes is followed; if someone sets it back to 0 or to another value, the admin panel only shows it and the mod leaves it alone for the rest of the run. Turning the option off and on again decides afresh.
+[*] [b]Engines that already save are left alone[/b]: SaveWorldEveryMinutes above 0. A server saving with a scheduled save command is still stepped in on when two saves are more than that many minutes apart; set 0, or more than the schedule's interval, to avoid it.
+[*] [b]Once each time the option is on[/b]: turning the option off and on again decides afresh. Setting it to 0 puts the original value back, another number of minutes is followed; if someone sets it back to 0 or to another value, the admin panel only shows it and the mod leaves it alone until the option is turned off and on.
 [*] [b]Written to the settings file[/b]: once the mod has set it, any later change of a server option writes this value into the server settings file.
-[*] [b]Saves pause the server[/b]: saving the whole world stalls the server briefly. When Longest save stall in the admin panel reaches 600 ms, raise the minutes, or set 0 and schedule saves yourself.
-[*] [b]Where to look[/b]: Saves and storage on the System page of Economy Administration shows who confirms saves and why, world saves this run and the last one, the longest save stall, the assist state, SaveWorldEveryMinutes, and transfer receipts against their limit.
+[*] [b]Saves pause the server[/b]: saving the whole world stalls the server briefly. When Longest stall around saves (estimate) in the admin panel reaches 600 ms: if the mod set the value, raise the minutes, or set 0 and schedule saves yourself; otherwise check the server's own save schedule or other causes of stalls.
+[*] [b]Where to look[/b]: Saves and storage on the System page of Economy Administration shows who confirms saves and why, world saves this run and the last one, the longest stall around saves, the assist state, SaveWorldEveryMinutes, and transfer receipts against their limit.
 [/list]
 [h3]Limits without companion[/h3]
 [list]

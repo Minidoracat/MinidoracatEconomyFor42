@@ -230,6 +230,9 @@ function C.setOption(key, value, actor, reason)
         return true
     end
     md.config.options[key] = normalised
+    -- the save assist reads this option on its own poll; asked now, an off and on again between
+    -- two polls is not missed (ECServer S.worldAssistNow)
+    if key == "WorldSaveAssistMinutes" and type(S.worldAssistNow) == "function" then S.worldAssistNow() end
     local warning = nil
     -- The running season follows SeasonDays live (ECSeasons.applyDuration recomputes its
     -- deadline from its own start and hands every online client the new state). It is asked

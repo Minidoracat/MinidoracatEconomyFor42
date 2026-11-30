@@ -130,14 +130,11 @@ local function litToken(lit, token)
     return token
 end
 
--- Whether this server's world saves can be counted on to come (S.durableStatus().world): the
--- engine saves on a timer, the save assist is armed and steps in once its minutes pass, or, with
--- the assist off or out of reach, the server was seen saving some other way (a scheduled `save`).
+-- Whether this server's world saves can be counted on to come (S.durableStatus().world.expected,
+-- decided by the server: the engine saves on a timer, the save assist set it or is armed, or saves
+-- were seen at a pace that is not overdue).
 function W.worldSaveExpected(world)
-    if type(world) ~= "table" then return false end
-    if type(world.engineMinutes) == "number" and world.engineMinutes > 0 then return true end
-    if world.assist == "idle" then return true end
-    return (world.assist == "off" or world.assist == "unavailable") and type(world.saves) == "number" and world.saves > 0
+    return type(world) == "table" and world.expected == true
 end
 
 local function recoveryError(detail, recovery)

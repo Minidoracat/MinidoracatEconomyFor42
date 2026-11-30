@@ -829,7 +829,7 @@ function R.status(username)
     -- S.durableStatus().world goes to the admin replies alone
     return { held = R.heldCount(username), open = type(pending) == "table" and EC.countKeys(pending) or 0,
         max = R.PENDING_MAX, durableSource = durable.source, durableStatus = durable.status, durableSeq = durable.seq,
-        world = { state = world.state, engineMinutes = world.engineMinutes, assist = world.assist, saves = world.saves } }
+        world = { state = world.state, assist = world.assist, expected = world.expected } }
 end
 
 -- ---------- player sessions and the rollback ledger (moddata trust boundary) ----------

@@ -120,7 +120,7 @@
   "Sandbox_MinidoracatEconomy_LeaderboardShowAmounts": "排行榜显示他人金额",
   "Sandbox_MinidoracatEconomy_LeaderboardShowAmounts_tooltip": "打开后排行榜会显示其他玩家的实际持有金额；关闭时只显示名次与账号，玩家仍然看得到自己的金额与名次。排行榜一律不显示上线状态、冻结状态或可用／保留明细。预设关闭（保守）。",
   "Sandbox_MinidoracatEconomy_WorldSaveAssistMinutes": "世界存档辅助（分钟）",
-  "Sandbox_MinidoracatEconomy_WorldSaveAssistMinutes_tooltip": "只给运行中从不保存世界的服务器（服务器选项 SaveWorldEveryMinutes = 0）。有人在用经济系统、而且这么多分钟都没看到世界存档时，MOD 会把这次开服的 SaveWorldEveryMinutes 设成这个值，让还在等待的转出不必重启服务器就能确认；之后服务器每隔这么多分钟保存一次整个世界。0＝不介入。服务器已经会自己存档（SaveWorldEveryMinutes 大于 0，或有计划任务的 save 指令）时不更动。之后把这里改成 0，会把原本的值改回去。注意：MOD 设置之后，只要有人再改任何服务器选项，这个值就会一起写进服务器配置文件。",
+  "Sandbox_MinidoracatEconomy_WorldSaveAssistMinutes_tooltip": "只给运行中从不保存世界的服务器（服务器选项 SaveWorldEveryMinutes = 0）。有人在用经济系统、而且这么多分钟都没看到世界存档时，MOD 会把这次开服的 SaveWorldEveryMinutes 设成这个值，让还在等待的转出不必重启服务器就能确认；之后服务器每隔这么多分钟保存一次整个世界。0＝不介入。SaveWorldEveryMinutes 大于 0 时不更动。用计划任务的 save 指令存档的服务器，如果两次存档之间超过这个分钟数，仍然会介入；不想被介入就把这里设成 0，或设得比计划任务的间隔长。之后把这里改成 0，会把原本的值改回去。注意：MOD 设置之后，只要有人再改任何服务器选项，这个值就会一起写进服务器配置文件。",
   "Sandbox_MinidoracatEconomy_ShopCatBuybackPerAccountDaily": "每人每日收购上限（猫币）",
   "Sandbox_MinidoracatEconomy_ShopCatBuybackPerAccountDaily_tooltip": "每个账号每个奖励日最多能从系统收购拿到的猫币（以发行量计，销毁不会回补）。超过整笔拒绝。预设 0，代表完全不以猫币收购（0 是禁用，不是不限）；要开放猫币收购，本项与全服上限都必须大于 0。",
   "Sandbox_MinidoracatEconomy_ShopCatBuybackServerDaily": "全服每日收购上限（猫币）",

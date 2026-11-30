@@ -120,7 +120,7 @@
   "Sandbox_MinidoracatEconomy_LeaderboardShowAmounts": "ランキングに他人の金額を表示",
   "Sandbox_MinidoracatEconomy_LeaderboardShowAmounts_tooltip": "有効にすると他プレイヤーの実際の保有額まで表示します。無効なら順位とアカウント名だけで、自分の金額と順位は常に見えます。オンライン状態・凍結状態・利用可能／保留の内訳は常に表示しません。既定は無効（保守的）。",
   "Sandbox_MinidoracatEconomy_WorldSaveAssistMinutes": "ワールド保存の補助（分）",
-  "Sandbox_MinidoracatEconomy_WorldSaveAssistMinutes_tooltip": "稼働中にワールドを一度も保存しないサーバー（サーバー設定 SaveWorldEveryMinutes = 0）専用です。経済システムが使われていて、この分数のあいだワールドの保存が見られない場合、MOD は今回の起動中の SaveWorldEveryMinutes をこの値に設定し、保留中の取引を再起動なしで確定できるようにします。以後サーバーはこの間隔でワールド全体を保存します。0＝介入しない。すでに自分で保存しているサーバー（SaveWorldEveryMinutes が 0 より大きい、または save コマンドを定期実行している）は変更しません。あとでこの値を 0 にすると元の値に戻します。注意：MOD が設定した後に誰かがサーバー設定を変更すると、この値もサーバー設定ファイルに書き込まれます。",
+  "Sandbox_MinidoracatEconomy_WorldSaveAssistMinutes_tooltip": "稼働中にワールドを一度も保存しないサーバー（サーバー設定 SaveWorldEveryMinutes = 0）専用です。経済システムが使われていて、この分数のあいだワールドの保存が見られない場合、MOD は今回の起動中の SaveWorldEveryMinutes をこの値に設定し、保留中の取引を再起動なしで確定できるようにします。以後サーバーはこの間隔でワールド全体を保存します。0＝介入しない。SaveWorldEveryMinutes が 0 より大きいサーバーは変更しません。save コマンドを定期実行して保存しているサーバーでも、2 回の保存の間隔がこの分数を超えると介入します。介入させたくない場合は、ここを 0 にするか、定期実行の間隔より長くしてください。あとでこの値を 0 にすると元の値に戻します。注意：MOD が設定した後に誰かがサーバー設定を変更すると、この値もサーバー設定ファイルに書き込まれます。",
   "Sandbox_MinidoracatEconomy_ShopCatBuybackPerAccountDaily": "1 人あたりの 1 日買い取り上限（キャットコイン）",
   "Sandbox_MinidoracatEconomy_ShopCatBuybackPerAccountDaily_tooltip": "1 アカウントが 1 報酬日に買い取りで受け取れるキャットコインの上限（発行量ベース。消却しても回復しません）。超える売却は丸ごと拒否されます。既定 0 で、キャットコインの買い取りは完全に停止しています（0 は停止であり、無制限ではありません）。開放するには本項目とサーバー全体の上限を両方 0 より大きくしてください。",
   "Sandbox_MinidoracatEconomy_ShopCatBuybackServerDaily": "サーバー全体の 1 日買い取り上限（キャットコイン）",
