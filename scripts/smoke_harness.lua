@@ -1253,6 +1253,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a catalog.json and a whi
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: the rotate guard forwards exactly the arguments past the object (two-argument vanilla call, three-argument cursor call)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: wrapText keeps a hard line break as a line of its own (TX-1e); a transfer waiting on a save says what to do with and without the save confirmation service, an item in an unfinished transfer keeps the relogin step (TX-1f x2)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 24   -- +24: world save watch without a companion (scenario 44b WS-1..16: base, previous-reading seq only, same minute, tmp, invalid readings, clock back, stall, ModData root, restart, epochs.json, path, marker grace, companion; verdicts untouched) and the world save assist (scenario 44c WA-1..8)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 16   -- +16: the transfer side on the world save watermark (scenario 44d WW-1..16: pending bound released by the receipt not the record, insurance, stamps and old copies untouched, closure age and coverage before a drop, online pass without relogin, replay and replay hold, capacity rounds on either watermark, refusal with nothing dropped, one login per tick, no pass on a corpse, entitlements unchanged)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -6743,8 +6744,9 @@ io.write("scenario 42: provenance across escrow and independent saves\n")
         fire("OnTickEvenPaused")
         local laterOp = list(buyer, native(buyer, "Base.CannedCorn"))
         confirmWorld()
-        S.Recovery.receipt(spentId).closed = nowMs
-        S.Recovery.receipt(laterOp).closed = nowMs + 1
+        -- (closed long enough ago to be dropped: R.RECLAIM_MIN_CLOSED_MS)
+        S.Recovery.receipt(spentId).closed = nowMs - S.Recovery.RECLAIM_MIN_CLOSED_MS - 1
+        S.Recovery.receipt(laterOp).closed = nowMs - S.Recovery.RECLAIM_MIN_CLOSED_MS
         S.Recovery.reclaimClosed(0, S.modData().recovery.count - 1)
         check(seller.inventory:contains(item) and S.Recovery.receipt(spentId) ~= nil and S.Recovery.receipt(laterOp) == nil,
             "the holder's first tick does not take another account's unit, and the receipt an open record stands on is pruned after every other")
@@ -6773,7 +6775,7 @@ io.write("scenario 42: provenance across escrow and independent saves\n")
             and not seller.inventory:contains(item) and kept1 ~= nil and S.Recovery.reclaimRecord(kept1.reclaimId) ~= nil
             and tally(buyer, "Base.Bandage") == 1,
             "an administrator removes the held copy from its record, on the object the page showed; the snapshot is kept and the other account's listing stands")
-        S.Recovery.receipt(spentId).closed = nowMs
+        S.Recovery.receipt(spentId).closed = nowMs - S.Recovery.RECLAIM_MIN_CLOSED_MS
         S.Recovery.reclaimClosed(0, 0)
         check(S.Recovery.receipt(spentId) == nil,
             "once that record is closed the receipt it stood on is pruned like any other")
@@ -6875,7 +6877,7 @@ io.write("scenario 42: provenance across escrow and independent saves\n")
         local op2 = list(buyer, twin("Base.Bandage", corn2))
         confirmWorld()
         reconcileNow(buyer)
-        S.Recovery.receipt(op2).closed = nowMs
+        S.Recovery.receipt(op2).closed = nowMs - S.Recovery.RECLAIM_MIN_CLOSED_MS
         S.Recovery.reclaimClosed(0, 0)
         local carried = copy(buyer.modData)
         restart(copy(S.modData()))
@@ -6962,7 +6964,7 @@ io.write("scenario 42: provenance across escrow and independent saves\n")
             "with that transfer's own record still open, a receipt without the object still takes nothing: the copy is held and the record closes")
         local b, bData, bPlayer, bOp, bMail = sold()
         M.entryOf(user, bMail).outProof[bOp].owner = nil
-        S.Recovery.receipt(bOp).closed = nowMs
+        S.Recovery.receipt(bOp).closed = nowMs - S.Recovery.RECLAIM_MIN_CLOSED_MS
         S.Recovery.reclaimClosed(0, 0)
         local bUnit = bData[KEY].unit
         restart(copy(S.modData()))     -- the next start: only the letter still remembers that transfer
@@ -7392,6 +7394,7 @@ io.write("scenario 42: provenance across escrow and independent saves\n")
         end
         check(S.epochVerdict(epoch, 1) == "unknown" and S.modData().recovery.count == 3,
             "twenty ordinary restarts make that epoch unreadable while its receipts are still carried")
+        nowMs = nowMs + S.Recovery.RECLAIM_MIN_CLOSED_MS   -- a closure is dropped only once it is that old
         local resumed = sell()
         check(resumed.ok and S.modData().recovery.count <= 2,
             "a closed receipt the loaded save itself proves is reclaimed instead of holding the global quota for ever")
@@ -8087,6 +8090,268 @@ io.write("scenario 44c: world save assist\n")
     SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = nil
     serverOptionsFake, serverOptionSets = {}, 0
     saveFilesFake, lastPlayedFake = {}, {}
+    files = {}
+end)()
+
+-- ===== 情境 44d：轉出側相信世界存檔弱水位；水位前進時在線對帳 =====
+-- 只有轉出側（pending、replay、保險、收據關閉與裁切）讀 R.transferVerdict；交付印記、舊副本移除、
+-- 權益仍只認強判定。世界存檔的確認：先讀一次（同一分鐘只移動基準 seq），換分鐘再讀一次。
+io.write("scenario 44d: the transfer side on the world save watermark\n")
+;(function()
+    local KEY, R, M, Shop = EC.PLAYER_MODDATA_KEY, S.Recovery, S.Mailbox, S.Shop
+    local SV = SandboxVars.MinidoracatEconomy
+    local saved = { SV.ShopBuybackEnabled, SV.ShopBuybackPerAccountDaily, SV.ShopBuybackServerDaily }
+    local rel = "Multiplayer/servertest/" .. S.WORLD_SAVE_FILE
+    local minute, serial = 0, 0
+    local function poll() for _ = 1, 3 do nowMs = nowMs + math.floor(S.WORLD_POLL_MS / 3); S.pollWorldSave() end end
+    local function confirmWeak()
+        poll()
+        minute = minute + 1
+        lastPlayedFake[rel] = string.format("02/12/2026 %02d:%02d", 10 + math.floor(minute / 60), minute % 60)
+        poll()
+    end
+    local function confirmStrong()
+        local meta = S.modData().meta
+        files[S.DURABLE_FILE] = { lines = { EC.jsonEncode({ realmId = meta.realmId, epoch = meta.epoch, seq = meta.seq, ts = nowMs }) } }
+        S.pollDurable(true)
+    end
+    local function ticks(n) for _ = 1, n do nowMs = nowMs + 100; fire("OnTickEvenPaused") end end
+    local function cmd(p, name, args)
+        serial, nowMs = serial + 1, nowMs + 700
+        args = args or {}
+        args.requestId = args.requestId or ("worldwatch-" .. serial)
+        withCurrency(name, args)
+        local first = #sentCommands + 1
+        fire("OnClientCommand", EC.COMMAND_MODULE, name, p, args)
+        for i = first, #sentCommands do
+            local reply = sentCommands[i]
+            if reply.player == p and reply.command == name then return reply.args end
+        end
+        error("missing reply: " .. name)
+    end
+    local function native(p)
+        local item = instanceItem("Base.CannedCorn")
+        assert(p.inventory:AddItem(item) == item)
+        return item
+    end
+    local function sell(p, item)
+        return cmd(p, "shop.sell", { id = "corn", itemIds = { (item or native(p)).id }, revision = Shop.revision() })
+    end
+    local function pend(p) return EC.countKeys(p.modData[KEY].pendingOuts) end
+    local function openReceipts(login)
+        local n = 0
+        for _, r in ipairs(R.ownerReceipts(login)) do if not r.closed then n = n + 1 end end
+        return n
+    end
+    local function fresh(names)
+        modDataStore[EC.MODDATA_KEY] = nil
+        files, writerDeny, sentCommands, sentItemPackets = {}, {}, {}, {}
+        saveFilesFake, lastPlayedFake = { [S.WORLD_SAVE_FILE] = true }, {}
+        worldSprites = { ["100,200,0"] = "MinidoracatEconomy_terminal_0" }
+        SV.ShopBuybackEnabled, SV.ShopBuybackPerAccountDaily, SV.ShopBuybackServerDaily = true, 100000, 1000000
+        files[Shop.FILE] = { lines = { EC.jsonEncode({ items = {
+            { id = "corn", item = "Base.CannedCorn", qty = 1, price = 20, dailyCap = 0,
+                buyback = true, bidPrice = 3, buybackCap = 0 },
+        } }) }, opens = 0 }
+        nowMs = nowMs + 61000
+        fire("OnServerStarted")
+        local admin = fakePlayer("worldwatch-admin")
+        admin.role = "admin"
+        local players = {}
+        for i, name in ipairs(names or { "worldwatch-seller" }) do
+            players[i] = fakePlayer(name)
+            players[i].inventory = fakeInventory(500)
+        end
+        onlinePlayers = { admin }
+        for _, p in ipairs(players) do onlinePlayers[#onlinePlayers + 1] = p end
+        assert(cmd(admin, "terminal.register", { x = 100, y = 200, z = 0, kind = "atm" }).ok)
+        lastPlayedFake[rel] = "02/12/2026 09:59"
+        poll()                                   -- the base reading of this uptime
+        return players[1], players[2]
+    end
+
+    -- the pending bound: the weak watermark releases it, and only the server's receipt decides
+    local seller = fresh()
+    local user = seller:getUsername()
+    for _ = 1, R.PENDING_MAX do assert(sell(seller).ok) end
+    local extra = native(seller)
+    local full = sell(seller, extra)
+    for _, p in pairs(seller.modData[KEY].pendingOuts) do p.epoch, p.seq = "1", 999999999 end
+    confirmWeak()
+    local resumed = sell(seller, extra)
+    check(full.error == "recovery_pending" and resumed.ok and pend(seller) == 1 and not seller.inventory:contains(extra)
+        and S.durableStatus().seq == nil and S.durableStatus().world.state == "active",
+        "WW-1: with no companion a world save releases the pending bound without a restart, whatever epoch and seq the records carry")
+    local fullAgain = nil
+    for _ = 1, R.PENDING_MAX do
+        local res = sell(seller)
+        if not res.ok then fullAgain = res; break end
+    end
+    for _, p in pairs(seller.modData[KEY].pendingOuts) do p.epoch, p.seq = S.modData().meta.epoch, 1 end
+    local stillFull = sell(seller)
+    check(fullAgain ~= nil and fullAgain.error == "recovery_pending" and stillFull.error == "recovery_pending"
+        and pend(seller) == R.PENDING_MAX,
+        "WW-2: records claiming an old seq are not released while their receipts are past the watermark")
+    confirmWeak()
+    M.reconcile(seller)
+    proofPump(user)
+    -- a hold that was opened and resolved in the same pass keeps its record, so ask for none at all
+    local replayHolds = 0
+    for _, r in ipairs(R.ownerReceipts(user)) do
+        if R.heldRecord(user, "receipt:" .. r.id) ~= nil then replayHolds = replayHolds + 1 end
+    end
+    check(pend(seller) == 0 and M.recoveryStatus(user).held == 0 and openReceipts(user) == 0 and replayHolds == 0,
+        "WW-3: the login pass does not insure a watermark-confirmed transfer again: nothing re-added, no replay hold, its receipts close")
+
+    -- what the weak watermark does not change: delivery stamps and the old-copy removals
+    local parcel = M.add(user, { item = "Base.Bandage", qty = 1, kind = "shop" })
+    assert(M.claim(seller, parcel.id).ok)
+    local stamped = seller.inventory.items[#seller.inventory.items]
+    confirmWeak()
+    M.reconcile(seller)
+    proofPump(user)
+    check(stamped:getModData()[KEY] ~= nil and stamped:getModData()[KEY].durable ~= true,
+        "WW-4: a world-file confirmation never marks a delivered unit durable")
+    local oldPlayer = { [KEY] = { pendingOuts = {} } }
+    local nativeOld = native(seller)
+    assert(sell(seller, nativeOld).ok)
+    assert(cmd(seller, "market.list", { itemId = stamped.id, price = 10 }).ok)
+    confirmWeak()
+    ticks(3)
+    local cleared = pend(seller) == 0
+    seller.modData = oldPlayer
+    nativeOld:getModData()[KEY] = nil        -- the copy an older player save has predates the hand-over stamp
+    seller.inventory:AddItem(nativeOld)
+    seller.inventory:AddItem(stamped)
+    M.reconcile(seller)
+    proofPump(user)
+    local reasons = {}
+    for _, rec in ipairs(R.heldRecords(user)) do reasons[rec.reason] = (reasons[rec.reason] or 0) + 1 end
+    check(cleared and seller.inventory:contains(nativeOld) and seller.inventory:contains(stamped)
+        and reasons.stale_copy_unsaved == 1 and reasons.current_commitment_uninsured == 1,
+        "WW-5: copies of transfers only the world file confirmed are held, not removed, on the full pass")
+    seller = newSave(seller, 3)
+    ticks(1)
+    check(seller.inventory:contains(nativeOld) and seller.inventory:contains(stamped),
+        "WW-6: nor does the first tick of a later session take them")
+
+    -- dropping a closed receipt waits for its closure to age, and for a save that covers it
+    seller = fresh()
+    user = seller:getUsername()
+    for _ = 1, 2 do assert(sell(seller).ok) end
+    confirmWeak()
+    ticks(2)
+    local open = sell(seller)
+    local closedIds, openId = {}, nil
+    for _, r in ipairs(R.ownerReceipts(user)) do
+        if r.closed then closedIds[#closedIds + 1] = r.id else openId = r.id end
+    end
+    R.receipt(openId).closed = nowMs - R.RECLAIM_MIN_CLOSED_MS   -- closed long ago, never confirmed
+    R.reclaimClosed(0, 0)
+    local young = #closedIds == 2 and R.receipt(closedIds[1]) ~= nil and R.receipt(closedIds[2]) ~= nil
+    nowMs = nowMs + R.RECLAIM_MIN_CLOSED_MS
+    R.reclaimClosed(0, 0)
+    check(open.ok and young and R.receipt(closedIds[1]) == nil and R.receipt(closedIds[2]) == nil and R.receipt(openId) ~= nil,
+        "WW-7: a closed receipt is dropped only once its closure is old enough, and only when a save covers it")
+
+    -- no relogin: the online pass settles the evidence a few ticks after the watermark moves
+    seller = fresh()
+    user = seller:getUsername()
+    for _ = 1, 3 do assert(sell(seller).ok) end
+    confirmWeak()
+    ticks(3)
+    check(pend(seller) == 0 and openReceipts(user) == 0 and M.recoveryStatus(user).held == 0,
+        "WW-8: an online player's pending records clear and receipts close a few ticks after a world save, with no relogin")
+
+    -- the replay a receipt keeps for insurance goes with the watermark, and so does a replay hold on it
+    seller = fresh()
+    user = seller:getUsername()
+    assert(sell(seller).ok)
+    local op = R.ownerReceipts(user)[1].id
+    local hadReplay = type(R.receipt(op).replay) == "table"
+    R.hold(user, "receipt:" .. op, "replay_unavailable", { opId = op })
+    confirmWeak()
+    assert(sell(seller).ok)                  -- every admission prunes first (R.reserveOut)
+    check(hadReplay and R.receipt(op).replay == nil,
+        "WW-15: a receipt's insurance replay is dropped once a world save covers it")
+    ticks(3)
+    local replayHold = R.heldRecord(user, "receipt:" .. op)
+    check(replayHold ~= nil and replayHold.resolvedAt ~= nil and replayHold.note == "protected",
+        "WW-16: a replay hold on a transfer a world save covers is resolved by the online pass")
+
+    -- three rounds at a shrunken capacity: neither watermark ever reaches recovery_capacity
+    local opsMax, pruneAt, pruneTo = R.OPS_MAX, R.OPS_PRUNE_AT, R.OPS_PRUNE_TO
+    R.OPS_MAX, R.OPS_PRUNE_AT, R.OPS_PRUNE_TO = 6, 6, 2
+    for _, confirm in ipairs({ confirmWeak, confirmStrong }) do
+        seller = fresh()
+        local refused = 0
+        for _ = 1, 3 do
+            for _ = 1, 4 do if not sell(seller).ok then refused = refused + 1 end end
+            confirm()
+            ticks(3)
+            nowMs = nowMs + R.RECLAIM_MIN_CLOSED_MS
+        end
+        check(refused == 0 and pend(seller) == 0 and S.modData().recovery.count <= R.OPS_MAX,
+            confirm == confirmWeak and "WW-9: rounds of transfers on world saves alone never fill the receipt table"
+                or "WW-10: nor on companion confirmations, now that the pass runs online")
+    end
+    -- every closure still young: the request is refused and nothing is dropped
+    R.OPS_MAX, R.OPS_PRUNE_AT, R.OPS_PRUNE_TO = 3, 3, 1
+    seller = fresh()
+    user = seller:getUsername()
+    for _ = 1, 3 do assert(sell(seller).ok) end
+    confirmWeak()
+    ticks(3)
+    local item = native(seller)
+    local balance = L.getBalance(user, "survivor").available
+    local blocked = sell(seller, item)
+    check(blocked.error == "recovery_capacity" and S.modData().recovery.count == 3 and openReceipts(user) == 0
+        and seller.inventory:contains(item) and L.getBalance(user, "survivor").available == balance,
+        "WW-11: while every closed receipt is younger than the minimum the request is refused and nothing is dropped")
+    R.OPS_MAX, R.OPS_PRUNE_AT, R.OPS_PRUNE_TO = opsMax, pruneAt, pruneTo
+
+    -- one login per tick, and never a pass on a corpse
+    local first, second = fresh({ "worldwatch-a", "worldwatch-b" })
+    assert(sell(first).ok and sell(second).ok)
+    confirmWeak()
+    ticks(1)
+    local afterOne = pend(first) + pend(second)
+    ticks(1)
+    check(afterOne == 1 and pend(first) + pend(second) == 0,
+        "WW-12: the online pass takes at most one login per tick")
+    seller = fresh()
+    user = seller:getUsername()
+    assert(sell(seller).ok)
+    seller.dead = true
+    fire("OnCharacterDeath", seller)
+    confirmWeak()
+    ticks(3)
+    local untouched = pend(seller) == 1
+    M.reconcile(seller)
+    check(untouched and openReceipts(user) == 1,
+        "WW-13: a dead character's transfers wait for the next one: no pass on the corpse, and no pass closes what it carries over")
+
+    -- entitlements still wait for a companion confirmation or a restart
+    seller = fresh()
+    user = seller:getUsername()
+    local REASONS = { "entitlement_purchase", "entitlement_renewal", "entitlement_refund" }
+    local src = EC.v1.registerSource({ modId = "TestWorldWatch", currencies = { "survivor" }, reasonCodes = REASONS })
+    assert(src.registerProduct({ id = "slot", nameKey = "IGUI_Test_Slot", defaults = { permanentEnabled = true,
+        permanentCurrency = "survivor", permanentPrice = 100, permanentLimit = 3, rentalEnabled = false,
+        rentalCurrency = "survivor", rentalPrice = 100, rentalLimit = 1, rentalDays = 7, graceHours = 24,
+        reminderHours = 24, autoRenewAllowed = false } }).ok)
+    assert(L.credit(user, "survivor", 1000, "SYSTEM_MINT", { requestId = "worldwatch-seed", reasonCode = "test" }).ok)
+    local quote = cmd(seller, "entitlement.quote", { sourceMod = "TestWorldWatch", productId = "slot", kind = "permanent", quantity = 1 })
+    assert(cmd(seller, "entitlement.purchase", { sourceMod = "TestWorldWatch", quoteId = quote.quote.id }).ok)
+    confirmWeak()
+    ticks(2)
+    local ent = src.getEntitlement(user, "slot").entitlement
+    check(ent.usable == 0 and ent.pendingQuantity == 1 and ent.wait ~= nil and ent.wait.code == "await_restart",
+        "WW-14: a paid entitlement stays pending on world saves alone and still waits for a restart")
+
+    SV.ShopBuybackEnabled, SV.ShopBuybackPerAccountDaily, SV.ShopBuybackServerDaily = saved[1], saved[2], saved[3]
+    saveFilesFake, lastPlayedFake = {}, {}
+    onlinePlayers = {}
     files = {}
 end)()
 

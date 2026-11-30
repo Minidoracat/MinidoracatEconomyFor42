@@ -1705,6 +1705,12 @@ function M.ensureReconciled(player)
 end
 S.ensureReconciled = M.ensureReconciled
 
+-- Rule five: the dead character's modData is gone with the corpse, but its pendingOuts are
+-- still needed to rebuild listings after a rollback; keep them in memory until the next
+-- character exists (OnNewGame) and write them into that one (spec 19.7 rule five, part two).
+-- While they wait here no pass closes their receipts (M.reconcile).
+local carryOver = {}
+
 -- Returns true when the whole pass ran, or false plus "read_failed" when it could not read what
 -- it had to judge (no inventory, or a walk that threw halfway). A caller that only checks pcall
 -- would otherwise read "the backpack is unreadable, the account is held" as a completed
@@ -1743,7 +1749,7 @@ function M.reconcile(player)
     -- A discard is no commitment: nothing was handed out, and its decision lives in the journal
     -- (R.discardPending), so there is nothing to insure - and its empty record is no pending.
     for _, receipt in ipairs(receipts) do
-        if R.receiptVerdict(receipt) == "current" and not p.pendingOuts[receipt.id] and receipt.kind ~= "discard" then
+        if R.transferVerdict(receipt) == "current" and not p.pendingOuts[receipt.id] and receipt.kind ~= "discard" then
             if type(receipt.replay) == "table" and EC.countKeys(p.pendingOuts) < R.PENDING_MAX then
                 p.pendingOuts[receipt.id] = R.copyReplay(receipt.replay)
                 changed = true
@@ -1958,7 +1964,8 @@ function M.reconcile(player)
         -- established is gone, with no open question left on it, is filed.
         if p.pendingOuts[receipt.id] then
             R.reopenReceipt(username, receipt)
-        elseif alive == false and not R.unresolvedOp(username, receipt.id) then
+        elseif alive == false and not R.unresolvedOp(username, receipt.id)
+            and not (carryOver[username] and carryOver[username][receipt.id]) then
             R.closeReceipt(username, receipt, ms)
         end
     end
@@ -2171,11 +2178,6 @@ end
 
 -- ---------- death (rule five, part one) ----------
 
--- Rule five: the dead character's modData is gone with the corpse, but its pendingOuts are
--- still needed to rebuild listings after a rollback; keep them in memory until the next
--- character exists (OnNewGame) and write them into that one (spec 19.7 rule five, part two).
-local carryOver = {}
-
 -- The login whose bookkeeping a death or a new character of this seat is: the binding verdict,
 -- or - only for marking, which withholds and never settles - the seat's own name (Id.seatName).
 -- Second value: true when that name is not a verified identity.
@@ -2318,6 +2320,51 @@ local function drainProofReady()
     end
 end
 
+-- ---------- reconcile while online (a save watermark moved) ----------
+--
+-- A save confirmation (the companion's or the world file's) lets the transfer side settle, but
+-- the evidence is only cleared by M.reconcile. Waiting for the next login would keep a player
+-- who stays online at the pending and receipt bounds, so every time a watermark moves the online
+-- logins that may have something to settle are queued and reconciled one per tick, the same pass
+-- a login runs. The listener is told of moves the world-file source may not be believed for;
+-- the pass itself asks R.transferVerdict, so a needless pass changes nothing.
+local watermarkQueue, watermarkSet, watermarkAt = {}, {}, 1
+
+-- A dead object is skipped: until the next character exists its pending records are in
+-- carryOver, and a pass on the corpse would read them as gone.
+local function isDead(player)
+    local ok, dead = pcall(function() return player:isDead() end)
+    return not ok or dead == true
+end
+
+local function queueOnline()
+    S.forEachOnline(function(player)
+        local login = S.login(player)
+        if login == nil or watermarkSet[login] or isDead(player) or not R.session(player).reconciled then return end
+        local due = false
+        for _, receipt in ipairs(R.ownerReceipts(login)) do
+            if not receipt.closed then due = true; break end
+        end
+        -- (the player's own table only decides whether a pass is worth running, never its outcome)
+        if not due and EC.countKeys(R.playerData(player).pendingOuts) == 0 then return end
+        watermarkSet[login] = true
+        watermarkQueue[#watermarkQueue + 1] = login
+    end)
+end
+S.onWatermark(queueOnline)
+
+local function drainWatermark()
+    local login = watermarkQueue[watermarkAt]
+    if login == nil then return end
+    watermarkQueue[watermarkAt], watermarkSet[login] = nil, nil
+    watermarkAt = watermarkAt + 1
+    if watermarkQueue[watermarkAt] == nil then watermarkQueue, watermarkAt = {}, 1 end
+    local player = S.onlineLogin(login)
+    if player == nil or isDead(player) or not R.session(player).reconciled then return end
+    local ok, err = pcall(M.reconcile, player)
+    if not ok then EC.log("mailbox reconcile after a save watermark failed for " .. login .. ": " .. tostring(err)) end
+end
+
 -- ponytail: walks every owner once a minute; index by claimedAt if thousands of owners hurt.
 function M.onTick()
     if not md then return end
@@ -2327,6 +2374,7 @@ function M.onTick()
     R.observeSessions(M.firstSight)
     -- proof reads are drained every tick; the retention walk stays on its own minute clock
     drainProofReady()
+    drainWatermark()
     if ms - lastPrune < M.PRUNE_EVERY_MS then return end
     lastPrune = ms
     R.pruneSessions(settleUnseenDeath)

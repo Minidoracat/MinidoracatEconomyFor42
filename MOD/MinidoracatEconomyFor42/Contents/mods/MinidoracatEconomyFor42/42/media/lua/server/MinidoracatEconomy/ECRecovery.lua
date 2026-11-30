@@ -81,6 +81,7 @@ R.ORIGINS_MAX = 100           -- units one operation may carry (Shop.ITEMS_PER_B
 R.OPS_MAX = 4000              -- world-wide receipts; refuses new work only if this is reached
 R.OPS_PRUNE_AT = 3000         -- above this, closed receipts are pruned oldest first
 R.OPS_PRUNE_TO = 2400
+R.RECLAIM_MIN_CLOSED_MS = 600000   -- a closure younger than this is never dropped (R.reclaimClosed)
 R.HELD_WARN = 64              -- one event line when an account passes it; never a drop
 R.HELD_TTL_MS = 7 * 24 * 3600000   -- resolved held records are kept this long for the admin view
 R.HELD_LIMIT = 64
@@ -689,7 +690,7 @@ function R.resolveObserved(username, playerData, scan)
                 -- now is. A lookup nobody could run, or any other reason parked on the same key,
                 -- says nothing about being insured and keeps its own reason.
                 local receipt = R.receipt(held.opId)
-                if receipt and (playerData.pendingOuts[held.opId] or R.receiptVerdict(receipt) == "survived") then
+                if receipt and (playerData.pendingOuts[held.opId] or R.transferVerdict(receipt) == "survived") then
                     R.resolveHold(username, key, "protected")
                 end
             end
@@ -823,8 +824,10 @@ function R.status(username)
     local data = player and player:getModData()[EC.PLAYER_MODDATA_KEY] or nil
     local pending = type(data) == "table" and data.pendingOuts or nil
     local durable = S.durableStatus()
+    -- `world`: the world-file source behind R.transferVerdict (S.durableStatus().world)
     return { held = R.heldCount(username), open = type(pending) == "table" and EC.countKeys(pending) or 0,
-        max = R.PENDING_MAX, durableSource = durable.source, durableStatus = durable.status, durableSeq = durable.seq }
+        max = R.PENDING_MAX, durableSource = durable.source, durableStatus = durable.status, durableSeq = durable.seq,
+        world = durable.world }
 end
 
 -- ---------- player sessions and the rollback ledger (moddata trust boundary) ----------
@@ -1464,6 +1467,17 @@ function R.receiptVerdict(receipt)
     return R.verdict(receipt.epoch, receipt.seq)
 end
 
+-- The verdict for clearing a transfer's own evidence: its pending record, its replay, the
+-- insurance of the login pass, the replay hold and the closed receipt itself. A receipt of this
+-- uptime the world-file watermark covers (S.worldSaved) counts as survived here, and only here:
+-- a wrong confirmation followed by a crash can only lose that transfer's items, never add any.
+-- Delivery stamps, stale-copy removal and entitlements keep R.receiptVerdict / R.claimVerdict.
+function R.transferVerdict(receipt)
+    local verdict = R.receiptVerdict(receipt)
+    if verdict == "current" and S.worldSaved(receipt.epoch, receipt.seq) then return "survived" end
+    return verdict
+end
+
 -- Below this timestamp the absence of a receipt proves nothing: a closed receipt that old may
 -- have been pruned under the world-wide ceiling. Callers hold instead of replaying.
 function R.forgotten(at)
@@ -1771,9 +1785,12 @@ function R.ownerReceipts(username)
     return out
 end
 
--- Closed = this server watched the owner's save stop referring to the operation. It is a state,
--- not a deletion: the receipt still answers hasOut and still recognises a stale unit. Reopening
--- is honest and expected - an older save that still carries the pending record reopens it.
+-- Closed = this server watched the owner's player data stop referring to the operation: the data
+-- the server holds in memory, read by the login pass or by a pass while the owner is online
+-- (ECMailbox), which may not be on disk yet. It is a state, not a deletion: the receipt still
+-- answers hasOut and still recognises a stale unit. Reopening is honest and expected - an older
+-- save that still carries the pending record reopens it - and R.reclaimClosed leaves a closure
+-- younger than R.RECLAIM_MIN_CLOSED_MS alone, so that save has time to be written first.
 function R.closeReceipt(username, receipt, ms)
     if receipt.closed then return false end
     if R.unresolvedOp(username, receipt.id) then return false end
@@ -1808,7 +1825,7 @@ function R.prune(ms)
         end
     end
     for _, receipt in pairs(md.recovery.ops) do
-        if R.receiptVerdict(receipt) == "survived" then receipt.replay = nil end
+        if R.transferVerdict(receipt) == "survived" then receipt.replay = nil end
     end
     R.reclaimClosed(R.OPS_PRUNE_AT, R.OPS_PRUNE_TO)
     consumedIndex = {}
@@ -1817,13 +1834,16 @@ end
 
 -- Drop closed receipts, oldest closure first, while the table is above `above`, down to `downTo`.
 --
--- Closure already required proof: this server watched the owner's save stop referring to the
--- operation. What may be dropped is therefore decided by the epoch the receipt was written in:
--- `survived` (the save that carries it is the one that was kept) and `unknown` (the epoch has
--- left the bounded history, so nothing can be decided from it any more) are both settled, while
--- `rolledback` is still live evidence for a rebuild and `current` is this run's own work.
--- Dropping one raises the retention floor, so an older pending that turns up later is refused as
--- forgotten instead of being treated as an operation that never happened.
+-- Closure already required proof: this server watched the owner's player data stop referring to
+-- the operation (R.closeReceipt). What may be dropped is decided by R.transferVerdict:
+-- `survived` (the save that carries it is the one that was kept, or this uptime's companion or
+-- world-file watermark covers it) and `unknown` (the epoch has left the bounded history, so
+-- nothing can be decided from it any more) are both settled, while `rolledback` is still live
+-- evidence for a rebuild and `current` is this run's own unsaved work. Dropping is the step that
+-- cannot be undone, so a closure younger than R.RECLAIM_MIN_CLOSED_MS is kept whatever confirmed
+-- it (a malformed closure time never ages). Dropping one raises the retention floor, so an older
+-- pending that turns up later is refused as forgotten instead of being treated as an operation
+-- that never happened.
 function R.reclaimClosed(above, downTo)
     if not R.ready() then return 0 end
     if md.recovery.count <= above then return 0 end
@@ -1835,9 +1855,10 @@ function R.reclaimClosed(above, downTo)
             if not rec.resolvedAt and rec.reason == "unit_spent_by_other" and rec.opId ~= nil then standing[rec.opId] = true end
         end
     end
-    local closed = {}
+    local closed, now = {}, EC.now()
     for _, r in pairs(md.recovery.ops) do
-        local verdict = r.closed and R.receiptVerdict(r) or nil
+        local aged = type(r.closed) == "number" and now - r.closed >= R.RECLAIM_MIN_CLOSED_MS
+        local verdict = aged and R.transferVerdict(r) or nil
         if verdict == "survived" or verdict == "unknown" then closed[#closed + 1] = r end
     end
     EC.sortSafe(closed, function(a, b)
@@ -2586,7 +2607,7 @@ local function judgeRecord(username, id, pend, scan, opts)
         -- and the operation would be gone with nothing having decided it. Held until durable, so
         -- a lost decision is re-reviewed rather than silently applied.
         if receipt.kind == "discard" then
-            if R.receiptVerdict(receipt) == "survived" then out.action, out.reason = "clear", "admin_discarded"
+            if R.transferVerdict(receipt) == "survived" then out.action, out.reason = "clear", "admin_discarded"
             else out.action, out.reason = "hold", "legacy_discard_unsaved" end
             return out
         end
@@ -2632,7 +2653,7 @@ local function judgeRecord(username, id, pend, scan, opts)
             out.action, out.reason = "hold", "native_identity_unverified"
             return out
         end
-        local durable = R.receiptVerdict(receipt) == "survived"
+        local durable = R.transferVerdict(receipt) == "survived"
         if #out.present > 0 then out.action, out.clear = "removeOriginal", durable
         elseif durable then out.action = "clear" end
         return out
@@ -3203,13 +3224,18 @@ function R.beginOut(player, id, items, rec)
     end
     if open >= R.PENDING_MAX then
         for pid, pend in pairs(p.pendingOuts) do
-            if type(pend) == "table" and not pend.abortIncomplete and R.hasOut(pid) and R.verdict(pend.epoch, tonumber(pend.seq)) == "survived" then
+            -- the server's own receipt decides, never the epoch and seq the record carries (the
+            -- player's table is the client's): this account's, nothing open on it, inside a save
+            local receipt = type(pend) == "table" and not pend.abortIncomplete and R.receipt(pid) or nil
+            if receipt and receipt.owner == username and not R.unresolvedOp(username, pid)
+                and R.transferVerdict(receipt) == "survived" then
                 p.pendingOuts[pid], open = nil, open - 1
             end
         end
         if open >= R.PENDING_MAX then
-            -- Every record still here is an operation no world save has judged yet. The wait is
-            -- the whole of the fix: no evidence is evicted to make room for this request.
+            -- Every record still here is an operation whose receipt no save confirmation (the
+            -- companion's or the world file's) covers yet. The wait is the whole of the fix: no
+            -- evidence is evicted to make room for this request.
             return false, "recovery_pending", detail("pending_cap_unconfirmed", { qty = open })
         end
     end
