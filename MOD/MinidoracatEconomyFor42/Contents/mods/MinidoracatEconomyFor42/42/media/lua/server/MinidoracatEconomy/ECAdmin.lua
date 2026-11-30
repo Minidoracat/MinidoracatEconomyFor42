@@ -827,6 +827,8 @@ function A.system(write, manage)
         -- rollback ledgers this start could not read in full: letters minted up to one are not
         -- claimable and transfers up to one are held until it leaves the recent-starts history
         ledgerGaps = S.Recovery and S.Recovery.ledgerGaps() or nil,
+        -- transfer receipts kept world-wide against the cap that refuses new transfers (R.OPS_MAX)
+        recovery = S.Recovery and S.Recovery.ready() and { count = md.recovery.count, max = S.Recovery.OPS_MAX } or nil,
         -- what the overview's "needs attention" card and the sidebar badges count (A.attention)
         attention = A.attention(),
     }
@@ -2338,7 +2340,8 @@ function A.recoveryOverview(player, requestId, query, page)
         accounts = accounts,
         summary = { accounts = #accounts, held = held, onlineAccounts = online,
             offlineAccounts = #accounts - online, open = open },
-        status = { durableSource = durable.source, durableStatus = durable.status, durableSeq = durable.seq },
+        status = { durableSource = durable.source, durableStatus = durable.status, durableSeq = durable.seq,
+            world = durable.world, receipts = Rcv.ready() and md.recovery.count or nil, receiptsMax = Rcv.OPS_MAX },
         perms = { read = true, write = A.isAdmin(player) } })
 end
 

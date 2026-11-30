@@ -130,6 +130,16 @@ local function litToken(lit, token)
     return token
 end
 
+-- Whether this server's world saves can be counted on to come (S.durableStatus().world): the
+-- engine saves on a timer, the save assist is armed and steps in once its minutes pass, or, with
+-- the assist off or out of reach, the server was seen saving some other way (a scheduled `save`).
+function W.worldSaveExpected(world)
+    if type(world) ~= "table" then return false end
+    if type(world.engineMinutes) == "number" and world.engineMinutes > 0 then return true end
+    if world.assist == "idle" then return true end
+    return (world.assist == "off" or world.assist == "unavailable") and type(world.saves) == "number" and world.saves > 0
+end
+
 local function recoveryError(detail, recovery)
     if type(detail) ~= "table" or type(detail.reason) ~= "string" then return nil end
     local reason = getTextOrNull(T .. "Recovery_Reason_" .. detail.reason)
@@ -149,15 +159,23 @@ local function recoveryError(detail, recovery)
         local verdict = getTextOrNull(T .. "Admin_Rec_Verdict_" .. detail.verdict)
         if verdict then lines[#lines + 1] = getText(T .. "Recovery_SourceVerdict", verdict) end
     end
-    -- A server that never had a companion watermark ("missing") confirms a transfer only by a
-    -- restart, so "wait for the next save" would never come true: the player is told about the
-    -- restart instead. Every other state (after a restart, before the companion's first marker of
-    -- this uptime) still clears with a save. A unit still in an unfinished transfer clears at
-    -- login, so it keeps its own step; a marker accepted this uptime rules a missing companion out.
+    -- Which save frees a transfer waiting on one. A companion marker of this uptime, or the
+    -- world-file source (active, or waiting out its grace) on a server whose world saves come,
+    -- clears it with the next save. That source on a server that never saves the world waits for
+    -- the host to turn saving on, which needs no restart; a disabled source only clears at a
+    -- restart. A status from an older server without `world`: no marker ever ("missing") means a
+    -- restart. A unit still in an unfinished transfer clears at login, so it keeps its own step.
     local step = detail.action
     if step == "wait_save" and detail.reason ~= "unit_in_pending_operation" and type(recovery) == "table"
-        and recovery.durableStatus == "missing" and recovery.durableSource ~= "companion" then
-        step = "wait_restart"
+        and recovery.durableSource ~= "companion" then
+        local world = type(recovery.world) == "table" and recovery.world or nil
+        if world == nil then
+            if recovery.durableStatus == "missing" then step = "wait_restart" end
+        elseif world.state == "disabled" then
+            step = "wait_restart"
+        elseif (world.state == "active" or world.state == "waiting") and not W.worldSaveExpected(world) then
+            step = "wait_world_save"
+        end
     end
     local action = type(step) == "string" and getTextOrNull(T .. "Recovery_Next_" .. step)
     if action then lines[#lines + 1] = action end

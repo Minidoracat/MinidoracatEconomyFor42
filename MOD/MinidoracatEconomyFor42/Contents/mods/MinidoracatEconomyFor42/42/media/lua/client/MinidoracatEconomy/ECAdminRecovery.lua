@@ -64,6 +64,7 @@ end
 require "MinidoracatEconomy/ECRowActions"
 require "MinidoracatEconomy/ECKeyboard"
 require "MinidoracatEconomy/ECDetailWindow"
+require "MinidoracatEconomy/ECPanelWidgets"
 
 local EC = MinidoracatEconomy
 local C = EC.Client
@@ -290,6 +291,47 @@ local function intOf(value)
     local n = tonumber(value)
     if n == nil or n ~= n then return nil end
     return math.floor(n)
+end
+
+-- The world save behind transfer confirmations as { label, value, token } rows, shared by the
+-- system page and this page's help: which source confirms (S.durableStatus().world.state, with
+-- why it waits or stopped), the world saves seen this uptime, the longest stall a save caused, the
+-- save assist and the engine's SaveWorldEveryMinutes, then the receipts against their cap
+-- (R.OPS_MAX). A row with no value is a hint under the one before it. `world` nil: receipts only.
+P.STALL_WARN_MS = 600   -- a save stall from this long on is flagged (design threshold, ServerMap.java:365-371)
+function P.worldSaveLines(world, ...)
+    local receipts, receiptsMax = ...
+    local lines = {}
+    local function add(key, value, token) lines[#lines + 1] = { label = tr(key), value = value, token = token } end
+    if type(world) == "table" then
+        local state = world.state
+        local source = enumText("Admin_Sys_SaveSource_", "save confirmation source", state)
+        if state == "waiting" or state == "disabled" then
+            source = getText(T .. "Paren", source, enumText("Admin_Sys_SaveReason_", "save confirmation reason", world.reason))
+        end
+        add("Admin_Sys_SaveSource", source, state == "disabled" and "negative" or (state == "waiting" and "warn" or nil))
+        local since = tonumber(world.sinceSaveMs)
+        add("Admin_Sys_WorldSaves", since ~= nil
+            and getText(T .. "Admin_Sys_WorldSavesValue", amountText(intOf(world.saves) or 0), U.durationText(since))
+            or tr("Admin_Sys_WorldSavesNone"), nil)
+        local stall = intOf(world.stallMaxMs)
+        local slow = stall ~= nil and stall >= P.STALL_WARN_MS
+        add("Admin_Sys_SaveStall", stall ~= nil and getText(T .. "Admin_Sys_SaveStallValue", amountText(stall)) or "-",
+            slow and "warn" or nil)
+        if slow then lines[#lines + 1] = { label = tr("Admin_Sys_SaveStallHint"), token = "warn" } end
+        local assist = world.assist
+        local assistText = assist == "set"
+            and getText(T .. "Admin_Sys_Assist_set", tostring(intOf(world.assistFrom) or "-"), tostring(intOf(world.assistMinutes) or "-"))
+            or enumText("Admin_Sys_Assist_", "save assist state", assist)
+        add("Admin_Sys_SaveAssist", assistText, (assist == "reverted" or assist == "unavailable") and "warn" or nil)
+        local engine = intOf(world.engineMinutes)
+        add("Admin_Sys_EngineSaveMinutes", engine ~= nil and tostring(engine) or tr("Common_Unknown"), nil)
+    end
+    local count, cap = intOf(receipts), intOf(receiptsMax)
+    if count ~= nil and cap ~= nil then
+        add("Admin_Sys_Receipts", amountText(count) .. " / " .. amountText(cap), count >= cap and "warn" or nil)
+    end
+    return lines
 end
 
 -- One row's identity across pages and reads: the account it belongs to and the record key inside
@@ -611,6 +653,9 @@ function Page:onHelp()
         tr("Admin_Rec_BatchHint") }
     local save = {}
     if self.durableLine ~= nil then save[#save + 1] = { text = self.durableLine } end
+    for _, row in ipairs(self.worldLines or {}) do
+        save[#save + 1] = { text = row.value ~= nil and getText(T .. "Admin_Tx_Pair", row.label, row.value) or row.label }
+    end
     if self.noWatermark then save[#save + 1] = { text = tr("Recovery_NoWatermark") } end
     for _, line in ipairs(save) do lines[#lines + 1] = line.text end
     local sections = {
@@ -1981,6 +2026,10 @@ function Page:refreshStatus()
         pill("Admin_Rec_PillOnline", tostring(intOf(summary.onlineAccounts) or 0) .. " / "
             .. tostring(intOf(summary.offlineAccounts) or 0))
         pill("Admin_Rec_PillOpen", open ~= nil and tostring(open) or unknown)
+        local receipts, receiptsMax = status and intOf(status.receipts), status and intOf(status.receiptsMax)
+        if receipts ~= nil and receiptsMax ~= nil then
+            pill("Admin_Sys_Receipts", tostring(receipts) .. " / " .. tostring(receiptsMax), receipts >= receiptsMax and "warn" or "text")
+        end
     elseif status ~= nil then
         local held = intOf(status.held)
         local open, maximum = intOf(status.open), intOf(status.max)
@@ -1992,7 +2041,7 @@ function Page:refreshStatus()
             pill("Admin_Rec_PillOpen", unknown)
         end
     end
-    self.durableLine, self.noWatermark = nil, false
+    self.durableLine, self.noWatermark, self.worldLines = nil, false, nil
     if status ~= nil then
         local seq = intOf(status.durableSeq)
         local seqText = seq ~= nil and amountText(seq) or tr("Admin_Sys_DurableNone")
@@ -2000,13 +2049,21 @@ function Page:refreshStatus()
         -- with no sequence yet the status alone says it ("no save confirmation file"), not "none  none"
         local stateText = state and (seq ~= nil and (seqText .. "  " .. durableText(state)) or durableText(state)) or seqText
         self.durableLine = pair("Admin_Sys_Durable", stateText)
-        self.noWatermark = status.durableSource ~= "companion"
-        if self.noWatermark then
-            pill("Admin_Rec_PillWatermark", tr("Admin_Rec_WatermarkNone"), "warn")
-        elseif state ~= nil and state ~= "confirmed" then
-            pill("Admin_Rec_PillWatermark", stateText, "warn")
+        local world = type(status.world) == "table" and status.world or nil
+        self.worldLines = world and P.worldSaveLines(world) or nil
+        -- without a companion marker the world-file source (ECServer S.worldSaved) confirms transfers
+        self.noWatermark = status.durableSource ~= "companion" and not (world ~= nil and world.state == "active")
+        if status.durableSource == "companion" then
+            if state ~= nil and state ~= "confirmed" then
+                pill("Admin_Rec_PillWatermark", stateText, "warn")
+            else
+                pill("Admin_Rec_PillWatermark", seqText)
+            end
+        elseif world ~= nil and (world.state == "active" or world.state == "waiting" or world.state == "disabled") then
+            local covered = world.state == "active" and C.PanelWidgets.worldSaveExpected(world)
+            pill("Admin_Rec_PillWatermark", self.worldLines[1].value, covered and "text" or "warn")
         else
-            pill("Admin_Rec_PillWatermark", seqText)
+            pill("Admin_Rec_PillWatermark", tr("Admin_Rec_WatermarkNone"), "warn")
         end
     elseif busy then
         lines[#lines + 1] = tr("Admin_Loading")

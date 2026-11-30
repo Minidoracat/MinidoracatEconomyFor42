@@ -294,6 +294,14 @@ local ISSUE_FIELDS = {
 -- painters turn into a dash instead of a zero. Shared, so the hot path allocates nothing.
 local EMPTY_ROW = {}
 
+-- Without a companion marker, transfers still clear on the world-file source (ECServer
+-- S.worldSaved) when it is in use, or waiting out its grace, on a server whose world saves come.
+local function worldCovers(durable)
+    local world = type(durable) == "table" and type(durable.world) == "table" and durable.world or nil
+    return world ~= nil and (world.state == "active" or world.state == "waiting")
+        and C.PanelWidgets.worldSaveExpected(world)
+end
+
 local function exchangeLabel(field)
     return tr("Admin_Cur_" .. string.upper(string.sub(field, 1, 1)) .. string.sub(field, 2))
 end
@@ -2654,8 +2662,9 @@ function Admin:rebuildAttention()
     local sys = type(self.system) == "table" and self.system or nil
     if sys then
         local durable = type(sys.durable) == "table" and sys.durable or EMPTY_ROW
-        -- "idle" is the first poll not having run yet, not a missing watermark
-        if durable.seq == nil and durable.status ~= nil and durable.status ~= "idle" then
+        -- "idle" is the first poll not having run yet, not a missing watermark; the world-file
+        -- source standing in for the companion is not missing one either
+        if durable.seq == nil and durable.status ~= nil and durable.status ~= "idle" and not worldCovers(durable) then
             add("warn", tr("Admin_Ov_Durable"), tr("Admin_Ov_DurableDetail"), "System")
         end
         local gaps = type(sys.ledgerGaps) == "table" and #sys.ledgerGaps or 0
@@ -3832,11 +3841,15 @@ function Admin:refreshSystemReader()
     -- storage: the event sequence against the save the server has confirmed (the watermark),
     -- and how much the mod keeps in ModData
     local durable = type(sys.durable) == "table" and sys.durable or nil
-    local saved = durable ~= nil and durable.seq ~= nil
+    local saved = durable ~= nil and (durable.seq ~= nil or worldCovers(durable))
     addReaderHead(rows, tr("Admin_Sys_Sec_Storage"), saved and "positive" or "warn",
         tr("Admin_Sys_LoadedSeqNote") .. "\n" .. tr("Admin_Sys_SizeNote"))
     addReaderLine(rows, tr("Admin_Sys_Seq"), amountText(sys.seq or 0))
-    addReaderLine(rows, tr("Admin_Sys_Durable"), saved and amountText(durable.seq) or tr("Admin_Sys_DurableNone"), (not saved) and "warn" or nil)
+    addReaderLine(rows, tr("Admin_Sys_Durable"), durable ~= nil and durable.seq ~= nil and amountText(durable.seq) or tr("Admin_Sys_DurableNone"), (not saved) and "warn" or nil)
+    local receipts = type(sys.recovery) == "table" and sys.recovery or EMPTY_ROW
+    for _, row in ipairs(C.AdminRecovery.worldSaveLines(durable and durable.world, receipts.count, receipts.max)) do
+        addReaderLine(rows, row.label, row.value, row.token, nil)
+    end
     addReaderLine(rows, tr("Admin_Sys_LoadedSeq"), amountText(sys.loadedSeq or 0))
     addReaderLine(rows, tr("Admin_Sys_Size"), sizeText(sys.sizeEstimate))
     if type(sys.sizeParts) == "table" then

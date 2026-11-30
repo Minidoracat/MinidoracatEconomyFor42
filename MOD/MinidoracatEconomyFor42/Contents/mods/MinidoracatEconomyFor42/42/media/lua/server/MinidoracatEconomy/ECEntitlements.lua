@@ -152,7 +152,6 @@ local toldTo = {}                    -- rentalKey -> the player object last told
 local listeners = {}                 -- modId -> { fn, ... }
 local journal = { state = "ok", lines = 0, needSeq = 0, readAt = 0 }
 local lastStep, lastW, dirty = 0, nil, false
-local saveMinutes = false            -- false = not read yet, nil = unknown
 local startedAt, windowOpen = 0, true   -- E.init time; registrations are still awaited
 
 -- A product that asked to stand still while absent and is not registered in this process: nothing
@@ -322,12 +321,10 @@ local function hasPending(row, w, instant)
     return false
 end
 
+-- Read each time: the save assist (ECServer) may set the engine value while the server runs.
 local function serverSaveMinutes()
-    if saveMinutes == false then
-        local ok, v = pcall(function() return getServerOptions():getInteger("SaveWorldEveryMinutes") end)
-        saveMinutes = ok and type(v) == "number" and v or nil
-    end
-    return saveMinutes
+    local ok, v = pcall(function() return getServerOptions():getInteger("SaveWorldEveryMinutes") end)
+    return ok and type(v) == "number" and v or nil
 end
 
 -- Why something is still pending, for the player (oracle section 4).
@@ -1844,7 +1841,7 @@ function E.init(r)
     quotes, quoteOf, closed, closedRing, closedAt, waiting, offOwed = {}, {}, {}, {}, 0, {}, {}
     leaseRefs, leaseSet, cursor, nextRetry, cooldown, toldTo = {}, {}, 1, {}, {}, {}
     journal = { state = "ok", lines = 0, needSeq = 0, readAt = 0 }
-    lastStep, lastW, dirty, saveMinutes = 0, nil, true, false
+    lastStep, lastW, dirty = 0, nil, true
     startedAt, windowOpen = EC.now(), true
     P.init(ent)
     for modId in pairs(ent.plans) do rowsOf(modId) end

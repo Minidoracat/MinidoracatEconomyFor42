@@ -1254,6 +1254,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: the rotate guard forward
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: wrapText keeps a hard line break as a line of its own (TX-1e); a transfer waiting on a save says what to do with and without the save confirmation service, an item in an unfinished transfer keeps the relogin step (TX-1f x2)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 24   -- +24: world save watch without a companion (scenario 44b WS-1..16: base, previous-reading seq only, same minute, tmp, invalid readings, clock back, stall, ModData root, restart, epochs.json, path, marker grace, companion; verdicts untouched) and the world save assist (scenario 44c WA-1..8)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 16   -- +16: the transfer side on the world save watermark (scenario 44d WW-1..16: pending bound released by the receipt not the record, insurance, stamps and old copies untouched, closure age and coverage before a drop, online pass without relogin, replay and replay hold, capacity rounds on either watermark, refusal with nothing dropped, one login per tick, no pass on a corpse, entitlements unchanged)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 14   -- +14: what frees a transfer waiting on a save, by the world save status (TX-1f x9, was x2: companion, an older server without it, engine timer, assist armed, saves seen, never saved, assist undone, source disabled, unit in an unfinished transfer); the save confirmation rows of the admin pages (RW-6..8); the assist follows the option it set (scenario 44c-2 WA-9..10); admin.system and the reconciliation overview carry the world save status and receipts (scenario 51b WR-1..2)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -8093,6 +8094,63 @@ io.write("scenario 44c: world save assist\n")
     files = {}
 end)()
 
+-- ===== 情境 44c-2：輔助介入後，選項改成另一個分鐘數就跟著改；別人改過的引擎值不碰 =====
+io.write("scenario 44c-2: the save assist follows the option\n")
+;(function()
+    local OPT = "SaveWorldEveryMinutes"
+    local assists, logs = {}, {}
+    local emit = S.Export.emit
+    S.Export.emit = function(kind, fields)
+        if kind == "worldSave.assist" then assists[#assists + 1] = fields.action .. ":" .. tostring(fields.from) .. ">" .. tostring(fields.to) end
+        return emit(kind, fields)
+    end
+    local function after(minutes) nowMs = nowMs + math.floor(minutes * 60000); S.pollWorldSave() end
+    local function W() return S.durableStatus().world end
+    -- an engine at 0, the default 10 minutes, the economy in use: the assist sets 10
+    local function start()
+        modDataStore[EC.MODDATA_KEY] = nil
+        files, writerDeny, sentCommands = {}, {}, {}
+        saveFilesFake, lastPlayedFake = {}, {}
+        serverOptionsFake, serverOptionSets = { [OPT] = 0 }, 0
+        SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = nil
+        nowMs = nowMs + 61000
+        fire("OnServerStarted")
+        S.newId()
+        after(11)
+        return serverOptionsFake[OPT] == 10 and W().assist == "set" and serverOptionSets == 1
+    end
+    local wasSet = start()
+    SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 30
+    local quiet = print
+    print = function(text) logs[#logs + 1] = tostring(text) end
+    after(1)
+    print = quiet
+    local logged = false
+    for _, line in ipairs(logs) do
+        if string.find(line, "SaveWorldEveryMinutes changed from 10 to 30", 1, true) then logged = true end
+    end
+    after(1)
+    local followed = serverOptionsFake[OPT] == 30 and serverOptionSets == 2 and W().assist == "set" and W().assistFrom == 0
+        and W().assistMinutes == 30 and W().engineMinutes == 30 and logged and assists[#assists] == "changed:10>30"
+    SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 0
+    after(1)
+    check(wasSet and followed and serverOptionsFake[OPT] == 0 and W().assist == "restored" and serverOptionSets == 3
+        and assists[#assists] == "restored:30>0",
+        "WA-9: once set, the option turned to other minutes is followed at once (logged and recorded, once), and turned 0 still puts the original back")
+    wasSet = start()
+    serverOptionsFake[OPT] = 20
+    SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 30
+    after(1)
+    check(wasSet and serverOptionsFake[OPT] == 20 and serverOptionSets == 1 and W().assist == "set" and W().assistMinutes == 10
+        and assists[#assists] == "set:0>10",
+        "WA-10: an engine value someone else changed since is not followed when the option changes")
+    S.Export.emit = emit
+    SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = nil
+    serverOptionsFake, serverOptionSets = {}, 0
+    saveFilesFake, lastPlayedFake = {}, {}
+    files = {}
+end)()
+
 -- ===== 情境 44d：轉出側相信世界存檔弱水位；水位前進時在線對帳 =====
 -- 只有轉出側（pending、replay、保險、收據關閉與裁切）讀 R.transferVerdict；交付印記、舊副本移除、
 -- 權益仍只認強判定。世界存檔的確認：先讀一次（同一分鐘只移動基準 seq），換分鐘再讀一次。
@@ -9889,6 +9947,39 @@ io.write("scenario 51: server-wide reconciliation overview\n")
     fire("OnClientCommand", EC.COMMAND_MODULE, "admin.system", plain, {})
     check(lastSent("admin.system").args.ok == false and lastSent("admin.system").args.attention == nil,
         "a refused admin.system carries no overview counts")
+    onlinePlayers = {}
+end)()
+
+-- ===== 情境 51b：管理回覆帶出世界存檔確認與轉出收據數 =====
+io.write("scenario 51b: admin replies carry the world save confirmation and the receipt count\n")
+;(function()
+    local Rec = S.Recovery
+    modDataStore[EC.MODDATA_KEY], files, sentCommands = nil, {}, {}
+    nowMs = nowMs + 61000
+    fire("OnServerStarted")
+    local boss = fakePlayer("wr-boss"); boss.role = "admin"
+    onlinePlayers = { boss }
+    local serial = 0
+    local function cmd(command, args)
+        nowMs = nowMs + 700; serial = serial + 1
+        args.requestId = "wr-" .. serial
+        fire("OnClientCommand", EC.COMMAND_MODULE, command, boss, args)
+        local answer = lastSent(command)
+        return answer and answer.args or {}
+    end
+    S.modData().recovery.count = 37
+    local world = S.durableStatus().world
+    local sys = cmd("admin.system", {})
+    local sw = type(sys.durable) == "table" and type(sys.durable.world) == "table" and sys.durable.world or {}
+    check(type(sys.recovery) == "table" and sys.recovery.count == 37 and sys.recovery.max == Rec.OPS_MAX
+        and sw.state == world.state and sw.assist == world.assist and sw.saves == world.saves,
+        "WR-1: admin.system carries the world save status and the receipts against their cap")
+    local ov = cmd("admin.recovery", { action = "overview" })
+    local status = type(ov.status) == "table" and ov.status or {}
+    local ow = type(status.world) == "table" and status.world or {}
+    check(ov.ok == true and status.receipts == 37 and status.receiptsMax == Rec.OPS_MAX
+        and ow.state == world.state and ow.assist == world.assist,
+        "WR-2: the reconciliation overview carries the world save status and the receipts against their cap")
     onlinePlayers = {}
 end)()
 
@@ -22786,29 +22877,56 @@ do
         and mixed[1] == "ab" and mixed[2] == "cdefgh" and mixed[3] == "ijklmn",
         "TX-1e: wrapText breaks at every hard line break, keeps a blank line, drops the trailing one (" .. #lines .. " lines)")
 end
--- TX-1f: a transfer refused while it waits on a world save says what the player can do. A server
--- that never had a companion marker ("missing") confirms only by a restart, so the player is told
--- that; any other state (a companion marker of an earlier uptime, a live one) waits for a save.
-do
+-- TX-1f: a transfer refused while it waits on a world save says what will free it, read from the
+-- server's save confirmation (recovery.world): a companion marker, or world saves that do come,
+-- the next save; a world never saved, ask the host to turn saving on (no restart); the world-file
+-- source switched off, or an older server without `world` and no marker ever, a restart.
+;(function()
     local function has(s, key) return type(s) == "string" and say(key) ~= nil and string.find(s, say(key), 1, true) ~= nil end
-    local detail = { reason = "pending_cap_unconfirmed", action = "wait_save", qty = 64 }
-    local function refusal(status, d)
-        return call(W.shopError, "recovery_pending", { durableSource = status == "confirmed" and "companion" or "none",
-            durableStatus = status, open = 64, max = 64 }, d)
+    local function step(s)   -- the one next step the refusal carries, nil for none or several
+        local found = {}
+        for _, k in ipairs({ "wait_save", "wait_restart", "wait_world_save" }) do
+            if has(s, "Recovery_Next_" .. k) then found[#found + 1] = k end
+        end
+        return #found == 1 and found[1] or nil
     end
-    local none, earlier, watched = refusal("missing", detail), refusal("other_epoch", detail), refusal("confirmed", detail)
-    local fallback = refusal("missing")
-    local unit = refusal("missing", { reason = "unit_in_pending_operation", action = "wait_save" })
-    check(okW and has(none, "Recovery_Next_wait_restart") and not has(none, "Recovery_Next_wait_save")
-        and not has(none, "Recovery_NoWatermark") and has(none, "Recovery_Reason_pending_cap_unconfirmed")
-        and has(earlier, "Recovery_Next_wait_save") and not has(earlier, "Recovery_Next_wait_restart")
-        and has(watched, "Recovery_Next_wait_save") and not has(watched, "Recovery_Next_wait_restart")
-        and fallback == none,
-        "TX-1f: with no companion marker ever the refusal says a restart frees it; after a restart or with one, the next save")
-    -- a unit left in an unfinished transfer clears at the next login, companion or not
-    check(okW and has(unit, "Recovery_Next_wait_save") and not has(unit, "Recovery_Next_wait_restart"),
+    local detail = { reason = "pending_cap_unconfirmed", action = "wait_save", qty = 64 }
+    local function refusal(source, status, world, d)
+        return call(W.shopError, "recovery_pending", { durableSource = source, durableStatus = status, world = world,
+            open = 64, max = 64 }, d)
+    end
+    local function world(state, engine, assist, saves, reason)
+        return { state = state, reason = reason, engineMinutes = engine, assist = assist, saves = saves }
+    end
+    local function noCompanion(w, d) return refusal("none", "missing", w, d or detail) end
+    check(okW and step(refusal("companion", "confirmed", world("companion", 0, "off", 0), detail)) == "wait_save",
+        "TX-1f: with a companion marker of this uptime the refusal waits for the next save")
+    local none = refusal("none", "missing", nil, detail)
+    check(okW and step(none) == "wait_restart" and has(none, "Recovery_Reason_pending_cap_unconfirmed")
+        and not has(none, "Recovery_NoWatermark") and refusal("none", "missing", nil) == none
+        and step(refusal("none", "other_epoch", nil, detail)) == "wait_save",
+        "TX-1f: a status without world (an older server): no marker ever means a restart, any other state the next save")
+    check(okW and step(noCompanion(world("active", 10, "off", 0))) == "wait_save",
+        "TX-1f: the world-file source on an engine that saves on a timer waits for the next save")
+    check(okW and step(noCompanion(world("active", 0, "idle", 0))) == "wait_save",
+        "TX-1f: the world-file source with the save assist armed waits for the next save")
+    check(okW and step(noCompanion(world("active", 0, "off", 2))) == "wait_save"
+        and step(noCompanion(world("active", nil, "unavailable", 1))) == "wait_save",
+        "TX-1f: with the assist off or out of reach, world saves seen this uptime mean the next save comes")
+    local never = noCompanion(world("active", 0, "off", 0))
+    check(okW and step(never) == "wait_world_save" and has(never, "Recovery_Reason_pending_cap_unconfirmed")
+        and not has(never, "Recovery_NoWatermark"),
+        "TX-1f: a world never saved, the assist off: ask the host to turn saving on, no restart named")
+    check(okW and step(noCompanion(world("active", 0, "reverted", 3))) == "wait_world_save"
+        and step(noCompanion(world("waiting", 0, "restored", 0, "companion_grace"))) == "wait_world_save",
+        "TX-1f: an assist undone (engine put back to 0, or option turned 0) leaves no save coming, even after earlier saves")
+    check(okW and step(noCompanion(world("disabled", 10, "idle", 5, "newer_epoch"))) == "wait_restart",
+        "TX-1f: a disabled world-file source frees it only at a restart, whatever the engine saves")
+    -- a unit left in an unfinished transfer clears at the next login, whatever confirms saves
+    check(okW and step(noCompanion(world("active", 0, "off", 0), { reason = "unit_in_pending_operation", action = "wait_save" })) == "wait_save"
+        and step(refusal("none", "missing", nil, { reason = "unit_in_pending_operation", action = "wait_save" })) == "wait_save",
         "TX-1f: an item still in an unfinished transfer keeps the save-and-relogin step on a server without the companion")
-end
+end)()
 -- TX-2: one of this mod's own codes reads as words alone, the raw code not appended; a reason code
 -- another mod registered is that mod's identifier, shown inside a translated frame and logged
 logged = {}
@@ -23292,6 +23410,43 @@ check(#approvedFacts == 5 and has(approvedFacts, say("Admin_Tx_Pair", say("Admin
     and has(removedFacts, say("Common_Unknown")) and not has(removedFacts, "zz_new_state")
     and #oldFacts == 1 and oldFacts[1] == say("Admin_Tx_Pair", say("Admin_Rec_Key"), "legacy:m-5"),
     "RW-5: the audit detail lists the record, its letter, source state, objects present and the approved tokens or removed ids, each labelled, the ids as written")
+-- RW-6..8: the save confirmation rows of the system page and this page's help, one per world
+-- status field the server sends (S.durableStatus().world), then the receipts against their cap
+;(function()
+    local amount = EC.Client.UI and EC.Client.UI.amountText or tostring
+    local function rows(world, count, cap) return call(P.worldSaveLines, world, count, cap) or {} end
+    local function row(list, i) return list[i] or {} end
+    local fine = rows({ state = "active", saves = 3, sinceSaveMs = 5 * 60000, stallMaxMs = 140, assist = "set",
+        assistFrom = 0, assistMinutes = 10, engineMinutes = 10 }, 812, 4000)
+    check(okR and #fine == 6 and row(fine, 1).label == say("Admin_Sys_SaveSource")
+        and row(fine, 1).value == say("Admin_Sys_SaveSource_active") and row(fine, 1).token == nil
+        and row(fine, 2).value == say("Admin_Sys_WorldSavesValue", "3", say("Time_Minutes", "5"))
+        and row(fine, 3).value == say("Admin_Sys_SaveStallValue", "140") and row(fine, 3).token == nil
+        and row(fine, 4).value == say("Admin_Sys_Assist_set", "0", "10") and row(fine, 4).token == nil
+        and row(fine, 5).label == say("Admin_Sys_EngineSaveMinutes") and row(fine, 5).value == "10"
+        and row(fine, 6).label == say("Admin_Sys_Receipts") and row(fine, 6).value == amount(812) .. " / " .. amount(4000)
+        and row(fine, 6).token == nil,
+        "RW-6: world saves in use: the source, saves and the time since the last, the longest stall, what the assist set, the engine value and the receipts, none flagged")
+    local stuck = rows({ state = "disabled", reason = "newer_epoch", saves = 0, stallMaxMs = 600, assist = "reverted",
+        assistFrom = 0, assistMinutes = 10, engineMinutes = 0 }, 4000, 4000)
+    check(okR and #stuck == 7
+        and row(stuck, 1).value == say("Paren", say("Admin_Sys_SaveSource_disabled"), say("Admin_Sys_SaveReason_newer_epoch"))
+        and row(stuck, 1).token == "negative" and row(stuck, 2).value == say("Admin_Sys_WorldSavesNone")
+        and row(stuck, 3).token == "warn" and row(stuck, 4).label == say("Admin_Sys_SaveStallHint")
+        and row(stuck, 4).value == nil and row(stuck, 4).token == "warn"
+        and row(stuck, 5).value == say("Admin_Sys_Assist_reverted") and row(stuck, 5).token == "warn"
+        and row(stuck, 6).value == "0" and row(stuck, 7).token == "warn",
+        "RW-7: a disabled source names why, a stall of 600 ms is flagged with the hint to raise the minutes or turn the assist off, an undone assist and full receipts are flagged")
+    local waiting = rows({ state = "waiting", reason = "companion_grace", saves = 0, assist = "unavailable" })
+    local receiptsOnly = rows(nil, 1, 4000)
+    check(okR and #waiting == 5
+        and row(waiting, 1).value == say("Paren", say("Admin_Sys_SaveSource_waiting"), say("Admin_Sys_SaveReason_companion_grace"))
+        and row(waiting, 1).token == "warn" and row(waiting, 3).value == "-"
+        and row(waiting, 4).value == say("Admin_Sys_Assist_unavailable") and row(waiting, 4).token == "warn"
+        and row(waiting, 5).value == say("Common_Unknown")
+        and #receiptsOnly == 1 and row(receiptsOnly, 1).label == say("Admin_Sys_Receipts"),
+        "RW-8: a waiting source names why, no stall reads as a dash, an unreadable engine value as unknown; without a world status only the receipts remain")
+end)()
 require, getText, getTextOrNull, EC.Client, EC.log = saved.require, saved.getText, saved.getTextOrNull, saved.client, saved.log
 ISButton, ISPanel = saved.ISButton, saved.ISPanel
 end)()

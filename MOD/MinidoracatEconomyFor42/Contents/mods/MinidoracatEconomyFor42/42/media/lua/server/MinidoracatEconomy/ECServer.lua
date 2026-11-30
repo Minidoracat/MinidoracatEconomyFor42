@@ -385,14 +385,16 @@ end
 
 -- ---------- durable watermark (companion) ----------
 
--- Global ModData only reaches the disk in QueuedSaveAll (ServerMap.java:409) and nothing inside
--- this process can observe that moment: there is no save-finished event, and inferring one from a
--- clock would be a guess about other people's assets. The companion already parses the save's
--- global_mod_data.bin for its own reconciliation; once it has fully parsed a stable one it writes
--- the seq it found there to this file. Every record of that epoch stamped seq <= that seq is
--- therefore inside a save on disk - exactly what a pending record must know before it may be
--- cleared (ECRecovery), and the one thing the epoch history alone can never say about the
--- running epoch.
+-- Global ModData only reaches the disk in QueuedSaveAll (ServerMap.java:409) and there is no
+-- save-finished event, and inferring a save from a clock would be a guess about other people's
+-- assets. The companion already parses the save's global_mod_data.bin for its own reconciliation;
+-- once it has fully parsed a stable one it writes the seq it found there to this file. Every
+-- record of that epoch stamped seq <= that seq is therefore inside a save on disk. This is the
+-- strong watermark: the only one paid entitlements, delivery stamps and the removal of stale
+-- copies accept (S.epochVerdict, S.claimVerdict), and the one thing the epoch history alone can
+-- never say about the running epoch. Without a companion, the transfer side clears on the weaker
+-- world-file watermark below (S.worldSaved) without a restart; the rest still waits for a
+-- companion marker or a restart.
 --
 -- One line, {realmId, epoch, seq, ts}, under the same Lua cache root as our own exports: a local
 -- companion file a client cannot reach. No client command may ever report a watermark, and this
@@ -609,9 +611,11 @@ end
 -- the start or the last save, the runtime value is set to that many minutes (ServerMap.java:
 -- 527-534 saves on that timer). A server saving on its own (a positive value, or a scheduled
 -- `save` command, seen as saves) is never touched. Afterwards the engine value is only watched:
--- set back to 0 it is reported, never fought; when the option turns 0 while the engine still
--- holds the value set here, the original value comes back. Any later server option change writes
--- the runtime values into the server ini (ServerOptions.java:363-371), this one included.
+-- set back to 0 it is reported, never fought; while the engine still holds the value set here, the
+-- option turned to another number of minutes is followed (the admin page suggests a longer wait
+-- when saves stall the server) and the option turned 0 brings the original value back. A value
+-- someone else put in the engine is left alone. Any later server option change writes the runtime
+-- values into the server ini (ServerOptions.java:363-371), this one included.
 local function saveEveryOption()
     local ok, opt = pcall(function() return getServerOptions():getOptionByName("SaveWorldEveryMinutes") end)
     return ok and opt or nil
@@ -631,6 +635,13 @@ local function assistWorldSave(now)
                 EC.log("SaveWorldEveryMinutes set back from " .. tostring(w.assistTo) .. " to "
                     .. tostring(w.assistFrom) .. ": sandbox option WorldSaveAssistMinutes is 0")
                 emitEvent("worldSave.assist", { action = "restored", from = w.assistTo, to = w.assistFrom })
+            end
+        elseif w.assist == "set" and want > 0 and want ~= w.assistTo and cur == w.assistTo then
+            if pcall(function() opt:setValue(want) end) then
+                EC.log("SaveWorldEveryMinutes changed from " .. tostring(w.assistTo) .. " to " .. tostring(want)
+                    .. " for this uptime: sandbox option WorldSaveAssistMinutes changed")
+                emitEvent("worldSave.assist", { action = "changed", from = w.assistTo, to = want })
+                w.assistTo, w.engine = want, want
             end
         elseif w.assist == "set" and cur == 0 then
             w.assist = "reverted"
@@ -694,9 +705,10 @@ end
 --   saves           world saves seen this uptime; sinceSaveMs: since the last one (nil if none)
 --   stallMaxMs      longest stall a seen save caused, estimated from the tick gaps (nil if none)
 --   assist          "idle" (not stepped in), "set" (set the engine from assistFrom to
---                   assistMinutes), "reverted" (set, then someone put the engine back to 0),
---                   "restored" (option turned 0, assistFrom put back), "off" (option is 0 and
---                   nothing was set), "unavailable" (the engine value cannot be read or set)
+--                   assistMinutes, following the option while the engine keeps that value),
+--                   "reverted" (set, then someone put the engine back to 0), "restored" (option
+--                   turned 0, assistFrom put back), "off" (option is 0 and nothing was set),
+--                   "unavailable" (the engine value cannot be read or set)
 --   engineMinutes   the engine's SaveWorldEveryMinutes at the last reading (nil if unreadable)
 local function worldStatus(now)
     local state, reason = worldGate(now)
