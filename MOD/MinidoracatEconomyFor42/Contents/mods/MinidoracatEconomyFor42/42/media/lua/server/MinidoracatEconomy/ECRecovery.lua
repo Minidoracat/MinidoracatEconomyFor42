@@ -77,7 +77,7 @@ local R = EC.Recovery
 
 R.PROTOCOL = 2
 R.PENDING_MAX = 64            -- live operations one player save may carry; the real gate
-R.PENDING_ASK = 32            -- open operations from which a world save is asked for (S.needWorldSave); half of R.PENDING_MAX, a proposed value with no measurement behind it
+R.PENDING_ASK = 32            -- an account's open receipts (R.openReceiptCount) from which a world save is asked for (S.needWorldSave); half of R.PENDING_MAX, a proposed value with no measurement behind it
 R.ORIGINS_MAX = 100           -- units one operation may carry (Shop.ITEMS_PER_BUY_MAX)
 R.OPS_MAX = 4000              -- world-wide receipts; refuses new work only if this is reached
 R.OPS_PRUNE_AT = 3000         -- above this, closed receipts are pruned oldest first
@@ -3000,8 +3000,6 @@ local DETAIL_ACTION = {
 
 local function detail(reason, fields)
     local d = { reason = reason, action = fields.action or DETAIL_ACTION[reason] or "admin_review" }
-    -- a player told to wait for a world save: one is asked for (the save assist, ECServer)
-    if d.action == "wait_save" then S.needWorldSave() end
     for _, key in ipairs(DETAIL_FIELDS) do
         local v = fields[key]
         local t = type(v)
@@ -3016,6 +3014,15 @@ local function fullTypeOf(item)
     local ok, t = pcall(function() return item:getFullType() end)
     if ok and type(t) == "string" then return t end
     return nil
+end
+
+-- A world save is asked for (S.needWorldSave, the save assist in ECServer) only on this server's
+-- own evidence that one would move a transfer on: a receipt of this account no save confirmation
+-- covers yet. The player's table is the client's; a record in it with no such receipt asks for
+-- nothing, whatever the refusal tells the player.
+local function waitsOnSave(username, id)
+    local receipt = R.receipt(id)
+    return receipt ~= nil and receipt.owner == username and R.transferVerdict(receipt) == "current"
 end
 
 -- ---------- public list-out entries (re-exported by ECMailbox) ----------
@@ -3220,6 +3227,7 @@ function R.beginOut(player, id, items, rec)
             end
             if index then
                 local hit = origins[index]
+                if waitsOnSave(username, pid) then S.needWorldSave() end
                 return false, "recovery_conflict", detail("unit_in_pending_operation",
                     { index = index, item = hit.item, itemId = hit.nativeId, mailId = hit.mailId, opId = pid })
             end
@@ -3238,19 +3246,26 @@ function R.beginOut(player, id, items, rec)
         end
     end
     if open >= R.PENDING_MAX then
+        local waiting = false
         for pid, pend in pairs(p.pendingOuts) do
             -- the server's own receipt decides, never the epoch and seq the record carries (the
             -- player's table is the client's): this account's, nothing open on it, inside a save
             local receipt = type(pend) == "table" and not pend.abortIncomplete and R.receipt(pid) or nil
-            if receipt and receipt.owner == username and not R.unresolvedOp(username, pid)
-                and R.transferVerdict(receipt) == "survived" then
-                p.pendingOuts[pid], open = nil, open - 1
+            if receipt and receipt.owner == username and not R.unresolvedOp(username, pid) then
+                local verdict = R.transferVerdict(receipt)
+                if verdict == "survived" then
+                    p.pendingOuts[pid], open = nil, open - 1
+                elseif verdict == "current" then
+                    waiting = true
+                end
             end
         end
         if open >= R.PENDING_MAX then
             -- Every record still here is an operation whose receipt no save confirmation (the
             -- companion's or the world file's) covers yet. The wait is the whole of the fix: no
-            -- evidence is evicted to make room for this request; detail() asks for a world save.
+            -- evidence is evicted to make room for this request; a world save is asked for when
+            -- one of them is this server's own transfer waiting on it.
+            if waiting then S.needWorldSave() end
             return false, "recovery_pending", detail("pending_cap_unconfirmed", { qty = open })
         end
     end
@@ -3279,7 +3294,8 @@ function R.beginOut(player, id, items, rec)
         R.releaseOut(id)
         return false, "recovery_pending", detail("player_save_not_synced", { opId = id, qty = n })
     end
-    if open + 1 >= R.PENDING_ASK then S.needWorldSave() end
+    -- the server's own count of this account's open receipts, this transfer included
+    if R.openReceiptCount(username) + 1 >= R.PENDING_ASK then S.needWorldSave() end
     return true
 end
 

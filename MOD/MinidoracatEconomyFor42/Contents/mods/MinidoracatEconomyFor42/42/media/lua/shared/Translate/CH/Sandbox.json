@@ -120,7 +120,7 @@
   "Sandbox_MinidoracatEconomy_LeaderboardShowAmounts": "排行榜顯示他人金額",
   "Sandbox_MinidoracatEconomy_LeaderboardShowAmounts_tooltip": "開啟後排行榜會顯示其他玩家的實際持有金額；關閉時只顯示名次與帳號，玩家仍然看得到自己的金額與名次。排行榜一律不顯示上線狀態、凍結狀態或可用／保留明細。預設關閉（保守）。",
   "Sandbox_MinidoracatEconomy_WorldSaveAssistMinutes": "世界存檔輔助（分鐘）",
-  "Sandbox_MinidoracatEconomy_WorldSaveAssistMinutes_tooltip": "只給執行中從不存世界的伺服器（伺服器選項 SaveWorldEveryMinutes = 0）。有玩家待確認的物品轉出快到上限時，MOD 會請伺服器存一次整個世界：把這次開服的 SaveWorldEveryMinutes 暫時設成這個值，看到存檔後改回 0。兩次至少相隔這麼多分鐘。0＝不介入。SaveWorldEveryMinutes 大於 0 時不更動，照伺服器自己的設定存檔。用排程的 save 指令存檔的伺服器，只有玩家快到上限、而且這麼多分鐘都沒看到存檔時才會被請求；不想被請求就把這裡設成 0。之後把這裡改成 0，會把暫時設定的值改回去。注意：暫時設定的期間，只要有人改任何伺服器選項，這個值就會一起寫進伺服器設定檔。",
+  "Sandbox_MinidoracatEconomy_WorldSaveAssistMinutes_tooltip": "只給執行中從不存世界的伺服器（伺服器選項 SaveWorldEveryMinutes = 0）。一位玩家還沒被存檔確認的物品轉出累積到上限的一半、有物品轉出要等存檔才能繼續，或全服的轉出收據快滿時，MOD 會請伺服器存一次整個世界：把這次開服的 SaveWorldEveryMinutes 暫時設成這個值，看到存檔後改回 0。兩次至少相隔這麼多分鐘。0＝不介入。SaveWorldEveryMinutes 大於 0 時不更動，照伺服器自己的設定存檔。用排程的 save 指令存檔的伺服器，只有出現上面的情況、而且這麼多分鐘都沒看到存檔時才會被請求；不想被請求就把這裡設成 0。之後把這裡改成 0，會把暫時設定的值改回去。注意：暫時設定的期間，只要有人改任何伺服器選項，這個值就會一起寫進伺服器設定檔。",
   "Sandbox_MinidoracatEconomy_ShopCatBuybackPerAccountDaily": "每人每日收購上限（貓幣）",
   "Sandbox_MinidoracatEconomy_ShopCatBuybackPerAccountDaily_tooltip": "每個帳號每個獎勵日最多能從系統收購拿到的貓幣（以發行量計，銷毀不會回補）。超過整筆拒絕。預設 0，代表完全不以貓幣收購（0 是停用，不是不限）；要開放貓幣收購，本項與全服上限都必須大於 0。",
   "Sandbox_MinidoracatEconomy_ShopCatBuybackServerDaily": "全服每日收購上限（貓幣）",

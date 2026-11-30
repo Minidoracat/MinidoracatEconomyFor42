@@ -47,9 +47,9 @@ option MinidoracatEconomy.LeaderboardShowAmounts
     translation = MinidoracatEconomy_LeaderboardShowAmounts,
 }
 
-/* Only acts while the engine's SaveWorldEveryMinutes is 0: once per run, when the economy is in
-   use and no world save was seen for this many minutes, the runtime value is set to it (ECServer
-   world save assist). 0 never steps in. */
+/* Only acts while the engine's SaveWorldEveryMinutes is 0: when the transfer side asks for a world
+   save (ECRecovery, S.needWorldSave) and none was seen for this many minutes, the runtime value is
+   set to it until the save is seen (ECServer world save assist). 0 never steps in. */
 option MinidoracatEconomy.WorldSaveAssistMinutes
 {
     type = integer,

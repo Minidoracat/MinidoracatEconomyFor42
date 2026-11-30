@@ -57,14 +57,16 @@ local durableConfirmed = false         -- a marker was accepted at least once th
 -- (that one included); once the companion reaches it they start over at `seq` with its time and
 -- saves, which may skip points in between (a later stand-in, never an earlier one); lagOn: the
 -- world file stands in for that companion until it reaches lagSeq;
--- saves/firstSaveAt/lastSaveAt/stallMax: the saves seen; saveGapMax: the longest time between two
--- of them; skipRun: saves in a row this start's own epochs.json line was missing for; disabled:
--- why the watermark stops moving; startedAt: the start; need: the transfer side asked for a world
--- save (S.needWorldSave) and no save was seen since; assist/assistFrom/assistTo/assistCleared/
--- engine: the save assist and the engine value read last; assistSaves: the saves seen when it set
--- the engine; assistCount: the saves it asked for this uptime; engineSince: since when that value
--- is positive; overdueLogged: its saves not showing up was logged; setFailed/restoreFailed/
--- changeFailed: an engine write that was refused, logged once.
+-- saves/firstSaveAt/lastSaveAt: the saves seen; stallMax/stallAssist: the longest tick gap around
+-- one, and whether the assist had asked for that one; paceAt/saveGapMax: the last save the assist
+-- did not ask for and the longest time between two of those; skipRun: saves in a row this start's
+-- own epochs.json line was missing for; disabled: why the watermark stops moving; startedAt: the
+-- start; need: the seq at which the transfer side last asked for a world save (S.needWorldSave),
+-- until a save confirmation reaches it; assist/assistFrom/assistTo/assistCleared/engine: the save
+-- assist and the engine value read last; assistSaves: the saves seen when it set the engine;
+-- assistCount: the saves it asked for this uptime; engineSince: since when that value is positive;
+-- overdueLogged: its saves not showing up was logged; setFailed/restoreFailed/changeFailed: an
+-- engine write that was refused, logged once.
 local function newWorldWatch()
     return { polledAt = 0, gapMax = 0, saves = 0, skipRun = 0, startedAt = EC.now(), assist = "idle" }
 end
@@ -616,15 +618,20 @@ local function observeWorldSave(now, gap)
     world.sound = not tmp
     local base = world.baseMin
     if base ~= nil and tmp ~= true and minute > base then
-        world.saves, world.need = world.saves + 1, nil
+        world.saves = world.saves + 1
         world.firstSaveAt = world.firstSaveAt or now
-        if world.lastSaveAt ~= nil and (world.saveGapMax == nil or now - world.lastSaveAt > world.saveGapMax) then
-            world.saveGapMax = now - world.lastSaveAt
+        -- a save the assist asked for is no sample of a schedule of the server's own
+        local asked = world.assist == "set"
+        if not asked then
+            if world.paceAt ~= nil and (world.saveGapMax == nil or now - world.paceAt > world.saveGapMax) then
+                world.saveGapMax = now - world.paceAt
+            end
+            world.paceAt = now
         end
         world.lastSaveAt = now
         -- the longest tick gap of the window the save was seen in: an estimate, the save may not
         -- be what caused it
-        if world.stallMax == nil or gap > world.stallMax then world.stallMax = gap end
+        if world.stallMax == nil or gap > world.stallMax then world.stallMax, world.stallAssist = gap, asked or nil end
         local trust = world.disabled == nil and saveTrusted() or nil
         -- one unreadable epochs.json is not a missing line: only saves in a row stop the watch
         world.skipRun = trust == "skip" and world.skipRun + 1 or 0
@@ -673,17 +680,23 @@ end
 
 -- An engine left at SaveWorldEveryMinutes = 0 (its default, ServerOptions.java:81) never saves
 -- the world while it runs, so transfers waiting on a save would wait for a restart. The transfer
--- side asks for one save when a player's open transfers or the receipt table get near their
--- bounds, or a transfer is refused until a save judges it (S.needWorldSave). With a request open,
--- the engine at 0 and no world save seen for
+-- side asks for a save when a player's open receipts or the receipt table get near their bounds,
+-- or a transfer of this server's own is refused until a save judges it (S.needWorldSave). The
+-- request is the seq it was made at and stays open until a save confirmation reaches that seq,
+-- the companion's or the world file's: a save seen that did not reach it (written before the
+-- transfer, or not believed yet: the grace of a marker never accepted this uptime, a companion
+-- that fell behind) ends nothing. With a request open, the engine at 0 and no world save seen for
 -- WorldSaveAssistMinutes since the start or the last save, the runtime value is set to that many
--- minutes. The engine saves once its clock passes the last timed save (or the start) by that much
--- (ServerMap.java:527-534), so the next tick saves; the first save seen after that ends the
--- request, and the engine gets its original value back in the same poll ("idle" again, the next
--- request waits the option's minutes from that save). A refused put-back keeps "set", is logged
--- once and tried at every poll; while no save shows up the engine keeps the value and saves on that
--- timer. An engine with a positive value is never touched: it saves on its own schedule. A server
--- saving some other way (a scheduled `save` command) is asked only when a request is open and its
+-- minutes. The engine queues a save once its clock passes the last timed save (or the start) by
+-- that much (ServerMap.java:527-534) and writes it at once unless a backup is running
+-- (ServerMap.java:537-540); the first save seen after that gets the engine its original value
+-- back in the same poll ("idle" again). One step is one save: a request still open asks again
+-- once the option's minutes passed since that save, so while nothing confirms (a tmp left beside
+-- the .bin) the assist saves on the option's timer, as an engine with that value would. A refused
+-- put-back keeps "set", is logged once and tried at every poll; while no save shows up the engine
+-- keeps the value and saves on that timer. An engine with a positive value is never touched: it
+-- saves on its own schedule. A server saving some other way (a scheduled `save` command) is
+-- asked only when a request is open and its
 -- saves are further apart than the option's minutes. While the engine still holds the value set
 -- here, the option turned to another number of minutes is followed and the option turned 0 brings
 -- the original value back. Once the engine is read with any other value (0: "reverted", another
@@ -727,6 +740,10 @@ end
 
 local function assistWorldSave(now)
     local w, opt = world, saveEveryOption()
+    -- the request ends once a save confirmation, the companion's or the world file's, reaches it
+    if w.need ~= nil and ((durableSeq ~= nil and w.need <= durableSeq) or (w.trusted ~= nil and w.need <= w.trusted)) then
+        w.need = nil
+    end
     local ok, cur = false, nil
     if opt then ok, cur = pcall(function() return opt:getValue() end) end
     cur = ok and type(cur) == "number" and cur or nil
@@ -765,7 +782,7 @@ local function assistWorldSave(now)
         elseif w.assist == "set" and want > 0 and want ~= w.assistTo and cur == w.assistTo and not w.disabled then
             if pcall(function() opt:setValue(want) end) then
                 EC.log("SaveWorldEveryMinutes changed from " .. tostring(w.assistTo) .. " to " .. tostring(want)
-                    .. " for this uptime: sandbox option WorldSaveAssistMinutes changed")
+                    .. " until the next world save: sandbox option WorldSaveAssistMinutes changed")
                 emitEvent("worldSave.assist", { action = "changed", from = w.assistTo, to = want })
                 w.assistTo = want
                 noteEngine(want, now)
@@ -788,7 +805,7 @@ local function assistWorldSave(now)
     if want <= 0 then w.assist, w.setFailed = "off", nil; return end
     if cur == nil or w.disabled or w.setFailed then w.assist = "unavailable"; return end
     w.assist = "idle"
-    if cur ~= 0 or not w.need or now - (w.lastSaveAt or w.startedAt) < want * 60000 then return end
+    if cur ~= 0 or w.need == nil or now - (w.lastSaveAt or w.startedAt) < want * 60000 then return end
     if not pcall(function() opt:setValue(want) end) then
         w.assist, w.setFailed = "unavailable", true
         EC.log("SaveWorldEveryMinutes could not be set to " .. tostring(want)
@@ -846,18 +863,12 @@ local function worldGate(now)
     return "waiting", "companion_grace"
 end
 
--- Throttled by S.WORLD_POLL_MS on its own; every call (every tick) also measures the tick gap.
--- Observing always runs, companion or not; the weak watermark only takes what was confirmed while
--- the source is believed, so a source that becomes believed later (the companion grace over, the
--- marker found missing, an accepted companion falling behind) moves it at the next sound reading
--- (the .bin seen, no tmp beside it) without waiting for another save.
-function S.pollWorldSave()
-    if md == nil then return end
-    local now = EC.now()
-    if world.tickAt ~= nil and now - world.tickAt > world.gapMax then world.gapMax = now - world.tickAt end
-    world.tickAt = now
-    local since = now - world.polledAt
-    if since >= 0 and since < S.WORLD_POLL_MS then return end
+-- One reading and what follows from it, unthrottled. Observing always runs, companion or not; the
+-- weak watermark only takes what was confirmed while the source is believed, so a source that
+-- becomes believed later (the companion grace over, the marker found missing, an accepted
+-- companion falling behind) moves it at the next sound reading (the .bin seen, no tmp beside it)
+-- without waiting for another save.
+local function readWorldSave(now)
     world.polledAt = now
     local gap = world.gapMax
     world.gapMax = 0
@@ -894,19 +905,33 @@ function S.pollWorldSave()
     world.overdueLogged = late or nil
 end
 
--- The assist decision at once, for the economy's own option page (ECConfig C.setOption): an
--- option turned off and on again between two polls would otherwise never be seen at 0.
-function S.worldAssistNow()
+-- Throttled by S.WORLD_POLL_MS on its own; every call (every tick) also measures the tick gap.
+function S.pollWorldSave()
     if md == nil then return end
-    assistWorldSave(EC.now())
+    local now = EC.now()
+    if world.tickAt ~= nil and now - world.tickAt > world.gapMax then world.gapMax = now - world.tickAt end
+    world.tickAt = now
+    local since = now - world.polledAt
+    if since >= 0 and since < S.WORLD_POLL_MS then return end
+    readWorldSave(now)
 end
 
--- The transfer side asks for one world save (ECRecovery: a player's open transfers or the receipt
--- table near their bounds, or a transfer refused until a save judges it). Kept until a save is
--- seen; the assist acts on it at its next decision.
+-- The assist decision at once, for the economy's own option page (ECConfig C.setOption): an
+-- option turned off and on again between two polls would otherwise never be seen at 0. A whole
+-- reading, not the decision alone: a save or transfers since the last poll are in the base before
+-- the engine is asked, so the save asked for confirms them.
+function S.worldAssistNow()
+    if md == nil then return end
+    readWorldSave(EC.now())
+end
+
+-- The transfer side asks for a world save (ECRecovery: a player's open receipts or the receipt
+-- table near their bounds, or a transfer of this server's own refused until a save judges it).
+-- The request is the seq it was made at: everything waiting was issued at or below it. Kept until
+-- a save confirmation reaches it; the assist acts on it at its next decision.
 function S.needWorldSave()
     if md == nil then return end
-    world.need = true
+    world.need = md.meta.seq
 end
 
 -- True when a record stamped (epoch, seq) is inside a world save by the world file's word: the
@@ -920,14 +945,14 @@ function S.worldSaved(epoch, seq)
 end
 
 -- Whether the next world save can be counted on: the engine saves on a timer and its saves are
--- showing up (engineOverdue), the assist set it or is armed (every refusal that waits on a save
--- asks it for one, S.needWorldSave), or saves were seen at a pace (two or more) and the last one
--- is not overdue by twice the longest gap between them. One save alone proves nothing: it may
--- have been a single manual `save`.
+-- showing up (engineOverdue), the assist set it or is armed (a transfer of this server's own that
+-- has to wait on a save asks it for one, S.needWorldSave), or saves the assist did not ask for
+-- were seen at a pace (two or more) and the last one is not overdue by twice the longest gap
+-- between them. One save alone proves nothing: it may have been a single manual `save`.
 local function saveExpected(now)
     if world.engineSince ~= nil then return not engineOverdue(now) end
     if world.assist == "idle" or world.assist == "set" then return true end
-    return world.saveGapMax ~= nil and now - world.lastSaveAt <= 2 * world.saveGapMax
+    return world.saveGapMax ~= nil and now - world.paceAt <= 2 * world.saveGapMax
 end
 
 -- S.durableStatus().world:
@@ -938,8 +963,10 @@ end
 --   lag             true while the world file stands in and the companion has not caught up, kept
 --                   once the watch is disabled (state no longer says it): nothing confirms then
 --   stallMaxMs      the longest tick gap of the poll windows a save was seen in (nil if none): an
---                   estimate of the stall a save causes, which something else may have caused
---   assist          "idle" (armed, waits for a save request), "set" (set the engine from
+--                   estimate of the stall a save causes, which something else may have caused;
+--                   stallAssist: true when the assist had asked for the save of that window
+--   assist          "idle" (armed, waits for a save request; an engine that saves on its own
+--                   timer is never asked), "set" (set the engine from
 --                   assistFrom to assistMinutes until the next save is seen, following the option
 --                   while the engine keeps that value), "reverted" (set, then someone put the engine
 --                   back to 0), "external" (set, then someone put another value in), both only
@@ -954,7 +981,7 @@ local function worldStatus(now)
         state = state, reason = reason, seq = world.trusted, saves = world.saves,
         sinceSaveMs = world.lastSaveAt and now - world.lastSaveAt or nil,
         expected = saveExpected(now),
-        stallMaxMs = world.stallMax,
+        stallMaxMs = world.stallMax, stallAssist = world.stallAssist,
         assist = world.assist, assistFrom = world.assistFrom, assistMinutes = world.assistTo, assistCount = world.assistCount,
         engineMinutes = world.engine, lag = companionLags() or nil,
     }

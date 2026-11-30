@@ -776,7 +776,8 @@ EC.OPTIONS = {
     { key = "MapATMAllowDestruction", group = "general", kind = "bool", default = false },
     { key = "LeaderboardEnabled", group = "general", kind = "bool", default = true },
     { key = "LeaderboardShowAmounts", group = "general", kind = "bool", default = false },
-    -- minutes without a seen world save before ECServer sets an engine SaveWorldEveryMinutes of 0
+    -- minutes since the last seen world save before ECServer, asked for one (S.needWorldSave),
+    -- sets an engine SaveWorldEveryMinutes of 0 to this value until that save is seen
     { key = "WorldSaveAssistMinutes", group = "general", kind = "int", min = 0, max = 120, step = 5, default = 10, unit = "minutes", zeroOff = true },
     -- how many rows the shop catalog may hold (ECShop.maxItems). The top of the range is the hard
     -- ceiling one catalog reply can carry, and ECShop.MAX_SKUS reads it from here
