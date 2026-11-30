@@ -106,7 +106,7 @@
   "IGUI_MinidoracatEconomy_Kb_Copied": "已拷贝完整内容到剪贴板",
   "IGUI_MinidoracatEconomy_Kb_CopyFailed": "拷贝失败，剪贴板无法使用",
   "IGUI_MinidoracatEconomy_Title": "经济中心",
-  "IGUI_MinidoracatEconomy_WhatsNew": "手工组装的收音机交易后数值不再变回预设；全新的收音机、对讲机现在卖得回系统商店。",
+  "IGUI_MinidoracatEconomy_WhatsNew": "卖东西、上架、拍卖或交货累积太多次，不用再等服务器重启：世界存档后就能继续。相关提示也改得更清楚。",
   "IGUI_MinidoracatEconomy_Currency_survivor": "幸存币",
   "IGUI_MinidoracatEconomy_Currency_cat": "猫币",
   "IGUI_MinidoracatEconomy_Tab_Wallet": "钱包",
