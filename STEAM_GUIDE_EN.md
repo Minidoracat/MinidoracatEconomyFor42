@@ -505,13 +505,13 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [list]
 [*] [b]File time only[/b]: confirmation looks only at when the world save file was written, not at its content. While the server runs, do not overwrite or restore the world save from outside, do not run two server processes on the same save folder (once detected, confirmation stays off until restart), keep the save on a local disk, and shut down with quit.
 [*] [b]Worst case[/b]: after one of those and then a crash, items transferred in that time may need an admin to give them back from the recovery records.
-[*] [b]Used companion before[/b]: while its confirmation file (Lua/MinidoracatEconomy/durable.json) is still there, the world save time takes over only after 2 world saves and 10 minutes; on a server that no longer uses companion, delete that file to skip the wait. Once it takes over, the admin overview warns that the companion file is not being updated, because mail delivery confirmations and other mods' paid allowances still wait for it.
+[*] [b]Used companion before[/b]: while its confirmation file (Lua/MinidoracatEconomy/durable.json) is still there but has not been accepted this run, the world save time takes over only after 2 world saves and 10 minutes; on a server that no longer uses companion, delete that file to skip the wait. Once it takes over, the admin overview warns that the companion file is not being updated, because mail delivery confirmations and other mods' paid allowances still wait for it.
 [/list]
 [h3]companion[/h3]
 [list]
 [*] [b]What it is[/b]: a Node 24 tool shipped with the source; it [b]does not run with a Workshop subscription[/b]. Deploy it on the server host.
 [*] [b]Save confirmation[/b]: it reads the content of the world save, which is more reliable than the file time; once it has confirmed this run, the file time is normally not used. Paid slots also need it (or a restart) to start.
-[*] [b]Stopped mid-run[/b]: if it stops after it has confirmed this run, the world save time takes over for item transfers once companion has not caught up with a world save for 10 minutes and through the next world save, and the admin overview warns that the companion file is not being updated. It switches back when companion catches up; if you no longer use companion, delete the confirmation file and the warning goes away.
+[*] [b]Stopped mid-run[/b]: if it stops after it has confirmed this run, the world save time takes over for item transfers once companion has not caught up with a world save for 10 minutes and through the next world save, and the admin overview warns that the companion file is not being updated. It switches back when companion catches up; if you no longer use companion, delete the confirmation file and the warning goes away. While the world save time stands in, the file-time limits above apply too; deleting the file at that point does not shorten the wait before it.
 [*] [b]Identity import[/b]: it exports the server whitelist to the economy so player identities import automatically.
 [*] [b]Update together[/b]: if you run it, update it whenever you update this mod.
 [/list]

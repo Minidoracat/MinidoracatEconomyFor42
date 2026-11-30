@@ -294,14 +294,6 @@ local ISSUE_FIELDS = {
 -- painters turn into a dash instead of a zero. Shared, so the hot path allocates nothing.
 local EMPTY_ROW = {}
 
--- Without a companion marker, transfers still clear on the world-file source (ECServer
--- S.worldSaved) when it is in use, or waiting out its grace, on a server whose world saves come.
-local function worldCovers(durable)
-    local world = type(durable) == "table" and type(durable.world) == "table" and durable.world or nil
-    return world ~= nil and (world.state == "active" or world.state == "waiting")
-        and C.PanelWidgets.worldSaveExpected(world)
-end
-
 local function exchangeLabel(field)
     return tr("Admin_Cur_" .. string.upper(string.sub(field, 1, 1)) .. string.sub(field, 2))
 end
@@ -2662,13 +2654,14 @@ function Admin:rebuildAttention()
     local sys = type(self.system) == "table" and self.system or nil
     if sys then
         local durable = type(sys.durable) == "table" and sys.durable or EMPTY_ROW
-        -- "idle" is the first poll not having run yet, not a missing watermark; the world-file
-        -- source standing in for the companion is not missing one either
-        if durable.seq == nil and durable.status ~= nil and durable.status ~= "idle" and not worldCovers(durable) then
+        -- "idle" is the first poll not having run yet, not a missing watermark; neither is a
+        -- companion marker that keeps up, or the world-file source on a server whose saves come
+        if durable.status ~= nil and durable.status ~= "idle" and not C.PanelWidgets.saveCovered(durable) then
             add("warn", tr("Admin_Ov_Durable"), tr("Admin_Ov_DurableDetail"), "System")
         end
-        -- a companion marker never accepted this uptime, past the grace: transfers clear on world
-        -- saves, while delivery stamps, old copies and paid entitlements still wait on the marker
+        -- a companion marker never accepted this uptime past the grace, or an accepted one that fell
+        -- behind the world file: transfers clear on world saves, while delivery stamps, old copies
+        -- and paid entitlements still wait on the marker
         local world = type(durable.world) == "table" and durable.world or EMPTY_ROW
         if world.reason == "companion_stale" then
             add("warn", tr("Admin_Ov_CompanionStale"), tr("Admin_Ov_CompanionStaleDetail"), "System")
@@ -3847,7 +3840,7 @@ function Admin:refreshSystemReader()
     -- storage: the event sequence against the save the server has confirmed (the watermark),
     -- and how much the mod keeps in ModData
     local durable = type(sys.durable) == "table" and sys.durable or nil
-    local saved = durable ~= nil and (durable.seq ~= nil or worldCovers(durable))
+    local saved = C.PanelWidgets.saveCovered(durable)
     addReaderHead(rows, tr("Admin_Sys_Sec_Storage"), saved and "positive" or "warn",
         tr("Admin_Sys_LoadedSeqNote") .. "\n" .. tr("Admin_Sys_SizeNote"))
     addReaderLine(rows, tr("Admin_Sys_Seq"), amountText(sys.seq or 0))

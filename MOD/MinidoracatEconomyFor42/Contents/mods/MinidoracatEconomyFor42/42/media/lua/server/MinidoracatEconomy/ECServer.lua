@@ -48,11 +48,15 @@ local durableConfirmed = false         -- a marker was accepted at least once th
 -- World-file watch of THIS uptime (see the world save watch section below), process memory too.
 -- polledAt/tickAt/gapMax: its throttle and the longest tick gap of the current poll window;
 -- path: nil until the .bin was located once, then "ok" or why not; rel: that .bin under the
--- saves root; baseMin/baseSeq: file minute and md.meta.seq at the last valid reading; seq: what
--- the world file confirmed, seqAt: when it last moved; trusted: the highest of that confirmed while
--- the source was believed, never lowered this uptime (the weak watermark); lagSeq/lagAt/lagSaves:
--- the oldest point the world file confirmed that an accepted companion marker has not reached
--- yet, when the world file confirmed it, and the believed saves seen since (that one included);
+-- saves root; baseMin/baseSeq: file minute and md.meta.seq at the last valid reading; sound: the
+-- last reading saw a .bin with a minute and no tmp; seq: what the world file confirmed, seqAt:
+-- when it last moved, seqSaves: the believed saves seen since (that one included); trusted: the
+-- highest of that confirmed while the source was believed, never lowered this uptime (the weak
+-- watermark); lagSeq/lagAt/lagSaves: a point the world file confirmed that an accepted companion
+-- marker has not reached yet, when the world file confirmed it, and the believed saves seen since
+-- (that one included); once the companion reaches it they start over at `seq` with its time and
+-- saves, which may skip points in between (a later stand-in, never an earlier one); lagOn: the
+-- world file stands in for that companion until it reaches lagSeq;
 -- saves/firstSaveAt/lastSaveAt/stallMax: the saves seen; saveGapMax: the longest time between two
 -- of them; skipRun: saves in a row this start's own epochs.json line was missing for; disabled:
 -- why the watermark stops moving; startedAt/startSeq: the start and its seq once start-up was
@@ -469,7 +473,9 @@ end
 local function readDurable(force)
     if md == nil then return end
     local now = EC.now()
-    if not force and now - durablePolledAt < S.DURABLE_POLL_MS then return end
+    local since = now - durablePolledAt
+    -- a clock set back must not stop the reads until it passes the old time again
+    if not force and since >= 0 and since < S.DURABLE_POLL_MS then return end
     durablePolledAt = now
     local text, why = readDurableText()
     if text == nil then
@@ -591,6 +597,7 @@ end
 -- neither, and the first valid reading of an uptime only sets the base: a new world needs its
 -- .bin to appear and then move once more.
 local function observeWorldSave(now, gap)
+    world.sound = false
     if world.path == nil then
         local why = locateWorldSave()
         world.path = why or "ok"
@@ -602,6 +609,7 @@ local function observeWorldSave(now, gap)
     local okT, tmp = pcall(checkSaveFileExists, S.WORLD_SAVE_TMP)
     local minute = okB and bin == true and okS and okT and stampMinute(stamp) or nil
     if minute == nil then return end
+    world.sound = tmp ~= true
     local base = world.baseMin
     if base ~= nil and tmp ~= true and minute > base then
         world.saves = world.saves + 1
@@ -621,7 +629,11 @@ local function observeWorldSave(now, gap)
         elseif trust == "skip" and world.skipRun >= S.WORLD_SKIP_MAX then
             disableWorld("journal_missing")
         elseif trust == "ok" then
-            if world.seq == nil or world.baseSeq > world.seq then world.seq, world.seqAt = world.baseSeq, now end
+            if world.seq == nil or world.baseSeq > world.seq then
+                world.seq, world.seqAt, world.seqSaves = world.baseSeq, now, 1
+            else
+                world.seqSaves = world.seqSaves + 1
+            end
             -- a companion that confirmed this uptime but has not reached what this save confirmed
             if durableConfirmed and durableSeq ~= nil and world.seq > durableSeq then
                 if world.lagSeq == nil then
@@ -637,15 +649,19 @@ local function observeWorldSave(now, gap)
     world.baseMin, world.baseSeq = minute, md.meta.seq
 end
 
--- The companion reached the point it lagged behind: the lag starts over at what the world file
--- confirmed since, if the companion is behind that too (counted from when the world file
--- confirmed it, one save), else it is gone.
+-- The companion reached the point it lagged behind: a stand-in ends, and the lag starts over at
+-- what the world file confirmed since, if the companion is behind that too (with that point's own
+-- time and saves), else it is gone.
 local function settleLag()
     if world.lagSeq == nil or durableSeq == nil or durableSeq < world.lagSeq then return end
+    if world.lagOn then
+        EC.log("world save watch: the companion marker reached seq " .. tostring(durableSeq) .. " and confirms transfers again")
+        emitEvent("worldSave.companion", { action = "back", seq = durableSeq })
+    end
     if world.seq ~= nil and world.seq > durableSeq then
-        world.lagSeq, world.lagAt, world.lagSaves = world.seq, world.seqAt, 1
+        world.lagSeq, world.lagAt, world.lagSaves, world.lagOn = world.seq, world.seqAt, world.seqSaves, nil
     else
-        world.lagSeq, world.lagAt, world.lagSaves = nil, nil, nil
+        world.lagSeq, world.lagAt, world.lagSaves, world.lagOn = nil, nil, nil, nil
     end
 end
 
@@ -759,14 +775,20 @@ local function assistWorldSave(now)
     emitEvent("worldSave.assist", { action = "set", from = cur, to = want })
 end
 
--- A companion marker accepted this uptime that stays behind a point the world file confirmed, for
--- 2 believed saves and S.COMPANION_GRACE_MS since that point: the companion stopped (its file gone
--- or invalid counts the same). A companion that confirms every save late but reaches each point
--- within the grace never matches. Reads durableSeq itself, so a marker accepted since the last
--- poll ends it at once.
-local function companionLags(now)
-    return world.lagSeq ~= nil and durableSeq ~= nil and durableSeq < world.lagSeq and world.lagSaves >= 2
+-- An accepted companion marker that stays behind a point the world file confirmed, for 2 believed
+-- saves and S.COMPANION_GRACE_MS since that point: the companion stopped (its file gone or invalid
+-- counts the same). A companion that confirms every save late but reaches each point within the
+-- grace never matches.
+local function lagDue(now)
+    return world.lagSeq ~= nil and not world.lagOn and world.disabled == nil and world.lagSaves >= 2
         and now - world.lagAt >= S.COMPANION_GRACE_MS
+end
+
+-- The world file stands in for a companion marker accepted this uptime (lagOn, decided in
+-- S.pollWorldSave). Reads durableSeq itself, so a marker accepted since the last poll ends it at
+-- once; the clock only starts a stand-in, a clock set back never ends one.
+local function companionLags()
+    return world.lagOn == true and durableSeq ~= nil and durableSeq < world.lagSeq
 end
 
 -- Whether the world-file watermark may move right now, and why not:
@@ -787,7 +809,7 @@ end
 local function worldGate(now)
     if world.disabled then return "disabled", world.disabled end
     if durableConfirmed then
-        if companionLags(now) then return "active", durableState ~= "missing" and "companion_stale" or nil end
+        if companionLags() then return "active", durableState ~= "missing" and "companion_stale" or nil end
         return "companion", nil
     end
     if durableState == "missing" then return "active", nil end
@@ -811,9 +833,23 @@ function S.pollWorldSave()
     world.polledAt = now
     local gap = world.gapMax
     world.gapMax = 0
-    observeWorldSave(now, gap)
     settleLag()
-    if world.seq ~= nil and (world.trusted == nil or world.seq > world.trusted) and (worldGate(now)) == "active" then
+    observeWorldSave(now, gap)
+    -- the stand-in starts here, once per point, on a marker read again: the throttled read may be
+    -- S.DURABLE_POLL_MS old and the companion may have reached the point since
+    if lagDue(now) then
+        readDurable(true)
+        settleLag()
+        if lagDue(now) then
+            world.lagOn = true
+            EC.log("world save watch: the companion marker stays at seq " .. tostring(durableSeq) .. ", behind seq "
+                .. tostring(world.lagSeq) .. " the world file confirmed: transfers clear on world saves until it catches up")
+            emitEvent("worldSave.companion", { action = "behind", seq = durableSeq, worldSeq = world.lagSeq })
+        end
+    end
+    -- nothing new is confirmed on a reading that could not see the .bin or saw a tmp beside it:
+    -- the save on disk may not be the one that confirmed it any more
+    if world.sound and world.seq ~= nil and (world.trusted == nil or world.seq > world.trusted) and (worldGate(now)) == "active" then
         world.trusted = world.seq
         notifyWatermark("world", world.trusted)
     end

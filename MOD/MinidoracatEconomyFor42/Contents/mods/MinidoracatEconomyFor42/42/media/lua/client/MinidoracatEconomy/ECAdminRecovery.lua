@@ -295,9 +295,10 @@ end
 
 -- The world save behind transfer confirmations as { label, value, token } rows, shared by the
 -- system page and this page's help: which source confirms (S.durableStatus().world.state, with
--- why it waits, stopped, or stands in for a companion marker never accepted this uptime), the
--- world saves seen this uptime, the longest stall measured around a save (an estimate: the
--- longest tick gap of the poll window the save was seen in), the save assist and the engine's
+-- why it waits, stopped, or stands in for a companion marker never accepted this uptime or fallen
+-- behind the world file), the world saves seen this uptime, the longest stall measured around a
+-- save (an estimate: the longest tick gap of the poll window the save was seen in), the save
+-- assist and the engine's
 -- SaveWorldEveryMinutes, then the receipts against their cap (R.OPS_MAX). A row with no value is a
 -- hint under the one before it: a long stall points at the assist minutes when the assist set
 -- the engine, else at the server's own save schedule. `world` nil: receipts only.
