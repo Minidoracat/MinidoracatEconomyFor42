@@ -494,22 +494,24 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [h3]World save assist[/h3]
 [list]
 [*] [b]What it does[/b]: sandbox option "World save assist (minutes)", default 10, 0 = never step in. When the server option SaveWorldEveryMinutes is 0, the economy is in use and no world save was seen for that many minutes, the mod sets SaveWorldEveryMinutes to this value for the current run; the server then saves the [b]whole world[/b] at that interval.
+[*] [b]Active as soon as you update[/b]: existing servers need no setup. A server with SaveWorldEveryMinutes at 0 starts saving the whole world every 10 minutes once someone uses the economy; set this option to 0 if you do not want that.
 [*] [b]Engines that already save are left alone[/b]: SaveWorldEveryMinutes above 0. A server saving with a scheduled save command is still stepped in on when two saves are more than that many minutes apart; set 0, or more than the schedule's interval, to avoid it.
-[*] [b]Once each time the option is on[/b]: turning the option off and on again decides afresh. Setting it to 0 puts the original value back, another number of minutes is followed; if someone sets it back to 0 or to another value, the admin panel only shows it and the mod leaves it alone until the option is turned off and on.
-[*] [b]Written to the settings file[/b]: once the mod has set it, any later change of a server option writes this value into the server settings file.
-[*] [b]Saves pause the server[/b]: saving the whole world stalls the server briefly. When Longest stall around saves (estimate) in the admin panel reaches 600 ms: if the mod set the value, raise the minutes, or set 0 and schedule saves yourself; otherwise check the server's own save schedule or other causes of stalls.
+[*] [b]Once each time the option is on[/b]: turning the option off and on again decides afresh. Setting it to 0 puts the original value back, another number of minutes is followed; if someone sets it back to 0 or to another value, the admin panel only shows it and the mod leaves it alone until the option is turned off and on. The admin command reloadoptions puts server options back to the settings file's values, which counts as set back.
+[*] [b]Written to the settings file[/b]: once the mod has set it, any later change of a server option writes this value into the server settings file. From the next start the server then saves on its own timer and the mod will not set it back to 0; to stop timed saves again, set SaveWorldEveryMinutes back to 0 in the settings file yourself and set this option to 0.
+[*] [b]Saves pause the server[/b]: saving the whole world stalls the server briefly; past about 0.6 seconds the game shows every player a short pause screen. When Longest stall around saves (estimate) in the admin panel reaches 600 ms: if the mod set the value, raise the minutes, or set 0 and schedule saves yourself; otherwise check the server's own save schedule or other causes of stalls.
 [*] [b]Where to look[/b]: Saves and storage on the System page of Economy Administration shows who confirms saves and why, world saves this run and the last one, the longest stall around saves, the assist state, SaveWorldEveryMinutes, and transfer receipts against their limit.
 [/list]
 [h3]Limits without companion[/h3]
 [list]
 [*] [b]File time only[/b]: confirmation looks only at when the world save file was written, not at its content. While the server runs, do not overwrite or restore the world save from outside, do not run two server processes on the same save folder (once detected, confirmation stays off until restart), keep the save on a local disk, and shut down with quit.
 [*] [b]Worst case[/b]: after one of those and then a crash, items transferred in that time may need an admin to give them back from the recovery records.
-[*] [b]Used companion before[/b]: while its confirmation file (Lua/MinidoracatEconomy/durable.json) is still there, the world save time takes over only after 2 world saves and 10 minutes; delete that file after stopping companion to skip the wait. Once it takes over, the admin overview warns that the companion file is not being updated, because mail delivery confirmations and other mods' paid allowances still wait for it.
+[*] [b]Used companion before[/b]: while its confirmation file (Lua/MinidoracatEconomy/durable.json) is still there, the world save time takes over only after 2 world saves and 10 minutes; on a server that no longer uses companion, delete that file to skip the wait. Once it takes over, the admin overview warns that the companion file is not being updated, because mail delivery confirmations and other mods' paid allowances still wait for it.
 [/list]
 [h3]companion[/h3]
 [list]
 [*] [b]What it is[/b]: a Node 24 tool shipped with the source; it [b]does not run with a Workshop subscription[/b]. Deploy it on the server host.
 [*] [b]Save confirmation[/b]: it reads the content of the world save, which is more reliable than the file time; once it has confirmed this run, the file time is no longer used. Paid slots also need it (or a restart) to start.
+[*] [b]Stopped mid-run[/b]: if it stops after it has confirmed this run, the world save time does not take over for this run; item transfers stop at 64 until it is back or the server restarts, and deleting the confirmation file does not help then.
 [*] [b]Identity import[/b]: it exports the server whitelist to the economy so player identities import automatically.
 [*] [b]Update together[/b]: if you run it, update it whenever you update this mod.
 [/list]

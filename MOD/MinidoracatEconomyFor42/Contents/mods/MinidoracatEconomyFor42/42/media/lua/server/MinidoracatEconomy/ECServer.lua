@@ -54,8 +54,9 @@ local durableConfirmed = false         -- a marker was accepted at least once th
 -- seen; saveGapMax: the longest time between two of them; skipRun: saves in a row this start's own
 -- epochs.json line was missing for; disabled: why the watermark stops moving; startedAt/startSeq:
 -- the start and its seq once start-up was done; assist/assistFrom/assistTo/assistCleared/engine:
--- the save assist and the engine value read last; setFailed/restoreFailed/changeFailed: an engine
--- write that was refused, logged once.
+-- the save assist and the engine value read last; engineSince: since when that value is positive;
+-- overdueLogged: its saves not showing up was logged; setFailed/restoreFailed/changeFailed: an
+-- engine write that was refused, logged once.
 local function newWorldWatch(startSeq)
     return { polledAt = 0, gapMax = 0, saves = 0, skipRun = 0, startedAt = EC.now(), startSeq = startSeq, assist = "idle" }
 end
@@ -643,9 +644,33 @@ end
 -- once (S.worldAssistNow), so an off and on between two polls counts; the sandbox file is only
 -- read by the poll. While the watch is disabled (no save can be seen, or none believed) nothing
 -- new is set and the option is not followed ("unavailable"); a value set before can still be put
--- back. A write the engine refuses is logged once and not retried until the option is off and on
--- again. Any later server option change writes the runtime values into the server ini
+-- back. A first write the engine refuses is logged once and not retried until the option is off
+-- and on again; a refused follow or put-back is tried again at every poll and logged once. Any
+-- later server option change writes the runtime values into the server ini
 -- (ServerOptions.java:363-371), this one included.
+S.WORLD_OVERDUE = 3                     -- engine save periods without a save seen before its timer stops counting
+
+-- world.engine, with the time it turned positive: where the wait for its first save starts.
+local function noteEngine(value, now)
+    local positive = type(value) == "number" and value > 0
+    if not positive then
+        world.engineSince = nil
+    elseif world.engineSince == nil then
+        world.engineSince = now
+    end
+    world.engine = value
+end
+
+-- An engine that saves on a timer does so whether anyone is online or not (GameServer.java:1142,
+-- ServerMap.java:527-534). When no save was seen for S.WORLD_OVERDUE of its periods the watch is
+-- not seeing them: a tmp file left behind, a file time that reads as nothing, a save that failed.
+local function engineOverdue(now)
+    if world.engineSince == nil then return false end
+    local since = world.engineSince
+    if world.lastSaveAt ~= nil and world.lastSaveAt > since then since = world.lastSaveAt end
+    return now - since > S.WORLD_OVERDUE * world.engine * 60000
+end
+
 local function saveEveryOption()
     local ok, opt = pcall(function() return getServerOptions():getOptionByName("SaveWorldEveryMinutes") end)
     return ok and opt or nil
@@ -656,14 +681,15 @@ local function assistWorldSave(now)
     local ok, cur = false, nil
     if opt then ok, cur = pcall(function() return opt:getValue() end) end
     cur = ok and type(cur) == "number" and cur or nil
-    w.engine = cur
+    noteEngine(cur, now)
     local want = EC.sandbox("WorldSaveAssistMinutes", 10)
     if w.assistTo ~= nil then
         if w.assist == "set" and cur ~= nil and cur ~= w.assistTo then
             w.assist = cur == 0 and "reverted" or "external"
         elseif w.assist == "set" and want <= 0 and cur == w.assistTo then
             if pcall(function() opt:setValue(w.assistFrom) end) then
-                w.assist, w.assistCleared, w.engine = "restored", true, w.assistFrom
+                w.assist, w.assistCleared = "restored", true
+                noteEngine(w.assistFrom, now)
                 EC.log("SaveWorldEveryMinutes set back from " .. tostring(w.assistTo) .. " to "
                     .. tostring(w.assistFrom) .. ": sandbox option WorldSaveAssistMinutes is 0")
                 emitEvent("worldSave.assist", { action = "restored", from = w.assistTo, to = w.assistFrom })
@@ -677,14 +703,19 @@ local function assistWorldSave(now)
                 EC.log("SaveWorldEveryMinutes changed from " .. tostring(w.assistTo) .. " to " .. tostring(want)
                     .. " for this uptime: sandbox option WorldSaveAssistMinutes changed")
                 emitEvent("worldSave.assist", { action = "changed", from = w.assistTo, to = want })
-                w.assistTo, w.engine = want, want
+                w.assistTo = want
+                noteEngine(want, now)
             elseif not w.changeFailed then
                 w.changeFailed = true
                 EC.log("SaveWorldEveryMinutes could not be changed from " .. tostring(w.assistTo) .. " to "
                     .. tostring(want) .. ": the engine refused the write")
             end
         end
-        if w.assist ~= "set" and want <= 0 then w.assistCleared = true end
+        -- the option off after someone undid or replaced the value: nothing of the assist is left
+        if w.assist ~= "set" and want <= 0 then
+            w.assistCleared = true
+            if w.assist ~= "restored" then w.assist = "off" end
+        end
         if not (w.assistCleared and want > 0) then return end
         w.assistFrom, w.assistTo, w.assistCleared, w.restoreFailed, w.changeFailed = nil, nil, nil, nil, nil
     end
@@ -698,7 +729,8 @@ local function assistWorldSave(now)
             .. ": the engine refused the write; not tried again until sandbox option WorldSaveAssistMinutes is turned off and on")
         return
     end
-    w.assistFrom, w.assistTo, w.assist, w.engine = cur, want, "set", want
+    w.assistFrom, w.assistTo, w.assist = cur, want, "set"
+    noteEngine(want, now)
     EC.log("SaveWorldEveryMinutes was " .. tostring(cur) .. ", set to " .. tostring(want)
         .. " for this uptime by sandbox option WorldSaveAssistMinutes: the economy is in use and no world save was seen")
     emitEvent("worldSave.assist", { action = "set", from = cur, to = want })
@@ -743,6 +775,13 @@ function S.pollWorldSave()
         notifyWatermark("world", world.trusted)
     end
     assistWorldSave(now)
+    -- said once per stretch; S.durableStatus().world.expected turns false with it on its own
+    local late = world.disabled == nil and engineOverdue(now)
+    if late and not world.overdueLogged then
+        EC.log("SaveWorldEveryMinutes is " .. tostring(world.engine) .. " but no completed world save was seen for more than "
+            .. tostring(S.WORLD_OVERDUE * world.engine) .. " minutes: the world save file is not showing them")
+    end
+    world.overdueLogged = late or nil
 end
 
 -- The assist decision at once, for the economy's own option page (ECConfig C.setOption): an
@@ -762,12 +801,12 @@ function S.worldSaved(epoch, seq)
     return md ~= nil and world.trusted ~= nil and epoch == md.meta.epoch and finiteInt(seq) and seq <= world.trusted
 end
 
--- Whether the next world save can be counted on: the engine saves on a timer, the assist set it
--- or is armed and steps in once its minutes pass, or saves were seen at a pace (two or more) and
--- the last one is not overdue by twice the longest gap between them. One save alone proves
--- nothing: it may have been a single manual `save`.
+-- Whether the next world save can be counted on: the engine saves on a timer and its saves are
+-- showing up (engineOverdue), the assist set it or is armed and steps in once its minutes pass, or
+-- saves were seen at a pace (two or more) and the last one is not overdue by twice the longest gap
+-- between them. One save alone proves nothing: it may have been a single manual `save`.
 local function saveExpected(now)
-    if type(world.engine) == "number" and world.engine > 0 then return true end
+    if world.engineSince ~= nil then return not engineOverdue(now) end
     if world.assist == "idle" or world.assist == "set" then return true end
     return world.saveGapMax ~= nil and now - world.lastSaveAt <= 2 * world.saveGapMax
 end
@@ -782,9 +821,10 @@ end
 --   assist          "idle" (not stepped in), "set" (set the engine from assistFrom to
 --                   assistMinutes, following the option while the engine keeps that value),
 --                   "reverted" (set, then someone put the engine back to 0), "external" (set, then
---                   someone put another value in), "restored" (option turned 0, assistFrom put
---                   back), "off" (option is 0 and nothing was set), "unavailable" (the engine
---                   value cannot be read or set, or the watch is disabled)
+--                   someone put another value in), both only while the option stays on; "restored"
+--                   (option turned 0, assistFrom put back), "off" (option is 0 and nothing the
+--                   assist set is in the engine), "unavailable" (the engine value cannot be read
+--                   or set, or the watch is disabled)
 --   engineMinutes   the engine's SaveWorldEveryMinutes at the last reading or write (nil if unreadable)
 local function worldStatus(now)
     local state, reason = worldGate(now)
@@ -1122,9 +1162,10 @@ end
 
 Events.OnTickEvenPaused.Add(function()
     readDurable(false)
-    S.pollWorldSave()
     S.pollWatched()
     S.flushItemSyncs()
+    -- last: an error in the watch must not hold back the two above
+    S.pollWorldSave()
 end)
 
 return S

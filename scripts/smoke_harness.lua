@@ -1263,6 +1263,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 14   -- +14: what frees a transfer w
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 14   -- +14: the weak watermark once believed (WW-17: the online queue takes a login again after its turn; WW-18..21: told when the grace ends with no new save, kept when a lower companion marker is accepted, kept but frozen when a marker appears or the source is disabled; WW-22: a prefix confirmed and pruned raises no replay hold once disabled); why the source is in use or waits (WS-17: companion_stale after the grace) and the four world fields a player's status carries (WS-18); the assist lets go of a value someone else changed, starts over after the option is off, and stays out while no save can be seen (WA-11..14); TX-1f x10, was x9 (an assist someone else undid names the engine value); RW-9 (the assist left to another value)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: an administrator's void decision on the world save watermark (scenario 44d WW-23..26: held before any save, still held by a save that began before it, cleared as admin_discarded by the online pass once a save covers it, and the hold it opened resolved with it)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 15   -- +15: a newer start is told by its start count, not its epoch clock (WS-19..21); a missing own epochs.json line stops the source only on the third save in a row (WS-22..23); the assist re-decides after the option is off in the same reading as an undone value or off and on from the admin page (WA-15..16), never writes or follows once the watch is disabled but still puts back (WA-17..18), reads its own write in the same poll (WA-19), tries and logs a refused write once (WA-20..21); whether the next save is expected (WA-22..23); the stall hint names the assist only when it set the engine (RW-10)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: an engine timer whose saves the watch never sees stops counting as saving (WA-24); WA-15 now reads the assist as off once the option is 0 after an undone value
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -8137,8 +8138,8 @@ io.write("scenario 44c: world save assist\n")
     serverOptionsFake[OPT] = 30
     SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 0
     after(1)
-    check(serverOptionsFake[OPT] == 30 and serverOptionSets == 1 and W().assist == "external",
-        "WA-4: a value changed by someone else since is left alone when the option turns 0")
+    check(serverOptionsFake[OPT] == 30 and serverOptionSets == 1 and W().assist == "off",
+        "WA-4: a value changed by someone else since is left alone when the option turns 0, and the assist reads as off")
     start(5, nil); S.newId(); after(30)
     check(serverOptionsFake[OPT] == 5 and serverOptionSets == 0 and W().assist == "idle" and W().engineMinutes == 5,
         "WA-5: an engine that already saves on a timer is never touched")
@@ -8254,7 +8255,7 @@ io.write("scenario 44c-2: the save assist follows the option\n")
     local stays = W().assist == "reverted" and serverOptionsFake[OPT] == 0 and serverOptionSets == 1
     SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 0
     after(1)
-    local quietAtZero = W().assist == "reverted" and serverOptionSets == 1
+    local quietAtZero = W().assist == "off" and serverOptionSets == 1
     SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 10
     after(1)
     check(wasSet and stays and quietAtZero and serverOptionsFake[OPT] == 10 and serverOptionSets == 2 and W().assist == "set",
@@ -8293,7 +8294,7 @@ io.write("scenario 44c-2: the save assist follows the option\n")
     serverOptionsFake[OPT] = 0
     SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = 0
     after(1)
-    local oneReading = W().assist == "reverted" and serverOptionSets == 1
+    local oneReading = W().assist == "off" and serverOptionSets == 1
     SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = nil
     after(1)
     check(wasSet and oneReading and serverOptionsFake[OPT] == 10 and serverOptionSets == 2 and W().assist == "set"
@@ -8381,6 +8382,24 @@ io.write("scenario 44c-2: the save assist follows the option\n")
     after(1)
     check(wasSet and W().assist == "set" and W().engineMinutes == nil and W().expected == true,
         "WA-23: an engine value set by the assist still counts as saving when it can no longer be read")
+    -- a tmp file left behind hides every save from the watch while the engine keeps its timer
+    startQuiet(nil, 5)
+    saveFilesFake[S.WORLD_SAVE_FILE] = true
+    lastPlayedFake[rel] = "01/12/2026 11:00"; after(0.5)
+    saveFilesFake[S.WORLD_SAVE_TMP] = true
+    local OVERDUE = "no completed world save was seen for more than 15 minutes"
+    local lateLogs = capture(function()
+        lastPlayedFake[rel] = "01/12/2026 11:05"; after(5)
+        lastPlayedFake[rel] = "01/12/2026 11:10"; after(5)
+        after(4)
+    end)
+    local counted = W().expected == true and W().saves == 0 and count(lateLogs, OVERDUE) == 0
+    lateLogs = capture(function() after(2); after(5); after(5) end)
+    local late = W().expected == false and W().state == "active" and W().engineMinutes == 5 and count(lateLogs, OVERDUE) == 1
+    saveFilesFake[S.WORLD_SAVE_TMP] = nil
+    lastPlayedFake[rel] = "01/12/2026 11:30"; after(1)
+    check(counted and late and W().saves == 1 and W().expected == true,
+        "WA-24: an engine timer whose saves do not show up for three of its periods no longer counts as saving, logged once; a save seen counts again")
     S.Export.emit = emit
     SandboxVars.MinidoracatEconomy.WorldSaveAssistMinutes = nil
     serverOptionsFake, serverOptionSets = {}, 0

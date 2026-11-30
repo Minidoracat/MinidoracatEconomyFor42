@@ -1798,7 +1798,8 @@ end
 -- (ECMailbox), which may not be on disk yet. It is a state, not a deletion: the receipt still
 -- answers hasOut and still recognises a stale unit. Reopening is honest and expected - an older
 -- save that still carries the pending record reopens it - and R.reclaimClosed leaves a closure
--- younger than R.RECLAIM_MIN_CLOSED_MS alone, so that save has time to be written first.
+-- younger than R.RECLAIM_MIN_CLOSED_MS alone, a margin for the player data without the record to
+-- be saved (not a promise: saves can be further apart than that).
 function R.closeReceipt(username, receipt, ms)
     if receipt.closed then return false end
     if R.unresolvedOp(username, receipt.id) then return false end
@@ -1849,9 +1850,10 @@ end
 -- nothing can be decided from it any more) are both settled, while `rolledback` is still live
 -- evidence for a rebuild and `current` is this run's own unsaved work. Dropping is the step that
 -- cannot be undone, so a closure younger than R.RECLAIM_MIN_CLOSED_MS is kept whatever confirmed
--- it (a malformed closure time never ages). Dropping one raises the retention floor, so an older
--- pending that turns up later is refused as forgotten instead of being treated as an operation
--- that never happened.
+-- it (a malformed closure time never ages). The margin is not what keeps a drop safe: dropping
+-- one raises the retention floor, so a pending record older than it that turns up later (player
+-- data saved before the closure, read back after a crash) is held as forgotten instead of being
+-- treated as an operation that never happened.
 function R.reclaimClosed(above, downTo)
     if not R.ready() then return 0 end
     if md.recovery.count <= above then return 0 end

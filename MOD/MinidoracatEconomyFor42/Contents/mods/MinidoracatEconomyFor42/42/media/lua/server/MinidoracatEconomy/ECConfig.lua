@@ -230,9 +230,6 @@ function C.setOption(key, value, actor, reason)
         return true
     end
     md.config.options[key] = normalised
-    -- the save assist reads this option on its own poll; asked now, an off and on again between
-    -- two polls is not missed (ECServer S.worldAssistNow)
-    if key == "WorldSaveAssistMinutes" and type(S.worldAssistNow) == "function" then S.worldAssistNow() end
     local warning = nil
     -- The running season follows SeasonDays live (ECSeasons.applyDuration recomputes its
     -- deadline from its own start and hands every online client the new state). It is asked
@@ -259,6 +256,10 @@ function C.setOption(key, value, actor, reason)
     -- These modules load later; publish the changed effective state, not just the options table.
     if spec.group == "rewards" and S.Rewards then S.Rewards.pushAll() end
     if spec.group == "shop" and S.Shop then S.Shop.pushAll() end
+    -- the save assist reads this option on its own poll; asked now, an off and on again between
+    -- two polls is not missed (ECServer S.worldAssistNow). After the change is audited and
+    -- published, so an error there leaves nothing half applied.
+    if key == "WorldSaveAssistMinutes" and type(S.worldAssistNow) == "function" then S.worldAssistNow() end
     -- A radio setting change must reach the devices already standing in the world: the relay
     -- rebuilds them on the new frequency / range, or takes them away when it was switched off.
     -- The option stays committed either way - it is what this page wrote and what every later
