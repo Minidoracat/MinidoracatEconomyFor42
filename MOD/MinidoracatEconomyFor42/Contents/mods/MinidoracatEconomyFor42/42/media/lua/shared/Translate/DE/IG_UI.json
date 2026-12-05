@@ -223,6 +223,8 @@
   "IGUI_MinidoracatEconomy_Rewards_MilestoneGranted": "Überlebensmeilenstein %1 Tage: +%2 %3",
   "IGUI_MinidoracatEconomy_Float_Tooltip": "Wirtschaftszentrum (nur lesen)",
   "IGUI_MinidoracatEconomy_Float_TooltipMail": "Postfach: %1 wartend",
+  "IGUI_MinidoracatEconomy_Float_TooltipCheckin": "Täglicher Check-in jetzt abholbereit",
+  "IGUI_MinidoracatEconomy_Float_TooltipMailCheckin": "Postfach: %1 wartend; täglicher Check-in jetzt abholbereit",
   "IGUI_MinidoracatEconomy_Panel_Opacity": "Deckkraft",
   "IGUI_MinidoracatEconomy_Panel_OpacityTip": "Fensterdeckkraft %1%% (ziehen oder klicken; wird gespeichert)",
   "IGUI_MinidoracatEconomy_Prefs_Title": "Einstellungen",

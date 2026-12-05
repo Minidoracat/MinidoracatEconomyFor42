@@ -223,6 +223,8 @@
   "IGUI_MinidoracatEconomy_Rewards_MilestoneGranted": "Marco de sobrevivência de %1 dias: +%2 %3",
   "IGUI_MinidoracatEconomy_Float_Tooltip": "Central Econômica (somente leitura)",
   "IGUI_MinidoracatEconomy_Float_TooltipMail": "Caixa de correio: %1 aguardando",
+  "IGUI_MinidoracatEconomy_Float_TooltipCheckin": "Presença diária pronta para resgatar",
+  "IGUI_MinidoracatEconomy_Float_TooltipMailCheckin": "Caixa de correio: %1 aguardando; presença diária pronta para resgatar",
   "IGUI_MinidoracatEconomy_Panel_Opacity": "Opacidade",
   "IGUI_MinidoracatEconomy_Panel_OpacityTip": "Opacidade da janela %1%% (arraste ou clique; fica salva)",
   "IGUI_MinidoracatEconomy_Prefs_Title": "Preferências",

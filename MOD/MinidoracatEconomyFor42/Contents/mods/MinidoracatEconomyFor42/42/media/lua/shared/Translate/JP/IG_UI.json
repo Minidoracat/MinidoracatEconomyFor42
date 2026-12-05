@@ -223,6 +223,8 @@
   "IGUI_MinidoracatEconomy_Rewards_MilestoneGranted": "生存マイルストーン %1 日達成：+%2 %3",
   "IGUI_MinidoracatEconomy_Float_Tooltip": "経済センター（閲覧のみ）",
   "IGUI_MinidoracatEconomy_Float_TooltipMail": "メールボックスに %1 件の未受取",
+  "IGUI_MinidoracatEconomy_Float_TooltipCheckin": "デイリーチェックインを今すぐ受け取れます",
+  "IGUI_MinidoracatEconomy_Float_TooltipMailCheckin": "メールボックスに %1 件の未受取、デイリーチェックインも受け取れます",
   "IGUI_MinidoracatEconomy_Panel_Opacity": "不透明度",
   "IGUI_MinidoracatEconomy_Panel_OpacityTip": "ウィンドウの不透明度 %1%%（ドラッグまたはクリックで調整、記憶されます）",
   "IGUI_MinidoracatEconomy_Prefs_Title": "設定",

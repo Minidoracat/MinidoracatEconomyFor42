@@ -1271,6 +1271,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 7    -- +7: the save assist asks for
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: review of the one-save assist (scenario 44d WA-32: records in the player's own table with no receipt behind them ask for nothing; WA-33: a save that does not reach the transfer that asked keeps the request; WA-34: a marker never accepted this uptime gets the second save its grace needs; scenario 44c-2 WA-35: saves the assist asked for are no pace of the server's own; WA-36: the longest stall remembers whether the assist asked for that save); WA-26 asks at a seq no save covers yet, WA-31 claims the item in a transfer this server holds a receipt for, RW-10 reads the stall's own flag
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: the other lanes of that review (scenario 44c-2 WA-37: a save seen in the same poll never overrides a value someone else set or the option turned 0, and the put-back after a followed option restores the original; WA-38: S.worldAssistNow reads the world save before it asks; scenario 44d WA-39: a companion that stopped mid-run gets the second save its stand-in needs); RW-10 also reads the row of an engine that saves on its own timer
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 6    -- +6: second review of the one-save assist (scenario 44c-2 WA-40: the save asked for seen in the poll that finds the option at other minutes is put back, never followed; WA-41: a save that lands after the assist's value left the engine is no sample of the server's own pace; scenario 44d WA-42: receipts a save already covered do not count toward R.PENDING_ASK, however many stay open; WA-43: a receipt written for an operation id issued earlier asks on its own seq; WA-44: a claimed item the receipt does not hold asks for nothing; WA-45: a refusal no save moves on does not tell the player to wait for one); WA-29 reads the refusal's next step, WA-31 puts the claimed unit in the server's receipt, the pending-bound fixture of the refusal-detail scenario sets the bound to the records present (a smaller bound is the oversized-table refusal now)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 34   -- +34: the check-in dot on the toolbar entry (scenario RH-1..11: the reward state pushed at hello, then by the tick only when a claim opens or closes or an open claim's reward day moves on, never on a quiet tick and without building a state to find out; a freeze, a balance cap, a respawn and the option fan-out each told once; a refused push leaves the player untold; RH-12..25, review rounds 1 to 4: a claim that reopens before the next tick, two objects of one account, a record that stops reading, a clock set back and put right adds no time, a closed claim across a day flip, a push that throws, the snapshot number, another object's claim moves the index on, an object that left is forgotten, the error owed after a claim reply, an error push that throws, a claim reply followed by the truth when that equals the last push, the refusal notice numbered between the pushes before and after it, a new character of a refused name told at once; DK-9: the toolbar badge is -1 for an open check-in without mail and the one status line names both; DK-10: the fallback button paints the same 8 px dot and its tip says so; RC-1..7: the client drops its reward state and mail count on identity.unverified and keeps out what left before it, ignores a refusal older than the state shown, keeps the state shown on a respawn and asks for the new one's, keeps a state that lands ahead of hello.ack after a verified respawn, keeps the newest snapshot by its number, and lets a newer claim reply or error push replace it)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -12211,6 +12212,330 @@ fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", gus, {})
 check(lastSent("rewards.state").args.playedMs == before + 30600,
     "a respawn opens its own stretch at once: the ten minutes between the two characters are never paid for")
 SandboxVars.MinidoracatEconomy.CheckinMinPlaytimeMinutes = nil
+onlinePlayers = {}
+end)()
+
+-- ===== 情境 RH：簽到狀態在登入與「能不能領」翻轉時推給玩家（工具列紅點） =====
+-- 工具列入口與左欄「可領」只讀 C.rewards；以前只有獎勵頁開著才會問。伺服器現在在 hello 推一則，
+-- 之後每個 reward tick 只在 canClaim 翻轉或換日時再推，其餘 tick 一則都不送。
+io.write("scenario RH: the reward state reaches the player at login and whenever a claim opens or closes\n")
+;(function()
+modDataStore[EC.MODDATA_KEY] = nil
+files, sentCommands = {}, {}
+local sb = SandboxVars.MinidoracatEconomy
+local was = { sb.CheckinAmount, sb.CheckinMinPlaytimeMinutes, sb.CheckinDailyLimit, sb.CheckinIntervalMinutes }
+sb.RewardDayResetHour, sb.RewardTimezoneUTC = 4, 8
+sb.CheckinAmount, sb.CheckinMinPlaytimeMinutes, sb.CheckinDailyLimit, sb.CheckinIntervalMinutes = 10, 3, 2, 5
+sb.CheckinServerDailyCap = 0
+nowMs = 1788699986478                       -- reward day 20260906, the next flip about 14 h away
+fire("OnServerStarted")
+local ann, bob = fakePlayer("rh-ann"), fakePlayer("rh-bob")
+local boss = fakePlayer("rh-boss"); boss.role = "admin"
+onlinePlayers = { ann, bob }
+local function drain()   -- the rewards.state each player got since the last drain, in order
+    local got = {}
+    for i = 1, #sentCommands do
+        local s = sentCommands[i]
+        if s.command == "rewards.state" then
+            got[s.player] = got[s.player] or {}
+            got[s.player][#got[s.player] + 1] = s.args
+        end
+    end
+    sentCommands = {}
+    return got
+end
+local function tick() nowMs = nowMs + 60000; fire("OnTickEvenPaused") end
+local function one(list, canClaim, reason)
+    return list ~= nil and #list == 1 and list[1].canClaim == canClaim and list[1].blockedReason == reason
+end
+
+nowMs = nowMs + 1000
+fire("OnClientCommand", EC.COMMAND_MODULE, "hello", ann, {})
+local ack, stateAt = nil, nil
+for i = 1, #sentCommands do
+    local s = sentCommands[i]
+    if s.player == ann and s.command == "hello.ack" and ack == nil then ack = i end
+    if s.player == ann and s.command == "rewards.state" and stateAt == nil then stateAt = i end
+end
+local got = drain()
+check(one(got[ann], false, "not_enough_playtime") and ack ~= nil and stateAt ~= nil and ack < stateAt and got[bob] == nil,
+    "RH-1: the handshake answers with the player's reward state, after hello.ack and to that player only")
+
+local progressCalls, realProgress = 0, EC.Seasons.progress
+EC.Seasons.progress = function(...) progressCalls = progressCalls + 1; return realProgress(...) end
+tick()                                       -- ann 60 s; bob seen for the first time
+local g1 = drain()
+local calls1 = progressCalls
+tick()                                       -- ann 120 s, bob 60 s: nothing changed
+local g2 = drain()
+EC.Seasons.progress = realProgress
+check(g1[ann] == nil and one(g1[bob], false, "not_enough_playtime") and g2[ann] == nil and g2[bob] == nil
+    and progressCalls == calls1,
+    "RH-2: a tick tells a session it never told and stays silent while nothing changed, without building a state to find out")
+
+tick()                                       -- ann reaches 3 min
+local g3 = drain()
+check(one(g3[ann], true, nil) and g3[bob] == nil,
+    "RH-3: the tick that opens a claim pushes it once, to that player only")
+
+nowMs = nowMs + 1000
+fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.checkin", ann, { day = R.dayKey(nowMs), rewardIndex = 1, requestId = "rh-claim-1" })
+local paid = lastSent("rewards.checkin")
+drain()
+tick()                                       -- bob reaches 3 min; ann's second claim needs 5 min
+local g4 = drain()
+tick()                                       -- ann reaches 5 min
+local g5 = drain()
+tick()
+local g6 = drain()
+check(paid ~= nil and paid.args.ok == true and paid.args.state ~= nil and paid.args.state.canClaim == false
+    and one(g4[ann], false, "interval_not_elapsed") and one(g4[bob], true, nil)
+    and one(g5[ann], true, nil) and g5[bob] == nil and g6[ann] == nil and g6[bob] == nil,
+    "RH-4: after a claim the next tick closes the dot, the interval reopens it, and each change is pushed once")
+
+fire("OnClientCommand", EC.COMMAND_MODULE, "admin.freeze", boss, { username = "rh-ann", frozen = true, reason = "rh freeze check" })
+local frozen = drain()
+tick()
+local g7 = drain()
+nowMs = nowMs + 1000
+fire("OnClientCommand", EC.COMMAND_MODULE, "admin.freeze", boss, { username = "rh-ann", frozen = false, reason = "rh freeze cleared" })
+local thawed = drain()
+tick()
+local g8 = drain()
+check(one(frozen[ann], false, "account_frozen") and g7[ann] == nil and one(thawed[ann], true, nil) and g8[ann] == nil,
+    "RH-5: a freeze and its release are pushed by the command itself and the tick after either sends nothing more")
+
+local cc = S.modData().config.currencies
+cc.survivor = cc.survivor or {}
+cc.survivor.balanceMax = L.getBalance("rh-ann", "survivor").available
+tick()
+local g9 = drain()
+cc.survivor.balanceMax = nil
+tick()
+local g10 = drain()
+check(one(g9[ann], false, "balance_cap") and one(g10[ann], true, nil),
+    "RH-6: a balance cap the claim would cross closes the dot within a tick, and lifting it reopens it")
+
+nowMs = R.nextResetMs(nowMs) + 1000
+fire("OnTickEvenPaused")
+local g11 = drain()
+check(g11[ann] ~= nil and #g11[ann] == 1 and g11[ann][1].canClaim == false and g11[ann][1].claimedCount == 0
+    and g11[ann][1].day == R.dayKey(nowMs),
+    "RH-7: the reward day flips and the open claim of yesterday is taken back with the new day's state")
+
+sb.CheckinMinPlaytimeMinutes = 0
+tick()
+local g12 = drain()
+nowMs = R.nextResetMs(nowMs) + 1000
+fire("OnTickEvenPaused")
+local g13 = drain()
+check(one(g12[ann], true, nil) and one(g13[ann], true, nil) and g13[ann][1].day == R.dayKey(nowMs)
+    and g13[ann][1].day ~= g12[ann][1].day,
+    "RH-8: a new reward day is pushed even when the claim was open on both days, so the day the client claims for is the server's")
+
+local ann2 = fakePlayer("rh-ann")
+onlinePlayers = { ann2, bob }
+fire("OnNewGame", ann2, nil)
+drain()
+tick()
+local g14 = drain()
+nowMs = nowMs + 1000
+fire("OnClientCommand", EC.COMMAND_MODULE, "hello", ann2, {})
+local g15 = drain()
+tick()
+local g16 = drain()
+check(g14[ann] == nil and one(g14[ann2], true, nil) and one(g15[ann2], true, nil) and g16[ann2] == nil,
+    "RH-9: a respawned character is a session never told: the next tick tells the new object, never the old one")
+
+sb.CheckinAmount = 0
+R.pushAll()
+local g17 = drain()
+tick()
+local g18 = drain()
+check(one(g17[ann2], false, "checkin_disabled") and one(g17[bob], false, "checkin_disabled")
+    and g18[ann2] == nil and g18[bob] == nil,
+    "RH-10: turning check-in off reaches everyone through the option fan-out, and the tick after it has nothing to add")
+
+local claims = S.modData().claims
+local record = claims["rh-ann"]
+claims["rh-ann"] = "unreadable"
+nowMs = nowMs + 1000
+R.pushState(ann2, nowMs)
+local g19 = drain()
+claims["rh-ann"] = record
+tick()
+local g20 = drain()
+check(g19[ann2] ~= nil and #g19[ann2] == 1 and g19[ann2][1].ok == false and one(g20[ann2], false, "checkin_disabled"),
+    "RH-11: a push the server could not answer is remembered as the error, so the tick after the record reads again tells the state")
+
+sb.CheckinAmount = 10
+tick()                                       -- the reward is back: open again for both
+local g21 = drain()
+local rec = claims["rh-ann"]
+rec.playedMs = R.requiredOnlineMs(1) - 30000 -- the second claim opens 30 s into the next minute
+nowMs = nowMs + 1000
+fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.checkin", ann2,
+    { day = R.dayKey(nowMs), rewardIndex = rec.claimedCount + 1, requestId = "rh-claim-2" })
+local paid2 = lastSent("rewards.checkin")
+drain()
+tick()                                       -- open again before any tick saw it closed
+local g22 = drain()
+tick()
+local g23 = drain()
+check(one(g21[ann2], true, nil) and paid2 ~= nil and paid2.args.ok == true and paid2.args.state ~= nil
+    and paid2.args.state.canClaim == false and one(g22[ann2], true, nil) and g23[ann2] == nil,
+    "RH-12: a claim that reopens before the next tick is pushed open again: the claim reply leaves the player untold")
+check(paid2 ~= nil and g22[ann2] ~= nil and type(paid2.args.seq) == "number" and type(g22[ann2][1].seq) == "number"
+    and g22[ann2][1].seq > paid2.args.seq,
+    "RH-18: the claim reply and the push after it carry the server's snapshot number, the later one higher")
+
+local ann3 = fakePlayer("rh-ann")            -- a second object of the same account, online together
+onlinePlayers = { ann2, ann3, bob }
+tick()
+local g24 = drain()
+tick()
+local g25 = drain()
+tick()
+local g26 = drain()
+onlinePlayers = { ann2, bob }
+check(one(g24[ann3], true, nil) and g24[ann2] == nil and g25[ann2] == nil and g25[ann3] == nil
+    and g26[ann2] == nil and g26[ann3] == nil,
+    "RH-13: two objects of one account online together are each told once, not every tick")
+
+onlinePlayers = { ann2, ann3, bob }
+sb.CheckinDailyLimit = 3                     -- a third claim, so one is still open after the next
+rec.playedMs = R.requiredOnlineMs(2)
+nowMs = nowMs + 1000
+fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.checkin", ann2,
+    { day = R.dayKey(nowMs), rewardIndex = rec.claimedCount + 1, requestId = "rh-claim-3" })
+local paid3 = lastSent("rewards.checkin")
+drain()
+tick()
+local h1 = drain()
+check(paid3 ~= nil and paid3.args.ok == true and one(h1[ann3], true, nil) and h1[ann3][1].claimedCount == rec.claimedCount,
+    "RH-19: a claim by one object moves the other object's open claim on to the next index")
+
+onlinePlayers = { ann2, bob }
+tick()
+drain()
+onlinePlayers = { ann2, ann3, bob }
+tick()
+local h2 = drain()
+onlinePlayers = { ann2, bob }
+check(one(h2[ann3], true, nil) and h2[ann2] == nil,
+    "RH-20: an object that went offline is forgotten, so back online it is told again")
+
+local record2 = claims["rh-ann"]
+claims["rh-ann"] = "unreadable"
+tick()
+local g27 = drain()
+tick()
+local g28 = drain()
+claims["rh-ann"] = record2
+tick()
+local g29 = drain()
+check(g27[ann2] ~= nil and #g27[ann2] == 1 and g27[ann2][1].ok == false and g28[ann2] == nil and one(g29[ann2], true, nil),
+    "RH-14: a record that stops reading takes the open claim back once, then stays quiet until it reads again")
+
+nowMs = nowMs + 1000
+fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.checkin", ann2,
+    { day = R.dayKey(nowMs), rewardIndex = 99, requestId = "rh-stale" })   -- refused; a push is owed all the same
+local stale = lastSent("rewards.checkin")
+drain()
+claims["rh-ann"] = "unreadable"
+tick()
+local h3 = drain()
+claims["rh-ann"] = record2
+tick()
+local h4 = drain()
+check(stale ~= nil and stale.args.error == "stale_request" and h3[ann2] ~= nil and #h3[ann2] == 1
+    and h3[ann2][1].ok == false and one(h4[ann2], true, nil),
+    "RH-21: a record that stops reading right after a claim reply still sends the error")
+
+local realReply = S.reply
+claims["rh-ann"] = "unreadable"
+S.reply = function(p, command, args)
+    if command == "rewards.state" and p == ann2 then error("rh: the send failed") end
+    return realReply(p, command, args)
+end
+tick()
+local h5 = drain()
+S.reply = realReply
+tick()
+local h6 = drain()
+claims["rh-ann"] = record2
+tick()
+drain()
+check(h5[ann2] == nil and h6[ann2] ~= nil and #h6[ann2] == 1 and h6[ann2][1].ok == false,
+    "RH-22: an error push that throws on the way out is sent again by the next tick")
+
+cc.survivor.balanceMax = L.getBalance("rh-ann", "survivor").available
+tick()                                       -- closed, and pushed so
+drain()
+cc.survivor.balanceMax = nil                 -- open again before any tick saw it
+nowMs = nowMs + 1000
+fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.checkin", ann2,
+    { day = R.dayKey(nowMs), rewardIndex = 99, requestId = "rh-stale-2" })  -- refused, its reply shows the claim open
+local stale2 = lastSent("rewards.checkin")
+drain()
+cc.survivor.balanceMax = L.getBalance("rh-ann", "survivor").available    -- closed again before the tick
+tick()
+local h7 = drain()
+cc.survivor.balanceMax = nil
+check(stale2 ~= nil and stale2.args.state ~= nil and stale2.args.state.canClaim == true and one(h7[ann2], false, "balance_cap"),
+    "RH-23: a claim reply that showed what the last push did not is followed by the truth, also when that is the last push again")
+
+local before = claims["rh-ann"].playedMs
+nowMs = nowMs - 300000                       -- the host clock is set back five minutes
+fire("OnTickEvenPaused")
+nowMs = nowMs + 360000                       -- and put right one minute later
+fire("OnTickEvenPaused")
+local gained = claims["rh-ann"].playedMs - before
+check(gained == 60000,
+    "RH-15: a clock set back and put right counts the minute that passed, never the five it jumped (" .. tostring(gained) .. ")")
+
+sb.CheckinAmount = 0
+R.pushAll()
+drain()
+nowMs = R.nextResetMs(nowMs) + 1000
+fire("OnTickEvenPaused")
+local g31 = drain()
+sb.CheckinAmount = 10
+tick()
+local g32 = drain()
+check(g31[ann2] == nil and g31[bob] == nil and one(g32[ann2], true, nil) and g32[ann2][1].day == R.dayKey(nowMs),
+    "RH-16: a claim closed on both sides of a day flip sends nothing; the tick that opens it carries the new day")
+
+S.reply = function(p, command, args)
+    if command == "rewards.state" and p == ann2 then error("rh: the send failed") end
+    return realReply(p, command, args)
+end
+sb.CheckinAmount = 0
+tick()
+local g33 = drain()
+S.reply = realReply
+tick()
+local g34 = drain()
+check(g33[ann2] == nil and one(g34[ann2], false, "checkin_disabled"),
+    "RH-17: a push that throws on the way out is not remembered, so the next tick sends it again")
+R.pushState(ann2)
+local pushed = lastSent("rewards.state")
+S.Identity.refuse(ann2, "rewards.state")
+local notice = lastSent("identity.unverified")
+R.pushState(ann2)
+local after = lastSent("rewards.state")
+check(pushed ~= nil and notice ~= nil and after ~= nil and notice.player == ann2 and type(notice.args.seq) == "number"
+    and type(pushed.args.seq) == "number" and type(after.args.seq) == "number"
+    and pushed.args.seq < notice.args.seq and notice.args.seq < after.args.seq,
+    "RH-24: the refusal notice is numbered above every reward state sent before it and below every one after")
+S.Identity.refuse(ann2, "rewards.state")
+local quiet = lastSent("identity.unverified") == notice
+local ann3 = fakePlayer("rh-ann")
+S.Identity.refuse(ann3, "rewards.state")
+local respawned = lastSent("identity.unverified")
+check(quiet and respawned ~= notice and respawned.player == ann3,
+    "RH-25: a refused name is told at most once a minute, but a new character of that name is told at once")
+sb.CheckinAmount, sb.CheckinMinPlaytimeMinutes, sb.CheckinDailyLimit, sb.CheckinIntervalMinutes = was[1], was[2], was[3], was[4]
 onlinePlayers = {}
 end)()
 
@@ -24906,7 +25231,7 @@ local function framework(dock)
         setVisible = function(self, v) self.visible = v end, hideTooltip = function(self) self.tips = self.tips + 1 end }
     MinidoracatUI = { v1 = { API_MAJOR = 1, CAPABILITIES = { floatButton = true, dock = dock },
         Theme = { create = function() return { colors = {} } end },
-        FloatButton = { new = function() buttons = buttons + 1; return button end },
+        FloatButton = { new = function(opts) buttons = buttons + 1; button.opts = opts; return button end },
         Dock = { register = function(spec) regs[#regs + 1] = spec; return accept end,
             refresh = function() refreshes = refreshes + 1 end } } }
 end
@@ -24962,6 +25287,18 @@ local single = spec and spec.isAvailable() == false
 mp = true
 check(closed and open and spec.isActive() == false and toggles == 1 and single and spec.isAvailable() == true,
     "DK-3: open while the window shows, a click toggles the window looked up then, and only a multiplayer client shows the entry")
+-- DK-9/10: a daily check-in that can be claimed now (C.rewards.canClaim, which the server pushes at
+-- login and whenever a claim opens or closes) is a dot without mail; the mail count outranks it.
+C.unclaimed = 0
+C.rewards = { canClaim = false }
+local shut = spec.getBadge() == 0 and spec.getStatus() == nil
+C.rewards.canClaim = true
+local dot = spec.getBadge() == -1 and spec.getStatus() == "Daily check-in ready to claim"
+C.unclaimed = 2
+local both = spec.getBadge() == 2 and spec.getStatus() == "Mailbox: 2 waiting; daily check-in ready to claim"
+C.rewards = nil
+check(shut and dot and both and spec.getBadge() == 2 and spec.getStatus() == "Mailbox: 2 waiting",
+    "DK-9: an open check-in is the dot (-1) and its own status line without mail; with mail the count shows and the one line names both")
 
 framework(nil)
 local old = loadButton()
@@ -24972,6 +25309,27 @@ local refused = loadButton()
 check(old and old.docked == false and oldRegs == 1 and oldButtons == 1 and old.instance ~= nil
     and refused and refused.docked == false and #regs == 2 and buttons == 2 and refused.instance ~= nil and layouts == 2,
     "DK-4: without the Dock capability, or when the Dock refuses the entry, the standalone button is built as before")
+-- The fallback button paints and tells the same: no mark with nothing pending, an 8 px dot in its
+-- top-right corner for an open check-in (the framework skin's dot when there is one), and the tip.
+local fbC, opts = EC.Client, button.opts or {}
+local marks = {}
+local face = { width = 40, height = 40, icon = {}, drawTextureScaled = function() end, drawRectBorder = function() end,
+    drawTextCentre = function() marks[#marks + 1] = "text" end,
+    drawRect = function(_, x, y, w, h) marks[#marks + 1] = x .. "," .. y .. " " .. w .. "x" .. h end }
+local function paint() marks = {}; if opts.drawContent then opts.drawContent(face) end; return table.concat(marks, "|") end
+local function tip() return opts.getTooltip and opts.getTooltip() end
+fbC.unclaimed, fbC.rewards = 0, { canClaim = false }
+local blank, plainTip = paint(), tip()
+fbC.rewards.canClaim = true
+local square, dotTip = paint(), tip()
+MinidoracatUI.v1.Skin = { dot = function(_, x, y, size) marks[#marks + 1] = "skin " .. x .. "," .. y .. " " .. size end }
+local skinned = paint()
+MinidoracatUI.v1.Skin = nil
+fbC.unclaimed = 1
+check(blank == "" and plainTip == getText("IGUI_MinidoracatEconomy_Float_Tooltip") and square == "30,2 8x8"
+    and dotTip == "Daily check-in ready to claim" and skinned == "skin 30,2 8"
+    and tip() == "Mailbox: 1 waiting; daily check-in ready to claim",
+    "DK-10: without the Dock the button paints the same dot in its top-right corner, through the skin when there is one, and its tip says what is pending")
 
 -- DK-5..8: the player's "show button" option (ModOptions ShowButton, default on). Accept applies at
 -- once; nothing else (game start, respawn, a resolution change) brings a hidden entry back.
@@ -25018,6 +25376,90 @@ check(single and single.instance == nil and buttons == made and singleDock.docke
 require, getText, getTextOrNull, EC.Client = saved.require, saved.getText, saved.getTextOrNull, saved.client
 isClient, getTexture, getCore, ISLayoutManager, MinidoracatUI = saved.isClient, saved.getTexture, saved.getCore, saved.layout, saved.ui
 Events, PZAPI, EC.Options = saved.events, saved.pzapi, saved.options
+end)()
+
+-- RC: the client's reward state (ECClient) speaks for the character the server last told. A refusal
+-- (identity.unverified) drops it with the mail count, and its number keeps out every reward state
+-- that left before it, while one sent after a later verification is kept even ahead of hello.ack;
+-- a respawn keeps the account's state shown and asks for the new character's; the login's own
+-- OnCreatePlayer, which comes before hello, sends nothing; an older snapshot by the server's
+-- number never replaces a newer one.
+io.write("scenario RC: the client drops a reward state that no longer speaks for this character\n")
+;(function()
+local saved = { require = require, client = EC.Client, events = Events, isClient = isClient,
+    send = sendClientCommand, getPlayer = getPlayer, getText = getText, v1client = EC.v1 and EC.v1.Client }
+local added, out = {}, {}
+Events = setmetatable({}, { __index = function(_, name)
+    return { Add = function(fn) added[name] = fn end, Remove = function() end }
+end })
+require = function(name)
+    if name == "MinidoracatEconomy/ECReadGate" then dofile(MEDIA .. "/client/MinidoracatEconomy/ECReadGate.lua")
+    elseif name == "MinidoracatEconomy/ECEntitlementClient" then EC.Client.Entitlements = { RENTAL_PERIODS_MAX = 12 } end
+end
+isClient = function() return true end
+sendClientCommand = function(_, _, command) out[#out + 1] = command end
+getPlayer = function() return {} end
+getText = function(key) return key end
+EC.Client = nil
+dofile(MEDIA .. "/client/MinidoracatEconomy/ECClient.lua")
+local C = EC.Client
+local toasts = 0
+C.toast = function() toasts = toasts + 1 end
+local function server(command, args) added.OnServerCommand(EC.COMMAND_MODULE, command, args) end
+added.OnCreatePlayer(0)                      -- a login's own: before OnGameStart and hello
+local quietBeforeHello = #out == 0
+added.OnGameStart()
+added.OnTick()                               -- the one-shot first tick sends hello
+server("hello.ack", { unclaimed = 2 })
+server("rewards.state", { canClaim = true, day = "20260906", claimedCount = 0, seq = 1 })
+local told = C.rewards ~= nil and C.rewards.canClaim == true and C.unclaimed == 2
+local claimId = C.checkin()                  -- a claim in flight when the name is refused
+local heard = {}
+C.onRewards(function(kind) heard[#heard + 1] = kind end)
+server("identity.unverified", { seq = 5 })
+check(quietBeforeHello and out[1] == "hello" and told and claimId ~= nil and C.rewards == nil and C.unclaimed == 0,
+    "RC-1: identity.unverified drops the reward state and the mail count; the login's own OnCreatePlayer sends nothing")
+server("rewards.checkin", { requestId = claimId, ok = false, error = "stale_request",
+    state = { canClaim = true, day = "20260906", claimedCount = 0 }, seq = 2 })
+server("rewards.state", { canClaim = true, day = "20260906", claimedCount = 0, seq = 3 })
+server("mail.claim", { unclaimed = 4 })
+check(C.rewards == nil and C.unclaimed == 0 and #heard == 1 and heard[1] == "checkin",
+    "RC-3: a claim reply, a push and a mail count that left before the refusal end the claim but bring none of it back")
+added.OnCreatePlayer(0)                      -- respawns as a character the server does verify
+local rehello = out[#out] == "hello"
+server("rewards.state", { canClaim = false, day = "20260906", claimedCount = 0, seq = 10 })   -- the handshake's push, ahead of hello.ack
+local early = C.rewards ~= nil and C.rewards.seq == 10
+server("hello.ack", { unclaimed = 0 })
+check(rehello and early and C.rewards ~= nil and C.rewards.seq == 10,
+    "RC-5: a refused player that respawns verified keeps the reward state that lands ahead of hello.ack")
+server("mail.claim", { unclaimed = 3 })
+local toastsBefore = toasts
+server("identity.unverified", { seq = 7 })   -- a refusal sent before the verification that pushed seq 10
+check(C.rewards ~= nil and C.rewards.seq == 10 and C.unclaimed == 3 and not C.identityUnverified and toasts == toastsBefore,
+    "RC-7: a refusal numbered below the reward state shown is older than the verification after it and changes nothing")
+heard = {}
+local claim2 = C.checkin()
+server("rewards.state", { canClaim = true, day = "20260906", claimedCount = 1, seq = 12 })   -- the tick push behind the reply, first
+server("rewards.checkin", { requestId = claim2, ok = false, error = "interval_not_elapsed",
+    state = { canClaim = false, day = "20260906", claimedCount = 1 }, seq = 11 })
+server("rewards.state", { canClaim = false, day = "20260906", claimedCount = 0, seq = 9 })     -- older still
+check(C.rewards ~= nil and C.rewards.canClaim == true and C.rewards.seq == 12
+    and #heard == 2 and heard[1] == "state" and heard[2] == "checkin",
+    "RC-4: a claim reply or a push older than the snapshot shown ends the claim but never replaces the snapshot")
+local shown, asked = C.rewards, #out
+added.OnCreatePlayer(0)                      -- a verified respawn
+check(shown ~= nil and C.rewards == shown and #out == asked + 1 and out[#out] == "rewards.state",
+    "RC-2: a respawn keeps showing the account's reward state and asks for the new character's")
+local claim3 = C.checkin()
+server("rewards.checkin", { requestId = claim3, ok = true, amount = 10,
+    state = { canClaim = false, day = "20260906", claimedCount = 2 }, seq = 13 })
+local took = C.rewards ~= nil and C.rewards.canClaim == false and C.rewards.claimedCount == 2
+server("rewards.state", { ok = false, error = "data_unreadable", seq = 14 })
+check(took and C.rewards == nil and C.rewardsError == "data_unreadable",
+    "RC-6: a newer claim reply replaces the snapshot shown, and a newer error push drops it")
+require, EC.Client, Events, isClient = saved.require, saved.client, saved.events, saved.isClient
+sendClientCommand, getPlayer, getText = saved.send, saved.getPlayer, saved.getText
+if EC.v1 then EC.v1.Client = saved.v1client end
 end)()
 
 -- IM / IN: the item menu before any window, and MOD name files with a comma before the closing

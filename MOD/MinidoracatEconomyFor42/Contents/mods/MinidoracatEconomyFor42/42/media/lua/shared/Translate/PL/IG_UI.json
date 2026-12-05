@@ -223,6 +223,8 @@
   "IGUI_MinidoracatEconomy_Rewards_MilestoneGranted": "Kamień milowy przetrwania (dni: %1): +%2 %3",
   "IGUI_MinidoracatEconomy_Float_Tooltip": "Centrum Ekonomii (tylko odczyt)",
   "IGUI_MinidoracatEconomy_Float_TooltipMail": "Przedmioty czekające w skrzynce: %1",
+  "IGUI_MinidoracatEconomy_Float_TooltipCheckin": "Codzienny meldunek gotowy do odbioru",
+  "IGUI_MinidoracatEconomy_Float_TooltipMailCheckin": "Przedmioty czekające w skrzynce: %1; codzienny meldunek gotowy do odbioru",
   "IGUI_MinidoracatEconomy_Panel_Opacity": "Krycie",
   "IGUI_MinidoracatEconomy_Panel_OpacityTip": "Krycie okna %1%% (przeciągnij lub kliknij; zapamiętywane)",
   "IGUI_MinidoracatEconomy_Prefs_Title": "Preferencje",

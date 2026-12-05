@@ -223,6 +223,8 @@
   "IGUI_MinidoracatEconomy_Rewards_MilestoneGranted": "Рубеж выживания %1 дн.: +%2 %3",
   "IGUI_MinidoracatEconomy_Float_Tooltip": "Экономический центр (только просмотр)",
   "IGUI_MinidoracatEconomy_Float_TooltipMail": "В почтовом ящике ждут предметы: %1",
+  "IGUI_MinidoracatEconomy_Float_TooltipCheckin": "Награду за ежедневную отметку можно забрать",
+  "IGUI_MinidoracatEconomy_Float_TooltipMailCheckin": "В почтовом ящике ждут предметы: %1; награду за ежедневную отметку можно забрать",
   "IGUI_MinidoracatEconomy_Panel_Opacity": "Непрозрачность",
   "IGUI_MinidoracatEconomy_Panel_OpacityTip": "Непрозрачность окна %1%% (перетащите или нажмите; запоминается)",
   "IGUI_MinidoracatEconomy_Prefs_Title": "Предпочтения",

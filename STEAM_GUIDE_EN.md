@@ -8,7 +8,7 @@
 The mod on Steam Workshop:
 https://steamcommunity.com/sharedfiles/filedetails/?id=3801482125
 [olist]
-[*] [b]Open the Economy Center[/b] with the "[" key (rebindable in Key Bindings) or the money pouch icon in the family toolbar; the icon shows a count when your Mailbox has items to claim.
+[*] [b]Open the Economy Center[/b] with the "[" key (rebindable in Key Bindings) or the money pouch icon in the family toolbar; the icon shows a count when your Mailbox has items to claim, and a red dot when nothing is waiting there but your daily check-in is ready.
 [*] [b]Find a terminal[/b]: away from a terminal you can only browse; the top bar shows the direction and distance of the nearest terminal or ATM, and [b]Guide me[/b] shows the way with a golden arrow.
 [*] [b]Trade at a terminal[/b]: to trade, list or claim items, walk up to a map ATM or an admin-built terminal and right-click [b]Use economy terminal[/b].
 [*] [b]Daily reward[/b]: claim your daily online reward on the Rewards page to start earning Survivor Coins.

@@ -1343,7 +1343,8 @@ end
 -- The reward page. A claim reply carries the fresh state whether it succeeded or not, and so does
 -- the push the server sends after a season's deadline moved, so nothing here asks for a second
 -- read just to repaint - and the moment the next claim becomes due is remembered, so the page
--- picks the new eligibility up then instead of polling for it every frame.
+-- picks the new eligibility up then instead of polling for it every frame. C.rewards is ECClient's
+-- to write: it keeps the newest snapshot by the server's number, and a late claim reply is older.
 function Panel:onRewards(kind, args)
     -- Only the answer to the claim that is in flight ends it, granted or refused. A season
     -- change arrives as two pushes nobody on this side asked for (seasons.changed, then the
@@ -1354,7 +1355,6 @@ function Panel:onRewards(kind, args)
         self.claimPending = false
         self.claimPendingAt = nil
     end
-    if type(args.state) == "table" then C.rewards = args.state end
     if kind == "checkin" then
         if args.ok then
             self.message = { text = getText(T .. "Rewards_GrantedCount",
@@ -1382,10 +1382,11 @@ end
 -- The mailbox tab carries the pending count: a purchase that did not fit in the backpack is
 -- otherwise invisible until the player opens the page. Every reply that knows the number
 -- (shop.list, shop.buy, mail.list, mail.claim, market.buy/cancel/notice) passes it here; the
--- number itself is painted as a corner bubble in prerender, so the tab keeps its width.
+-- number itself is painted as a corner bubble in prerender, so the tab keeps its width. A refused
+-- name has no mailbox (ECClient setUnclaimed): a reply landing after the refusal left before it.
 function Panel:updateMailTab(unclaimed)
     local n = tonumber(unclaimed)
-    if not n then return end
+    if not n or C.identityUnverified then return end
     self.unclaimedCount = math.max(0, math.floor(n))
     C.unclaimed = self.unclaimedCount
 end

@@ -29,6 +29,7 @@ local TEXT = { r = 1, g = 0.85, b = 0.4, a = 1 }
 local BADGE = 18                                          -- pending-mail bubble, top right corner
 local BADGE_FILL = { r = 0.85, g = 0.2, b = 0.2, a = 1 }  -- the vanilla "unread" red
 local BADGE_RIM = { r = 1, g = 1, b = 1, a = 1 }
+local DOT = 8                                             -- open check-in, no mail: the toolbar's dot size (Dock DOT)
 
 -- Default slot: right edge, one button below the NoticeBoard one. Shared by the first build and
 -- by "this resolution has no record yet", so a new screen lands where a fresh install would.
@@ -52,6 +53,26 @@ local function skin()
     return nil
 end
 
+-- What the entry has to say while every window is closed: the mail waiting (C.unclaimed) and a
+-- daily check-in that can be claimed now (C.rewards, which ECRewards pushes at login and whenever
+-- a claim opens or closes). Called every frame by the toolbar: no tables.
+local function unclaimed() return math.floor(tonumber(C.unclaimed) or 0) end
+local function claimable()
+    local r = C.rewards
+    return r ~= nil and r.canClaim == true
+end
+
+-- Always one line: the folded toolbar prints it after the entry's name.
+local function status()
+    local n = unclaimed()
+    if n > 0 then
+        return getText(claimable() and "IGUI_MinidoracatEconomy_Float_TooltipMailCheckin"
+            or "IGUI_MinidoracatEconomy_Float_TooltipMail", tostring(n))
+    end
+    if claimable() then return getText("IGUI_MinidoracatEconomy_Float_TooltipCheckin") end
+    return nil
+end
+
 local function drawContent(btn)
     if btn.icon then
         btn:drawTextureScaled(btn.icon, math.floor((btn.width - ICON_SIZE) / 2), math.floor((btn.height - ICON_SIZE) / 2),
@@ -62,9 +83,20 @@ local function drawContent(btn)
     end
     -- Pending mailbox items: the bubble is the only hint a player gets while every window is
     -- closed. Drawn, not a texture: it has to carry the number. One digit is a circle, two or
-    -- more widen it into a pill so the number keeps its 4 px of air on both sides.
-    local n = math.floor(tonumber(C.unclaimed) or 0)
-    if n <= 0 then return end
+    -- more widen it into a pill so the number keeps its 4 px of air on both sides. Without mail,
+    -- a check-in that can be claimed now is a plain dot (the number outranks it, as on the toolbar).
+    local n = unclaimed()
+    if n <= 0 then
+        if claimable() then
+            local S = skin()
+            if S then
+                S.dot(btn, btn.width - DOT - 2, 2, DOT, BADGE_FILL, BADGE_RIM)
+            else
+                btn:drawRect(btn.width - DOT - 2, 2, DOT, DOT, BADGE_FILL.a, BADGE_FILL.r, BADGE_FILL.g, BADGE_FILL.b)
+            end
+        end
+        return
+    end
     local label = n > 99 and "99+" or tostring(n)
     local tm = getTextManager()
     local fh = tm:getFontHeight(UIFont.Small)
@@ -84,15 +116,12 @@ local function drawContent(btn)
     btn:drawTextCentre(label, x + w / 2, y + math.floor((size - fh) / 2), 1, 1, 1, 1, UIFont.Small)
 end
 
--- Re-read every frame by the framework's tooltip pass: pending mail outranks the plain label.
+-- Re-read every frame by the framework's tooltip pass: mail and an open check-in outrank the plain label.
 function F.tooltip()
-    local n = math.floor(tonumber(C.unclaimed) or 0)
-    if n > 0 then return getText("IGUI_MinidoracatEconomy_Float_TooltipMail", tostring(n)) end
-    return getText("IGUI_MinidoracatEconomy_Float_Tooltip")
+    return status() or getText("IGUI_MinidoracatEconomy_Float_Tooltip")
 end
 
 -- Dock slot. Callbacks run every frame (framework pcall): no tables, module lookups at call time.
-local function unclaimed() return math.floor(tonumber(C.unclaimed) or 0) end
 F.dockSpec = {
     id = "economy",
     order = 30,
@@ -104,12 +133,13 @@ F.dockSpec = {
         local win = C.Panel and C.Panel.window
         return win ~= nil and win:getIsVisible() == true
     end,
-    getBadge = unclaimed,
-    getStatus = function()
+    -- the mail count, else -1 (the toolbar's dot) for a check-in that can be claimed now
+    getBadge = function()
         local n = unclaimed()
-        if n > 0 then return getText("IGUI_MinidoracatEconomy_Float_TooltipMail", tostring(n)) end
-        return nil
+        if n > 0 then return n end
+        return claimable() and -1 or 0
     end,
+    getStatus = status,
     -- Same policy as the fallback button (F.sync): multiplayer clients whose player kept it shown.
     isAvailable = function() return isClient() and O.showButton end,
 }

@@ -142,6 +142,7 @@ local conflicts = nil        -- name -> { sid, text, reason, bound } of the last
 local lastImport = nil       -- the last import's summary (memory only)
 local refused = {}           -- claimed name -> commands refused since the last flush
 local noticeAt = {}          -- claimed name -> when it was last told
+local noticedBy = {}         -- claimed name -> the character last told (a new one is told at once)
 local lastFlush = 0
 -- the companion export (memory only: the file is read again on every start)
 local export = { status = "none" }
@@ -885,6 +886,15 @@ local function onlineVerdicts()
     return out
 end
 
+-- The refusal notice carries the reward snapshot number of this moment (ECRewards stamp): a reward
+-- state that left before it is older and the client drops it; one sent after a later verification
+-- is newer and kept, in whichever order it lands against hello.ack.
+local function unverifiedNotice(player, why)
+    local args = { reason = why }
+    if S.Rewards then S.Rewards.stamp(args) end
+    S.reply(player, "identity.unverified", args)
+end
+
 -- Tells each main seat whose verdict flipped: verified now (the client says hello again and
 -- gets its session) or no longer verified (the client shows why).
 local function announce(before)
@@ -893,8 +903,9 @@ local function announce(before)
         if now ~= nil and entry.who == nil then
             S.reply(entry.player, "identity.verified", {})
         elseif now == nil and entry.who ~= nil then
-            noticeAt[S.claimedName(entry.player)] = EC.now()
-            S.reply(entry.player, "identity.unverified", { reason = why })
+            local name = S.claimedName(entry.player)
+            noticeAt[name], noticedBy[name] = EC.now(), entry.player
+            unverifiedNotice(entry.player, why)
         end
     end
 end
@@ -1625,18 +1636,19 @@ end
 
 -- A player without a verified identity sent a command (S.dispatch). A split-screen seat gets
 -- nothing at all; a main seat is counted for the minute's IDENTITY_UNVERIFIED line and told why
--- at most once a minute - never once per command.
+-- at most once a minute - never once per command. A new character of that name (a respawn) is
+-- told at once: the client keeps the account's reward state across a respawn until told.
 function Id.refuse(player, command)
     local ok, seat = pcall(function() return player:getPlayerNum() end)
     if not ok or seat ~= 0 then return end
     local name, ms = S.claimedName(player), EC.now()
     refused[name] = (refused[name] or 0) + 1
-    if ms - (noticeAt[name] or 0) >= Id.NOTICE_MS then
-        noticeAt[name] = ms
+    if ms - (noticeAt[name] or 0) >= Id.NOTICE_MS or noticedBy[name] ~= player then
+        noticeAt[name], noticedBy[name] = ms, player
         -- only the one-account refusal says which rule it is: telling an impostor which check
         -- caught them would only help the next attempt
         local _, why = standing(player, true)
-        S.reply(player, "identity.unverified", { reason = why })
+        unverifiedNotice(player, why)
     end
 end
 
@@ -1660,7 +1672,7 @@ local function flush(ms)
     end
     refused = {}
     for name, at in pairs(noticeAt) do
-        if ms - at >= Id.NOTICE_MS then noticeAt[name] = nil end
+        if ms - at >= Id.NOTICE_MS then noticeAt[name], noticedBy[name] = nil, nil end
     end
 end
 
@@ -1764,7 +1776,7 @@ end
 -- last import's conflicts, refusal counters, the accepted export) starts empty. The export
 -- itself is read again once every module is ready (Id.startExport, from ECMerge).
 function Id.init(md)
-    conflicts, lastImport, refused, noticeAt, lastFlush = nil, nil, {}, {}, 0
+    conflicts, lastImport, refused, noticeAt, noticedBy, lastFlush = nil, nil, {}, {}, {}, 0
     if stream ~= nil then pcall(function() stream.reader:close() end) end
     export, acceptedGen, rejectedGen, rejectAudited, stream = { status = "none" }, nil, nil, {}, nil
     wlIds, lastNames, lastNamesCount, lastPoll, collisionAudited = {}, nil, 0, 0, {}

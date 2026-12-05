@@ -223,6 +223,8 @@
   "IGUI_MinidoracatEconomy_Rewards_MilestoneGranted": "生存里程碑 %1 天達成：+%2 %3",
   "IGUI_MinidoracatEconomy_Float_Tooltip": "經濟中心（唯讀）",
   "IGUI_MinidoracatEconomy_Float_TooltipMail": "信箱有 %1 件待領取",
+  "IGUI_MinidoracatEconomy_Float_TooltipCheckin": "每日簽到現在可以領取",
+  "IGUI_MinidoracatEconomy_Float_TooltipMailCheckin": "信箱有 %1 件待領取，每日簽到現在可以領取",
   "IGUI_MinidoracatEconomy_Panel_Opacity": "不透明度",
   "IGUI_MinidoracatEconomy_Panel_OpacityTip": "視窗底色不透明度 %1%%（拖曳或點擊調整，會記住）",
   "IGUI_MinidoracatEconomy_Prefs_Title": "偏好",

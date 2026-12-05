@@ -46,6 +46,21 @@ local Cfg = EC.Config
 local md = nil
 local lastTick = 0
 local sessions = {}               -- username -> { player = IsoPlayer, at = ms of the last sighting }
+-- IsoPlayer -> what the last rewards.state that object was sent said: { canClaim, day, claimed },
+-- or false for an error. nil: it is owed one (never told, a claim reply since, or left). Per
+-- object, not per account: two objects of one account online together swap `sessions` every tick.
+local told = {}
+-- Numbers every reward snapshot this server process sends (rewards.state and the claim reply) and
+-- the refusal notice (ECIdentity, which drops the snapshot shown). The packets are reliable but
+-- unordered (PacketTypes ClientCommand), so the client keeps the newest one by this number. Never
+-- reset: a client starts over at 0 on each login.
+local pushSeq = 0
+local function stamp(t)
+    pushSeq = pushSeq + 1
+    t.seq = pushSeq
+    return t
+end
+R.stamp = stamp
 
 -- ---------- reward day ----------
 
@@ -84,6 +99,7 @@ function R.init(root)
     md.rollups = md.rollups or {}
     lastTick = 0
     sessions = {}
+    told = {}
 end
 
 -- The season every claim record and every milestone ledger key is scoped by. ECSeasons owns it
@@ -345,22 +361,90 @@ function R.observe(player, ms)
     return true
 end
 
+-- Why the next daily claim would be refused right now, or nil when it would be paid. The one rule
+-- R.state and the tick's change check share: plain reads, no table of its own, no survival lookup
+-- and no log, so the tick can ask it for every online player each minute. `c` is already touched
+-- to the current reward day; `cur` is the reward currency's Cfg.currency view (nil: not loaded).
+local function blockedReason(username, c, cur)
+    local amount = EC.sandbox("CheckinAmount", 30)
+    if amount <= 0 then
+        -- CheckinAmount 0 turns the daily reward off outright (zeroOff): no zero-value credit, no
+        -- consumed index, no receipt. Survival milestones have their own amounts and keep running.
+        return "checkin_disabled"
+    end
+    if R.isBackdated(c, c.day) then
+        -- The server clock / reset hour moved the reward day back behind what this account was
+        -- already paid, and that day is no longer in its own window: pay nothing rather than pay
+        -- a day twice. Moving forward again restores normal service.
+        return "day_reverted"
+    end
+    if cur ~= nil and cur.enabled == false then return "currency_disabled" end
+    if L.isFrozen(username) then return "account_frozen" end
+    local claimed = c.claimedCount
+    if R.dailyLimit() - claimed <= 0 then return "daily_limit_reached" end
+    if R.requiredOnlineMs(claimed) - c.playedMs > 0 then
+        return claimed > 0 and "interval_not_elapsed" or "not_enough_playtime"
+    end
+    local cap = EC.sandbox("CheckinServerDailyCap", 0)
+    if cap > 0 then
+        local bucket = R.rollupPeek(c.day, R.CURRENCY)
+        if (bucket and bucket.checkinTotal or 0) + amount > cap then return "cap_exceeded" end
+    end
+    if cur ~= nil and type(cur.balanceMax) == "number"
+        and L.getBalance(username, R.CURRENCY).available + amount > cur.balanceMax then
+        -- Knowable up front: the ledger would refuse this credit as balance_cap, so the page says
+        -- so instead of offering a button that fails.
+        return "balance_cap"
+    end
+    return nil
+end
+
+-- The tick's half of the reward push (R.pushState sends, this decides): a player whose claim
+-- opened or closed since the rewards.state it was sent last gets a fresh one, and so does an open
+-- claim whose reward day or index moved on (what the client claims with; another object of the
+-- account can take an index); a closed one stays closed on the new day without a word. Every other
+-- tick sends nothing. A player owed a push (nil) counts as changed. This is what lights the
+-- toolbar entry's dot while every window is closed (ECFloatButton).
+local function pushIfChanged(player, username, ms, day, cur)
+    local last = told[player]
+    local c = claim(username)
+    if c == nil then
+        -- An unreadable record backs no claim: the player gets the error unless the error is what
+        -- it was sent last, then nothing until the record reads again.
+        if last ~= false then R.pushState(player, ms) end
+        return
+    end
+    touchDay(username, c, day)
+    local can = blockedReason(username, c, cur) == nil
+    if last and can == last.canClaim
+        and (not can or (c.day == last.day and c.claimedCount == last.claimed)) then
+        return
+    end
+    R.pushState(player, ms)
+end
+
 function R.onTick()
     if not md then return end
     local ms = EC.now()
     if ms - lastTick < R.TICK_MS then return end
     lastTick = ms
+    local day = R.dayKey(ms)
+    local cur = Cfg and Cfg.currency and Cfg.currency(R.CURRENCY) or nil
     local seen = {}
     S.forEachOnline(function(p, username)
         local ok, err = pcall(function()
             R.observe(p, ms)
-            R.grantMilestones(p, ms)
+            R.grantMilestones(p, ms)   -- first: a milestone credit can take the balance to its cap
+            pushIfChanged(p, username, ms, day, cur)
         end)
         if not ok then EC.log("reward tick failed for " .. tostring(username) .. ": " .. tostring(err)) end
-        seen[username] = true
+        seen[username], seen[p] = true, true
     end)
     for username in pairs(sessions) do
         if not seen[username] then sessions[username] = nil end
+    end
+    for p in pairs(told) do
+        if not seen[p] then told[p] = nil end
     end
 end
 
@@ -412,33 +496,7 @@ function R.state(username, ms)
     local cap = EC.sandbox("CheckinServerDailyCap", 0)
     local bucket = R.rollupPeek(day, R.CURRENCY)
     local paidToday = bucket and bucket.checkinTotal or 0
-    local cur = Cfg and Cfg.currency and Cfg.currency(R.CURRENCY) or nil
-    local blocked = nil
-    if amount <= 0 then
-        -- CheckinAmount 0 turns the daily reward off outright (zeroOff): no zero-value credit, no
-        -- consumed index, no receipt. Survival milestones have their own amounts and keep running.
-        blocked = "checkin_disabled"
-    elseif R.isBackdated(c, day) then
-        -- The server clock / reset hour moved the reward day back behind what this account was
-        -- already paid, and that day is no longer in its own window: pay nothing rather than pay
-        -- a day twice. Moving forward again restores normal service.
-        blocked = "day_reverted"
-    elseif cur ~= nil and cur.enabled == false then
-        blocked = "currency_disabled"
-    elseif L.isFrozen(username) then
-        blocked = "account_frozen"
-    elseif remainingClaims <= 0 then
-        blocked = "daily_limit_reached"
-    elseif remainingOnlineMs > 0 then
-        blocked = claimed > 0 and "interval_not_elapsed" or "not_enough_playtime"
-    elseif cap > 0 and paidToday + amount > cap then
-        blocked = "cap_exceeded"
-    elseif cur ~= nil and type(cur.balanceMax) == "number"
-        and L.getBalance(username, R.CURRENCY).available + amount > cur.balanceMax then
-        -- Knowable up front: the ledger would refuse this credit as balance_cap, so the page says
-        -- so instead of offering a button that fails.
-        blocked = "balance_cap"
-    end
+    local blocked = blockedReason(username, c, Cfg and Cfg.currency and Cfg.currency(R.CURRENCY) or nil)
     return {
         day = day,
         amount = amount,
@@ -557,29 +615,40 @@ function R.checkin(player, args)
     end
     result.state, result.stateError = state, stateErr
     result.day = state and state.day or nil
-    return result
+    -- The reply's state never went through R.pushState and the client may drop it (a superseded
+    -- request id, or an older number than a push it already has): this player is owed a push, so
+    -- the next tick sends what is true by then, also when the next claim opens before any tick saw
+    -- this one close.
+    told[player] = nil
+    return stamp(result)
 end
 
 -- One player's reward snapshot, pushed now: observe first so the connected time in it is current,
 -- then reply. This is the whole publish path for this page -- the player's own rewards.state, the
--- option-change fan-out, and any module that changes something the snapshot's eligibility depends
--- on (freezing an account changes canClaim, and a wallet push cannot say that). `ms` lets a
--- fan-out share one clock reading; omitted, it is taken here.
+-- login handshake, the tick's change check (pushIfChanged), the option-change fan-out, and any
+-- module that changes something the snapshot's eligibility depends on (freezing an account
+-- changes canClaim, and a wallet push cannot say that). `ms` lets a fan-out share one clock
+-- reading; omitted, it is taken here.
 function R.pushState(player, ms)
     if not md then return end
     ms = ms or EC.now()
     local observed, observeErr = R.observe(player, ms)
     local _, survivalErr = observeSurvival(player, ms)
-    local state, stateErr = R.state(S.principal(player), ms)
+    local username = S.principal(player)
+    local state, stateErr = R.state(username, ms)
     if observed == false or state == nil then
-        S.reply(player, "rewards.state", { ok = false, error = observeErr or stateErr or "data_unreadable" })
+        S.reply(player, "rewards.state", stamp({ ok = false, error = observeErr or stateErr or "data_unreadable" }))
+        told[player] = false
         return
     end
     if survivalErr then
         state.survivalKnown, state.survivalHours, state.bestSurvivalHours = false, nil, nil
         state.survivalError = survivalErr
     end
-    S.reply(player, "rewards.state", state)
+    S.reply(player, "rewards.state", stamp(state))
+    -- What pushIfChanged compares with, written once the reply is out: a reply that threw keeps
+    -- the record of what was delivered before it, so a tick still finds the difference and sends.
+    told[player] = { canClaim = state.canClaim, day = state.day, claimed = state.claimedCount }
 end
 
 -- A rewards option changed at runtime: refresh every online player's snapshot now instead of
@@ -601,7 +670,9 @@ S.handlers["rewards.checkin"] = function(player, args)
 end
 
 -- Session start, so connected time counts from the moment the player is actually there instead
--- of from the first reward tick after it (up to R.TICK_MS of a real session was lost that way).
+-- of from the first reward tick after it (up to R.TICK_MS of a real session was lost that way),
+-- and the reward state sent with it, so the toolbar entry and the panel's rail know whether a
+-- claim is open from login on, before any page asked (R.pushState observes first).
 -- `hello` is the client's first command after login (ECServer handlers.hello); the wrapper keeps
 -- whatever other modules already chained onto it -- ECMailbox reconciles there too. The season
 -- is told as well: `hello` is a real command from a player who is actually in the online list,
@@ -610,9 +681,8 @@ local prevHello = S.handlers.hello
 S.handlers.hello = function(player, args)
     local ms = EC.now()
     if prevHello then prevHello(player, args) end
-    local ok, err = pcall(R.observe, player, ms)
+    local ok, err = pcall(R.pushState, player, ms)
     if not ok then EC.log("reward session start failed for " .. S.claimedName(player) .. ": " .. tostring(err)) end
-    observeSurvival(player, ms)
 end
 
 -- A respawn / new character is a new IsoPlayer instance for the same account: start its session

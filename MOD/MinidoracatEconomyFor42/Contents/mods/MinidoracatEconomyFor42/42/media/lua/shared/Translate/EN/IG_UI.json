@@ -223,6 +223,8 @@
   "IGUI_MinidoracatEconomy_Rewards_MilestoneGranted": "Survival milestone %1 days: +%2 %3",
   "IGUI_MinidoracatEconomy_Float_Tooltip": "Economy Center (read-only)",
   "IGUI_MinidoracatEconomy_Float_TooltipMail": "Mailbox: %1 waiting",
+  "IGUI_MinidoracatEconomy_Float_TooltipCheckin": "Daily check-in ready to claim",
+  "IGUI_MinidoracatEconomy_Float_TooltipMailCheckin": "Mailbox: %1 waiting; daily check-in ready to claim",
   "IGUI_MinidoracatEconomy_Panel_Opacity": "Opacity",
   "IGUI_MinidoracatEconomy_Panel_OpacityTip": "Window opacity %1%% (drag or click; remembered)",
   "IGUI_MinidoracatEconomy_Prefs_Title": "Preferences",

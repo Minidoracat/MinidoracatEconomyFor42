@@ -223,6 +223,8 @@
   "IGUI_MinidoracatEconomy_Rewards_MilestoneGranted": "Palier de survie %1 jours : +%2 %3",
   "IGUI_MinidoracatEconomy_Float_Tooltip": "Centre économique (lecture seule)",
   "IGUI_MinidoracatEconomy_Float_TooltipMail": "Boîte aux lettres : %1 en attente",
+  "IGUI_MinidoracatEconomy_Float_TooltipCheckin": "Récompense de présence quotidienne disponible",
+  "IGUI_MinidoracatEconomy_Float_TooltipMailCheckin": "Boîte aux lettres : %1 en attente ; récompense de présence quotidienne disponible",
   "IGUI_MinidoracatEconomy_Panel_Opacity": "Opacité",
   "IGUI_MinidoracatEconomy_Panel_OpacityTip": "Opacité de la fenêtre %1%% (glissez ou cliquez ; mémorisé)",
   "IGUI_MinidoracatEconomy_Prefs_Title": "Préférences",

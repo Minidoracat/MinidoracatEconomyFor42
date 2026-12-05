@@ -223,6 +223,8 @@
   "IGUI_MinidoracatEconomy_Rewards_MilestoneGranted": "생존 마일스톤 %1일: +%2 %3",
   "IGUI_MinidoracatEconomy_Float_Tooltip": "경제 센터 (읽기 전용)",
   "IGUI_MinidoracatEconomy_Float_TooltipMail": "우편함에 아이템 %1개가 기다리고 있습니다",
+  "IGUI_MinidoracatEconomy_Float_TooltipCheckin": "출석 체크 보상을 지금 받을 수 있습니다",
+  "IGUI_MinidoracatEconomy_Float_TooltipMailCheckin": "우편함에 아이템 %1개가 기다리고 있습니다. 출석 체크 보상도 받을 수 있습니다",
   "IGUI_MinidoracatEconomy_Panel_Opacity": "불투명도",
   "IGUI_MinidoracatEconomy_Panel_OpacityTip": "창 불투명도 %1%% (드래그 또는 클릭, 저장됨)",
   "IGUI_MinidoracatEconomy_Prefs_Title": "환경 설정",

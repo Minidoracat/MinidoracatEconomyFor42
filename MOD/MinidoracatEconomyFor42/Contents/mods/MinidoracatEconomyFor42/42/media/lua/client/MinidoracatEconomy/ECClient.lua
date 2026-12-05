@@ -33,10 +33,12 @@ end
 
 -- hello.ack and every reply that touches the mailbox (mail.list/claim, shop.buy, market.buy/
 -- cancel/notice) carry the pending count: the float button and the Mail tab paint it as a
--- bubble without a page of their own being open.
+-- bubble without a page of their own being open. A refused name has no mailbox here: one landing
+-- after identity.unverified left the server before it (hello.ack lifts the refusal before its
+-- handler runs, onServerCommand). ECPanel's updateMailTab, the other writer, refuses it the same.
 local function setUnclaimed(args)
     local n = tonumber(args.unclaimed)
-    if n then C.unclaimed = math.max(0, math.floor(n)) end
+    if n and not C.identityUnverified then C.unclaimed = math.max(0, math.floor(n)) end
 end
 
 local handlers = {}
@@ -231,6 +233,17 @@ end
 C.rewards = nil
 C.rewardsError = nil
 local checkinRequestId
+-- The newest reward snapshot's number (ECRewards stamps every rewards.state and claim reply): the
+-- packets are reliable but unordered, so a claim reply can land after the tick push sent behind
+-- it, and an older snapshot than the one shown is dropped. 0 on each login.
+local rewardsSeq = 0
+local function setRewards(args, state, err)
+    local seq = tonumber(args.seq)
+    if seq and seq <= rewardsSeq then return false end
+    rewardsSeq = seq or rewardsSeq
+    C.rewards, C.rewardsError = state, err
+    return true
+end
 C.rewardsListeners = {}
 function C.onRewards(fn) C.rewardsListeners[#C.rewardsListeners + 1] = fn end
 C.viewListeners = {}
@@ -245,22 +258,24 @@ end
 
 handlers["rewards.state"] = function(args)
     if args.ok == false or args.error ~= nil then
-        C.rewards, C.rewardsError = nil, args.error or "data_unreadable"
-        notify(C.rewardsListeners, "rewards", "error", args)
-    else
-        C.rewards, C.rewardsError = args, nil
+        if setRewards(args, nil, args.error or "data_unreadable") then
+            notify(C.rewardsListeners, "rewards", "error", args)
+        end
+    elseif setRewards(args, args, nil) then
         notify(C.rewardsListeners, "rewards", "state", args)
     end
 end
 
+-- The answer to the claim in flight always ends it and says what was paid; the state it carries
+-- only replaces an older one (setRewards).
 handlers["rewards.checkin"] = function(args)
     if checkinRequestId == nil or args.requestId ~= checkinRequestId then return end
     checkinRequestId = nil
     EC.log("checkin ok=" .. tostring(args.ok) .. " error=" .. tostring(args.error) .. " amount=" .. tostring(args.amount) .. " balance=" .. tostring(args.balance))
     if type(args.state) == "table" then
-        C.rewards, C.rewardsError = args.state, nil
+        setRewards(args, args.state, nil)
     elseif args.stateError ~= nil or args.error == "data_unreadable" or args.error == "not_ready" then
-        C.rewards, C.rewardsError = nil, args.stateError or args.error
+        setRewards(args, nil, args.stateError or args.error)
     end
     if args.ok then
         local money = C.UI and C.UI.amountText or tostring
@@ -1264,6 +1279,18 @@ end
 
 handlers["identity.unverified"] = function(args)
     local reason = args.reason == "one_account" and "one_account" or nil
+    -- The server pushes reward states to verified seats only, so a notice numbered below the state
+    -- shown is older than a verification that followed it: nothing in it holds any more.
+    local seq = tonumber(args.seq)
+    if seq and seq < rewardsSeq then return end
+    -- The server answers this player as nobody now and its pushes skip it: an open claim (the
+    -- toolbar dot) and a mail count are not this player's any more, until identity.verified says
+    -- hello and gets fresh ones. Cleared first, so the listeners below already see it gone. A mail
+    -- count still on its way is refused while unverified (setUnclaimed); the notice's number
+    -- (ECIdentity) is the floor for reward snapshots: one that left before it cannot bring the
+    -- claim back, one sent after a later verification is kept even when it lands ahead of hello.ack.
+    C.rewards, C.unclaimed = nil, 0
+    rewardsSeq = math.max(rewardsSeq, seq or 0)
     setIdentity(true, reason)
     C.toast(getText(reason and "IGUI_MinidoracatEconomy_Identity_OneAccount" or "IGUI_MinidoracatEconomy_Identity_Unverified"))
 end
@@ -1328,7 +1355,7 @@ local function onGameStart()
     C.unclaimed = 0
     C.wallet = nil
     C.rewards = nil
-    checkinRequestId = nil
+    checkinRequestId, rewardsSeq = nil, 0
     C.rewardsError, C.seasonState = nil, nil
     seasonGeneration, leaderboardSentGeneration = seasonGeneration + 1, nil
     C.leaderboard, C.leaderboardError = nil, nil
@@ -1347,10 +1374,17 @@ end
 Events.OnGameStart.Add(onGameStart)
 Events.OnServerCommand.Add(onServerCommand)
 -- A respawn keeps the client past OnGameStart (the new character comes through AddCoopPlayer,
--- which fires OnCreatePlayer, util/AddCoopPlayer.java:162): a refused player asks again, since the
--- new character may carry the name the server does verify.
+-- which fires OnCreatePlayer, util/AddCoopPlayer.java:162). A refused player says hello again,
+-- since the new character may carry the name the server does verify. A verified one asks for its
+-- reward state and keeps showing the account's meanwhile: a new character the server refuses is
+-- answered identity.unverified (ECIdentity.refuse, at most once a minute per name), which drops
+-- it; one it verifies is told its own (the reward tick tells every object it has not told), and
+-- setRewards keeps the newest of that push, this answer and anything older still on its way. A
+-- login's own OnCreatePlayer comes before OnGameStart (GameLoadingState.java:433), so before
+-- hello: it sends nothing.
 Events.OnCreatePlayer.Add(function(playerNum)
-    if playerNum == 0 and C.identityUnverified and isClient() then send("hello") end
+    if playerNum ~= 0 or not isClient() or not sent then return end
+    if C.identityUnverified then send("hello") else C.requestRewards() end
 end)
 
 -- Client half of the integration facade (spec 21.1). Other mods that want to move money go

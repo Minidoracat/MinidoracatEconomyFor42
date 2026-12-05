@@ -223,6 +223,8 @@
   "IGUI_MinidoracatEconomy_Rewards_MilestoneGranted": "Hito de supervivencia de %1 días: +%2 %3",
   "IGUI_MinidoracatEconomy_Float_Tooltip": "Centro Económico (solo lectura)",
   "IGUI_MinidoracatEconomy_Float_TooltipMail": "Buzón: %1 en espera",
+  "IGUI_MinidoracatEconomy_Float_TooltipCheckin": "Asistencia diaria lista para reclamar",
+  "IGUI_MinidoracatEconomy_Float_TooltipMailCheckin": "Buzón: %1 en espera; asistencia diaria lista para reclamar",
   "IGUI_MinidoracatEconomy_Panel_Opacity": "Opacidad",
   "IGUI_MinidoracatEconomy_Panel_OpacityTip": "Opacidad de la ventana %1%% (arrastra o haz clic; se recuerda)",
   "IGUI_MinidoracatEconomy_Prefs_Title": "Preferencias",

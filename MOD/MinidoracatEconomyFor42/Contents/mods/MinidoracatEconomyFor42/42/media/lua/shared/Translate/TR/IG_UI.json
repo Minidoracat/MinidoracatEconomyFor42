@@ -223,6 +223,8 @@
   "IGUI_MinidoracatEconomy_Rewards_MilestoneGranted": "Hayatta kalma kilometre taşı %1 gün: +%2 %3",
   "IGUI_MinidoracatEconomy_Float_Tooltip": "Ekonomi Merkezi (salt okunur)",
   "IGUI_MinidoracatEconomy_Float_TooltipMail": "Posta kutunuzda bekleyen %1 eşya",
+  "IGUI_MinidoracatEconomy_Float_TooltipCheckin": "Günlük giriş ödülü alınabilir",
+  "IGUI_MinidoracatEconomy_Float_TooltipMailCheckin": "Posta kutunuzda bekleyen %1 eşya; günlük giriş ödülü alınabilir",
   "IGUI_MinidoracatEconomy_Panel_Opacity": "Opaklık",
   "IGUI_MinidoracatEconomy_Panel_OpacityTip": "Pencere opaklığı %%%1 (sürükleyin veya tıklayın; hatırlanır)",
   "IGUI_MinidoracatEconomy_Prefs_Title": "Tercihler",
