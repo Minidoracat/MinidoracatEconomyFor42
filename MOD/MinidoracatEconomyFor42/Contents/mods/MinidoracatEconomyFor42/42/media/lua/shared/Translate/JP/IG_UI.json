@@ -106,7 +106,7 @@
   "IGUI_MinidoracatEconomy_Kb_Copied": "全文をクリップボードにコピーしました",
   "IGUI_MinidoracatEconomy_Kb_CopyFailed": "コピーに失敗しました（クリップボードが利用できません）",
   "IGUI_MinidoracatEconomy_Title": "経済センター",
-  "IGUI_MinidoracatEconomy_WhatsNew": "売却・出品・オークション・納品が多すぎても再起動を待つ必要はなく、ワールド保存後に続けられます。案内もわかりやすくなりました。",
+  "IGUI_MinidoracatEconomy_WhatsNew": "デイリーチェックインを受け取れるとき、ファミリーツールバーの経済センターのアイコンに赤い点が付きます。ウィンドウを閉じていても見えます。",
   "IGUI_MinidoracatEconomy_Currency_survivor": "サバイバーコイン",
   "IGUI_MinidoracatEconomy_Currency_cat": "ネココイン",
   "IGUI_MinidoracatEconomy_Tab_Wallet": "ウォレット",

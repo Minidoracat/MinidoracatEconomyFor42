@@ -106,7 +106,7 @@
   "IGUI_MinidoracatEconomy_Kb_Copied": "Полный текст скопирован в буфер обмена",
   "IGUI_MinidoracatEconomy_Kb_CopyFailed": "Не удалось скопировать: буфер обмена недоступен",
   "IGUI_MinidoracatEconomy_Title": "Экономический центр",
-  "IGUI_MinidoracatEconomy_WhatsNew": "Продажи, лоты, аукционы и доставки больше не ждут перезапуска: продолжаются после сохранения мира. Понятнее сообщения о лимитах.",
+  "IGUI_MinidoracatEconomy_WhatsNew": "Когда можно забрать награду за ежедневную отметку, на значке Экономического центра в панели модов появляется красная точка.",
   "IGUI_MinidoracatEconomy_Currency_survivor": "Монета выжившего",
   "IGUI_MinidoracatEconomy_Currency_cat": "Кошачья монета",
   "IGUI_MinidoracatEconomy_Tab_Wallet": "Кошелёк",

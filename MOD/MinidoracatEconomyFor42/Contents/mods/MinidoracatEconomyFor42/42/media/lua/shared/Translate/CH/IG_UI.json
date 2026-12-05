@@ -106,7 +106,7 @@
   "IGUI_MinidoracatEconomy_Kb_Copied": "已複製完整內容到剪貼簿",
   "IGUI_MinidoracatEconomy_Kb_CopyFailed": "複製失敗，剪貼簿無法使用",
   "IGUI_MinidoracatEconomy_Title": "經濟中心",
-  "IGUI_MinidoracatEconomy_WhatsNew": "賣東西、上架、拍賣或交貨累積太多次，不必再等伺服器重啟：世界存檔後就能繼續。相關提示也改得更清楚。",
+  "IGUI_MinidoracatEconomy_WhatsNew": "每日簽到可以領取時，家族工具列上的經濟中心圖示會亮紅點，視窗關著也看得到。",
   "IGUI_MinidoracatEconomy_Currency_survivor": "倖存幣",
   "IGUI_MinidoracatEconomy_Currency_cat": "貓幣",
   "IGUI_MinidoracatEconomy_Tab_Wallet": "錢包",
