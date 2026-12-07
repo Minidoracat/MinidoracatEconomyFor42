@@ -511,6 +511,9 @@ local function rewardsView(username, ms)
         survivalError = survivalErr,
         nextResetMs = R.nextResetMs(ms),
         blockedReason = blockedReason,
+        -- the login streak as the rewards module reads it (R.streakOf only reads)
+        streak = c ~= nil and R.streakOf(c, day) or 0,
+        streakBest = c ~= nil and tonumber(c.streakBest) or 0,
     }
 end
 

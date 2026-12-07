@@ -2899,6 +2899,15 @@ function Panel:rewardLines(st)
     if not off and st.canClaim ~= true and st.blockedReason ~= nil then
         lines[#lines + 1] = rewardsErrorText(st.blockedReason, "Rewards_Blocked_generic")
     end
+    -- the login streak: a record that pays nothing, so it is worded whether or not claims are on
+    if st.streak ~= nil then
+        lines[#lines + 1] = getText(T .. "Rewards_Streak", tostring(math.max(0, math.floor(tonumber(st.streak) or 0))),
+            tostring(math.max(0, math.floor(tonumber(st.streakBest) or 0))))
+        if not off and (st.streakToday == true or st.blockedReason ~= "account_frozen") then   -- frozen: today cannot count
+            lines[#lines + 1] = getText(T .. (st.streakToday == true and "Rewards_StreakToday" or "Rewards_StreakPending"))
+        end
+        lines[#lines + 1] = getText(T .. "Rewards_StreakRule")
+    end
     lines[#lines + 1] = getText(T .. "Rewards_NextDay", stampText(nextReset, self.offsetMin),
         durationText(math.max(0, nextReset - EC.now())))
     if self.message then lines[#lines + 1] = self.message.text end
@@ -2974,6 +2983,8 @@ function Panel:syncRewards()
     rw.off = st.blockedReason == "checkin_disabled"
     rw.todayValue = getText(T .. "Rewards_PillTodayValue", tostring(claimed), tostring(limit))
     rw.resetValue = getText(T .. "Rewards_PillResetIn", durationText(math.max(0, nextReset - now)))
+    rw.streakValue = st.streak ~= nil
+        and getText(T .. "Rewards_DaysValue", tostring(math.max(0, math.floor(tonumber(st.streak) or 0)))) or nil
     rw.onlineText = getText(T .. "Rewards_Online", tostring(math.floor(played / 60000)),
         tostring(math.floor(need / 60000)))
     rw.progress = need > 0 and math.min(1, played / need) or 1

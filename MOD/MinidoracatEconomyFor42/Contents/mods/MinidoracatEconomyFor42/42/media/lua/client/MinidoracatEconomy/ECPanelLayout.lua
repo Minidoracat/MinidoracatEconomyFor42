@@ -1314,6 +1314,25 @@ end
 -- change of either text runs one layout (drawRewards notices) instead of a wrap per frame.
 local RW_BAR_H = 8
 
+-- Rows a left-to-right run of pills of `widths` takes in `avail` pixels, a pill moving to the next
+-- row when it does not fit. flowPill draws by the same rule, and narrower pills never need more rows.
+local function pillRows(widths, avail)
+    local rows, used = 1, 0
+    for i = 1, #widths do
+        if used > 0 and used + widths[i] > avail then rows, used = rows + 1, 0 end
+        used = used + widths[i] + 6
+    end
+    return rows
+end
+
+-- One pill of such a run, at (px, py) or at the start of the next row; returns where the next goes.
+local function flowPill(self, px, py, label, value, left, right)
+    local pw = U.pillWidth(label, value)
+    if px > left and px + pw > right then px, py = left, py + CHIP_H + 6 end
+    U.drawPill(self, px, py, label, value)
+    return px + pw + 6, py
+end
+
 function L.layoutRewards(self, on)
     self.claimButton:setVisible(on)
     if not on then return end
@@ -1322,13 +1341,15 @@ function L.layoutRewards(self, on)
     local x, w = g.bodyX, g.bodyW
     local lineH = fontH.small + 2
     local rules, b = self.rulesButton, self.claimButton
-    -- the daily card: title, then the two pills beside it when they fit (else on a row of their
-    -- own, wrapping, never cut), the rules chip at the far right of the title row
+    -- the daily card: title, then the three pills (login streak, today, reset) beside it when they
+    -- fit (else on rows of their own, wrapping, never cut), the rules chip at the far right of the
+    -- title row
     g.rwRulesX = x + w - PAD - rules.width
     g.rwRulesY = g.contentY + math.floor((CARD_TITLE_H - rules.height) / 2)
-    local pillsW = U.pillWidth(getText(T .. "Rewards_PillToday"), getText(T .. "Rewards_PillTodayValue", "99", "99"))
-        + 6 + U.pillWidth(getText(T .. "Rewards_PillReset"),
-            getText(T .. "Rewards_PillResetIn", U.durationText(86340000)))
+    local pills = { U.pillWidth(getText(T .. "Rewards_PillStreak"), getText(T .. "Rewards_DaysValue", "9999")),
+        U.pillWidth(getText(T .. "Rewards_PillToday"), getText(T .. "Rewards_PillTodayValue", "99", "99")),
+        U.pillWidth(getText(T .. "Rewards_PillReset"), getText(T .. "Rewards_PillResetIn", U.durationText(86340000))) }
+    local pillsW = pills[1] + 6 + pills[2] + 6 + pills[3]
     local titleW = textWidth(getText(T .. "Rewards_Daily"), UIFont.Medium)
     g.rwPillsInline = x + PAD * 2 + titleW + pillsW + 8 <= g.rwRulesX
     local y = g.contentY + CARD_TITLE_H + PAD
@@ -1336,7 +1357,7 @@ function L.layoutRewards(self, on)
         g.rwPillY = g.contentY + math.floor((CARD_TITLE_H - CHIP_H) / 2)
     else
         g.rwPillY = y
-        y = y + ((pillsW <= w - PAD * 2) and CHIP_H or (CHIP_H * 2 + 6)) + PAD
+        y = y + pillRows(pills, w - PAD * 2) * (CHIP_H + 6) - 6 + PAD
     end
     -- the claim button on the right, the online line, the bar and the hint on the left
     b:setHeight(math.max(40, fontH.medium + 16))
@@ -1424,23 +1445,23 @@ function L.drawRewards(self)
     card(self, x, g.contentY, w, g.rwDailyH, getText(T .. "Rewards_Daily"))
     local hintToken = rw.body and rw.bodyToken or rw.hintToken
     if not rw.body then
-        -- the two pills: beside the title (right-aligned against the rules chip), or on a row of
-        -- their own that wraps instead of cutting a number
+        -- the pills: beside the title (right-aligned against the rules chip), or on rows of their
+        -- own that wrap instead of cutting a number
         local l1, v1 = getText(T .. "Rewards_PillToday"), rw.todayValue
         local l2, v2 = getText(T .. "Rewards_PillReset"), rw.resetValue
-        local w1, w2 = U.pillWidth(l1, v1), U.pillWidth(l2, v2)
+        local l0, v0 = getText(T .. "Rewards_PillStreak"), rw.streakValue
         if g.rwPillsInline then
-            local px = g.rwRulesX - 8 - w2
+            local px = g.rwRulesX - 8 - U.pillWidth(l2, v2)
             U.drawPill(self, px, g.rwPillY, l2, v2)
-            U.drawPill(self, px - 6 - w1, g.rwPillY, l1, v1)
-        else
-            local px = x + PAD
+            px = px - 6 - U.pillWidth(l1, v1)
             U.drawPill(self, px, g.rwPillY, l1, v1)
-            if px + w1 + 6 + w2 <= x + w - PAD then
-                U.drawPill(self, px + w1 + 6, g.rwPillY, l2, v2)
-            else
-                U.drawPill(self, px, g.rwPillY + CHIP_H + 6, l2, v2)
-            end
+            if v0 then U.drawPill(self, px - 6 - U.pillWidth(l0, v0), g.rwPillY, l0, v0) end
+        else
+            local left, right = x + PAD, x + w - PAD
+            local px, py = left, g.rwPillY
+            if v0 then px, py = flowPill(self, px, py, l0, v0, left, right) end
+            px, py = flowPill(self, px, py, l1, v1, left, right)
+            flowPill(self, px, py, l2, v2, left, right)
         end
         if not rw.off then
             local lx, lw = g.rwLeftX, g.rwLeftW

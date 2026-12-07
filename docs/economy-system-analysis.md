@@ -252,7 +252,7 @@ Bshop 公開頁提及 Money／Silver／Gold／StockCertificate 的固定兌值�
 - runtime 設定變更沿既有 `rewards.state` 推播重算資格；已領次數、`paid` 水位與帳本冪等不重設，不重發或追回金額。`claimBasePlayedMs` 舊基準在既有讀取邊界移除，不影響既有 `playedMs`。離線不計時，同日重登／換角色延續當日累積，跨獎勵日重新累積且不補領前一天。
 - 獎勵只發倖存幣、每次金額固定（預設 30）。`CheckinServerDailyCap` 預設 0＝不限，保留作為緊急保險絲；每日多次領取仍受帳戶次數上限、凍結、幣別啟用與餘額上限約束。
 - 若保險絲被打開且當日額度已滿：拒絕發放但不消耗該次 claim，當日結束後不追溯補發。
-- 不做連續簽到倍率；漏一天不清空玩家進度，避免 FOMO 與客服爭議。
+- 不做連續簽到倍率；漏一天不清空玩家進度，避免 FOMO 與客服爭議。**2026-12-06 加連續登入天數，只是紀錄**：當天在線達首次門檻（不必領）計一天、記 `streak`／`streakDay`／`streakBest`；伺服器當天在線時間（`md.upDays`，保留 31 天，`md.upFloor` 是丟掉的最新一天）達首次門檻、帳號卻沒計到才算中斷，讀取時判斷、不寫；停機、開不滿門檻、`CheckinAmount<=0` 的日子不算中斷，凍結帳號不計。不發錢、不改領取資格（玩家許願後使用者裁定）。
 - 請求必須帶當日與下一個領取序號；已付款的舊序號重送回 `stale_request`，不會在後續資格已解鎖時變成下一筆付款。當日付款水位與帳本去重共同防止重複發錢。
 - 一切以 dedicated server 的 `getTimestampMs()` 為準；正式服 `PauseEmpty=true` 時空服會停掉 `EveryOneMinute`，日切與領取資格判定掛在 `OnTickEvenPaused` 節流或玩家連線時補算。
 

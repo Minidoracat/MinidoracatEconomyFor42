@@ -170,7 +170,7 @@ companion **不主動觸發存檔**：`ServerMap.checkClientPause`（`:365-371`�
 | 層 | 資料 | 寫入者 | 持久化 |
 |---|---|---|---|
 | 遊戲內權威狀態 | 錢包、刊登、拍賣、獎勵狀態、未結清兌換 tombstone（`orderId`、`creditSeq`、hash；有 hard cap）、已結清 orderId hash 環（bounded）、`meta.seq`、`meta.schemaVersion`、`meta.epoch` | 只有 server Lua | Global ModData，隨世界存檔 |
-| 事件流 | 每筆 mutation 一行 NDJSON：`epoch, seq, ts, type, correlationId, actor, postings, payload` | server Lua（append，事件發生即寫，`close()` 交給 OS；同步磁碟 I/O，需量測成本） | 日切檔；companion 以 `(file, offset, epoch, seq)` checkpoint 消費 |
+| 事件流 | 每筆 mutation 一行 NDJSON：`epoch, seq, ts, type, requestId（關聯鍵）, actor, postings, payload` | server Lua（append，事件發生即寫，`close()` 交給 OS；同步磁碟 I/O，需量測成本） | 日切檔；companion 以 `(file, offset, epoch, seq)` checkpoint 消費 |
 | 外部帳本 | 全部事件（市場、獎勵、管理、兌換）、兌換訂單、比率、durable 水位 | Watchcord（輪詢 companion `GET /ledger` 後寫入自己的 PG） | Watchcord PostgreSQL，append-only；companion 本機只留 checkpoint 與可重建的 projection |
 
 ### 4.2 存檔水位與回滾偵測（崩潰一致性）
@@ -197,13 +197,13 @@ companion **不主動觸發存檔**：`ServerMap.checkClientPause`（`:365-371`�
 
 ### 4.4 事件型別（第一版）
 
-| type | payload 要點 | correlationId |
+| type | payload 要點 | 關聯鍵（`tx.committed` 寫在 `requestId` 欄） |
 |---|---|---|
 | `server.started` | `epoch`, `loadedSeq`, `schemaVersion`, `recovery` | — |
-| `tx.committed` | `txId`, `kind`, `postings[]`（account, currency, amount, reasonCode, **availableBefore／After, reservedBefore／After**）, `payload` | 依來源（`daily:`、`survival:`、`purchase:`、`bid:`、`settle:`、`discord:`、`admin:`） |
+| `tx.committed` | `txId`, `kind`, `postings[]`（account, currency, amount, reasonCode, **availableBefore／After, reservedBefore／After**）, `payload` | 依來源（`checkin:`、`survival:`、`purchase:`、`bid:`、`settle:`、`discord:`、`admin:`） |
 | `listing.created` / `listing.sold` / `listing.cancelled` | listingId, seller, buyer, price, itemType, qty, custody | `purchase:<listingId>:<rev>` |
 | `auction.bid` / `auction.settled` / `auction.expired` | auctionId, bidder, amount, reservationId | `bid:` / `settle:` |
-| `reward.daily` / `reward.survival` | account, dayKey 或 season+milestone, amount | `daily:` / `survival:` |
+| （無獨立獎勵事件） | 每日簽到與生存里程碑只寫 `tx.committed`：簽到 `kind="checkin"`、`reasonCode="daily_checkin"`、`payload{day, rewardIndex}`；里程碑 `kind="milestone"`、`reasonCode="survival_milestone"`。連續登入天數只是紀錄，不寫事件 | `checkin:<user>:<day>:<n>` / `survival:<user>:<season>:<n>` |
 | `exchange.deposited` / `exchange.failed` | orderId, username, currency, amount, reason, `creditSeq` | `discord:<orderId>` |
 | `exchange.withdraw` | withdrawId（`epoch:seq`）, username, `steamId64`（companion 於 `GET /ledger` 附上）, currency, amount | `withdraw:<epoch>:<seq>` |
 | `exchange.settled` | orderIds[]（tombstone 已 compact） | — |
@@ -293,7 +293,7 @@ companion 在 `GET /ledger` 回傳的 withdraw 事件中附上 `steamId64`（由
 
 ### 5.7 遊戲 → Discord 的其他事件（後續）
 
-事件流已包含 `reward.daily`／`listing.sold` 等，Watchcord 可選擇性轉成 Discord 通知或成就。這屬另案範圍，本文件只保證事件流有足夠欄位。
+事件流已包含 `tx.committed{kind="checkin"}`／`listing.sold` 等，Watchcord 可選擇性轉成 Discord 通知或成就。這屬另案範圍，本文件只保證事件流有足夠欄位。
 
 ### 5.8 與 Discord 簽到的關係
 

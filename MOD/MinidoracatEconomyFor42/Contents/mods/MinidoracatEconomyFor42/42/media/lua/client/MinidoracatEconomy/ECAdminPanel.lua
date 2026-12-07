@@ -8056,6 +8056,9 @@ function Admin:refreshPlayerStatus()
         -- so this card states the two figures and never a verdict of its own.
         addReaderLine(lines, getText(T .. "Admin_Player_OnlineToday", minutesText(rewards.playedMs),
             minutesText(rewards.requiredOnlineMs)))
+        if rewards.streak ~= nil then
+            addReaderLine(lines, getText(T .. "Rewards_Streak", numText(rewards.streak), numText(rewards.streakBest)), nil, nil, nil)
+        end
         -- The cumulative step only matters when a day allows more than one claim.
         local limit = tonumber(rewards.dailyLimit)
         if rewards.intervalMs ~= nil and limit ~= nil and limit > 1 then

@@ -591,6 +591,15 @@ function K.rewardsRules(panel, st, blocked)
         end
     end
     if not off and blocked ~= nil then daily[#daily + 1] = { mark = "no", text = blocked } end
+    if st.streak ~= nil then
+        daily[#daily + 1] = { text = tr("Rewards_Streak", tostring(math.max(0, math.floor(tonumber(st.streak) or 0))),
+            tostring(math.max(0, math.floor(tonumber(st.streakBest) or 0)))) }
+        if not off and (st.streakToday == true or st.blockedReason ~= "account_frozen") then   -- frozen: today cannot count
+            daily[#daily + 1] = st.streakToday == true and { mark = "ok", text = tr("Rewards_StreakToday") }
+                or { text = tr("Rewards_StreakPending") }
+        end
+        daily[#daily + 1] = { text = tr("Rewards_StreakRule") }
+    end
     daily[#daily + 1] = { pill = U.durationText(math.max(0, nextReset - now)), text = tr("Card_R_RwReset"),
         note = tr("Card_Paren", U.stampText(nextReset, panel.offsetMin)) }
     if panel.message then daily[#daily + 1] = { text = panel.message.text } end

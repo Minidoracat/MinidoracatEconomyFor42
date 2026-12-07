@@ -1272,6 +1272,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: review of the one-save a
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: the other lanes of that review (scenario 44c-2 WA-37: a save seen in the same poll never overrides a value someone else set or the option turned 0, and the put-back after a followed option restores the original; WA-38: S.worldAssistNow reads the world save before it asks; scenario 44d WA-39: a companion that stopped mid-run gets the second save its stand-in needs); RW-10 also reads the row of an engine that saves on its own timer
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 6    -- +6: second review of the one-save assist (scenario 44c-2 WA-40: the save asked for seen in the poll that finds the option at other minutes is put back, never followed; WA-41: a save that lands after the assist's value left the engine is no sample of the server's own pace; scenario 44d WA-42: receipts a save already covered do not count toward R.PENDING_ASK, however many stay open; WA-43: a receipt written for an operation id issued earlier asks on its own seq; WA-44: a claimed item the receipt does not hold asks for nothing; WA-45: a refusal no save moves on does not tell the player to wait for one); WA-29 reads the refusal's next step, WA-31 puts the claimed unit in the server's receipt, the pending-bound fixture of the refusal-detail scenario sets the bound to the records present (a smaller bound is the oversized-table refusal now)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 34   -- +34: the check-in dot on the toolbar entry (scenario RH-1..11: the reward state pushed at hello, then by the tick only when a claim opens or closes or an open claim's reward day moves on, never on a quiet tick and without building a state to find out; a freeze, a balance cap, a respawn and the option fan-out each told once; a refused push leaves the player untold; RH-12..25, review rounds 1 to 4: a claim that reopens before the next tick, two objects of one account, a record that stops reading, a clock set back and put right adds no time, a closed claim across a day flip, a push that throws, the snapshot number, another object's claim moves the index on, an object that left is forgotten, the error owed after a claim reply, an error push that throws, a claim reply followed by the truth when that equals the last push, the refusal notice numbered between the pushes before and after it, a new character of a refused name told at once; DK-9: the toolbar badge is -1 for an open check-in without mail and the one status line names both; DK-10: the fallback button paints the same 8 px dot and its tip says so; RC-1..7: the client drops its reward state and mail count on identity.unverified and keeps out what left before it, ignores a refusal older than the state shown, keeps the state shown on a respawn and asks for the new one's, keeps a state that lands ahead of hello.ack after a verified respawn, keeps the newest snapshot by its number, and lets a newer claim reply or error push replace it)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 22   -- +22: the login streak (scenario LS-1..13: a day counts at the first threshold unclaimed and the opening push says so, an older record starts at 1 whatever it was paid, the next day makes 2, a refused claim still counts and that alone is pushed once, a day the server was down or up too briefly breaks nothing, a frozen day counts nothing and breaks, a witnessed missed day breaks when read while the record is left alone (admin lookup too), check-in off pauses both, a day moved back neither grows nor resets (the tick runs on it), no first threshold counts at login, a merge keeps the longer run and never adds, the uptime record keeps UPTIME_DAYS days and a run older than its floor reads broken; LS-14..19, review round 1: a tick's gap across the reset gives the day before its part, uptime needs the daily reward on at both ticks, a day from a clock set back pushes no newer day out, two one-day runs join up in a merge, a merge counts no day of its own, with no first threshold a few seconds up witness nothing; LS-20..22, review round 2: a merge that moved the record on first keeps yesterday's part out of today, a stalled gap over the reset gives yesterday nothing, a day the daily reward was off stays uncounted when it is switched on before the next tick)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -12536,6 +12537,312 @@ local respawned = lastSent("identity.unverified")
 check(quiet and respawned ~= notice and respawned.player == ann3,
     "RH-25: a refused name is told at most once a minute, but a new character of that name is told at once")
 sb.CheckinAmount, sb.CheckinMinPlaytimeMinutes, sb.CheckinDailyLimit, sb.CheckinIntervalMinutes = was[1], was[2], was[3], was[4]
+onlinePlayers = {}
+end)()
+
+-- ===== 情境 LS：連續登入天數（只是紀錄，不發獎勵） =====
+-- 當天在線達到第一次簽到門檻就計一天，不看有沒有領；伺服器有開滿門檻、帳號卻沒計到的日子才算中斷，
+-- 讀取時判斷、換日時不寫；停機、開太短、每日獎勵關閉的日子不算中斷；凍結的帳號不計。
+io.write("scenario LS: the login streak counts days at the first threshold and breaks only on a witnessed day\n")
+;(function()
+modDataStore[EC.MODDATA_KEY] = nil
+files, sentCommands = {}, {}
+local sb = SandboxVars.MinidoracatEconomy
+local was = { sb.CheckinAmount, sb.CheckinMinPlaytimeMinutes, sb.CheckinDailyLimit, sb.CheckinIntervalMinutes,
+    sb.RewardDayResetHour, sb.RewardTimezoneUTC, sb.CheckinServerDailyCap }
+sb.RewardDayResetHour, sb.RewardTimezoneUTC = 4, 8
+sb.CheckinAmount, sb.CheckinMinPlaytimeMinutes, sb.CheckinDailyLimit, sb.CheckinIntervalMinutes = 10, 3, 1, 5
+sb.CheckinServerDailyCap = 0
+nowMs = 1788699986478                       -- reward day 20260906
+fire("OnServerStarted")
+local ann, bob = fakePlayer("ls-ann"), fakePlayer("ls-bob")
+local boss = fakePlayer("ls-boss"); boss.role = "admin"
+local function tick() nowMs = nowMs + 60000; fire("OnTickEvenPaused") end
+local function ticks(n) for _ = 1, n do tick() end end
+local function nextDay() nowMs = R.nextResetMs(nowMs) + 1000; fire("OnTickEvenPaused") end   -- the flip's tick
+local function st(name) return R.state(name, nowMs) end
+local function pushes(p)                     -- the rewards.state p got since the last call
+    local got = {}
+    for i = 1, #sentCommands do
+        local s = sentCommands[i]
+        if s.command == "rewards.state" and s.player == p then got[#got + 1] = s.args end
+    end
+    sentCommands = {}
+    return got
+end
+local function restart(...)                  -- the server comes back up with these players online
+    fire("OnServerStarted")
+    onlinePlayers = { ... }
+    for _, p in ipairs(onlinePlayers) do fire("OnClientCommand", EC.COMMAND_MODULE, "hello", p, {}) end
+end
+local function freeze(on)
+    nowMs = nowMs + 1000
+    fire("OnClientCommand", EC.COMMAND_MODULE, "admin.freeze", boss, { username = "ls-ann", frozen = on, reason = "ls freeze check" })
+end
+local md = S.modData()
+
+onlinePlayers = { ann }
+nowMs = nowMs + 1000
+fire("OnClientCommand", EC.COMMAND_MODULE, "hello", ann, {})
+local atLogin = pushes(ann)
+ticks(3)                                     -- three minutes online: the first threshold
+local opened = pushes(ann)
+local s1 = st("ls-ann")
+check(#atLogin == 1 and atLogin[1].streak == 0 and atLogin[1].streakToday == false
+    and #opened == 1 and opened[1].canClaim == true and opened[1].streak == 1 and opened[1].streakToday == true
+    and s1.streak == 1 and s1.streakBest == 1 and s1.claimedCount == 0,
+    "LS-1: a day counts once the connected time reaches the first threshold, unclaimed, and the push that opens the claim says so")
+
+local d1 = R.dayKey(nowMs)
+md.claims["ls-old"] = { day = d1, playedMs = R.requiredOnlineMs(0), claimedCount = 1, milestones = 0,
+    paid = { ["20260903"] = 1, ["20260904"] = 1, ["20260905"] = 1, [d1] = 1 }, paidDay = d1 }
+local old = st("ls-old")
+check(old.streak == 1 and old.streakBest == 1 and old.streakToday == true,
+    "LS-2: a record from before the streak starts at 1 on its first day that qualifies, whatever days it was paid")
+
+nextDay()                                    -- day 2
+ticks(3)
+local s2 = st("ls-ann")
+check(s2.streak == 2 and s2.streakBest == 2 and s2.streakToday == true, "LS-3: the next day that qualifies makes it 2")
+
+nextDay()                                    -- day 3: every claim refused by a balance cap
+local cc = md.config.currencies
+cc.survivor = cc.survivor or {}
+cc.survivor.balanceMax = 0
+ticks(2)
+pushes(ann)
+tick()                                       -- the threshold, the claim still refused
+local capped = pushes(ann)
+tick()
+local after = pushes(ann)
+cc.survivor.balanceMax = nil
+check(#capped == 1 and capped[1].canClaim == false and capped[1].blockedReason == "balance_cap"
+    and capped[1].streak == 3 and capped[1].streakToday == true and #after == 0,
+    "LS-4: a refused claim does not stop the day counting, and the count alone is pushed once")
+
+local d4 = R.dayKey(R.nextResetMs(nowMs) + 1000)
+nowMs = R.nextResetMs(R.nextResetMs(nowMs)) + 1000   -- day 4 the server is down; it starts again on day 5
+ann = fakePlayer("ls-ann")
+restart(ann)
+ticks(4)
+local s5 = st("ls-ann")
+check(md.upDays[d4] == nil and s5.streak == 4 and s5.streakToday == true,
+    "LS-5: a day the server was down breaks nothing")
+
+nowMs = R.nextResetMs(nowMs) + 1000          -- day 6: up two minutes without ann, then down again
+local d6 = R.dayKey(nowMs)
+restart(bob)
+ticks(3)
+nowMs = R.nextResetMs(nowMs) + 1000          -- day 7
+ann = fakePlayer("ls-ann")
+restart(ann)
+ticks(4)
+local s7 = st("ls-ann")
+check(type(md.upDays[d6]) == "number" and md.upDays[d6] > 0 and md.upDays[d6] < R.requiredOnlineMs(0) and s7.streak == 5,
+    "LS-6: a day the server was up for less than the first threshold, when nobody could count, breaks nothing")
+
+nextDay()                                    -- day 8: ann frozen, online all the same
+freeze(true)
+ticks(4)
+local s8 = st("ls-ann")
+nextDay()                                    -- day 9
+freeze(false)
+ticks(3)
+local s9 = st("ls-ann")
+check(s8.streak == 5 and s8.streakToday == false and s9.streak == 1 and s9.streakBest == 5 and s9.streakToday == true,
+    "LS-7: a frozen account counts nothing, so its day breaks the run like a missed one; the best stays")
+
+nextDay()                                    -- day 10
+ticks(3)
+local s10 = st("ls-ann")
+onlinePlayers = { bob }
+nextDay()                                    -- day 11: the server is up, ann is away
+ticks(5)
+onlinePlayers = { ann }
+nextDay()                                    -- day 12: ann back, short of the threshold
+nowMs = nowMs + 1000
+fire("OnClientCommand", EC.COMMAND_MODULE, "admin.lookup", boss, { username = "ls-ann" })
+local look = lastSent("admin.lookup").args
+local rec = md.claims["ls-ann"]
+local s12a = st("ls-ann")
+local stored = rec.streak
+ticks(3)
+local s12 = st("ls-ann")
+check(s10.streak == 2 and look.rewards ~= nil and look.rewards.streak == 0 and look.rewards.streakBest == 5
+    and s12a.streak == 0 and s12a.streakToday == false and stored == 2 and s12.streak == 1 and s12.streakBest == 5,
+    "LS-8: a day the server was up without the account breaks the run when read, the admin lookup too, and leaves the record as it was")
+
+sb.CheckinAmount = 0
+nextDay()                                    -- day 13: the daily reward is off, ann online all the same
+local d13 = R.dayKey(nowMs)
+ticks(5)
+local s13 = st("ls-ann")
+sb.CheckinAmount = 10
+nextDay()                                    -- day 14
+ticks(3)
+local s14 = st("ls-ann")
+check(s13.streakToday == false and md.upDays[d13] == nil and s14.streak == 2,
+    "LS-9: while the daily reward is off nothing counts and the day is not witnessed, so nothing breaks")
+
+sb.RewardDayResetHour = 5                    -- 04:03 local is now before the reset: the reward day goes back one
+ticks(3)                                     -- the tick runs on the day moved back
+local back = st("ls-ann")
+sb.RewardDayResetHour = 4
+local fwd = st("ls-ann")
+check(back.day ~= fwd.day and back.streak == 2 and back.streakToday == false and fwd.streak == 2
+    and fwd.streakToday == true and rec.streakDay == fwd.day,
+    "LS-10: a reward day moved back neither grows nor resets the run")
+
+sb.CheckinMinPlaytimeMinutes = 0
+local cat = fakePlayer("ls-cat")
+onlinePlayers = { ann, cat }
+nowMs = nowMs + 1000
+sentCommands = {}
+fire("OnClientCommand", EC.COMMAND_MODULE, "hello", cat, {})
+local catLogin = pushes(cat)
+sb.CheckinMinPlaytimeMinutes = 3
+check(#catLogin == 1 and catLogin[1].streak == 1 and catLogin[1].streakToday == true,
+    "LS-11: with no first threshold the day counts at login, before any tick")
+
+local today = R.dayKey(nowMs)
+local yesterday = R.dayKey(R.dayStartMs(nowMs) - 1000)
+md.claims["ls-alias"] = { day = yesterday, playedMs = 0, claimedCount = 0, paid = {}, milestones = 0,
+    streak = 10, streakDay = yesterday, streakBest = 10 }
+md.claims["ls-main"] = { day = today, playedMs = R.requiredOnlineMs(0), claimedCount = 0, paid = {}, milestones = 0,
+    streak = 1, streakDay = today, streakBest = 1 }
+R.mergeAccount("ls-alias", "ls-main", nowMs)
+local m1 = { streak = md.claims["ls-main"].streak, day = md.claims["ls-main"].streakDay, best = md.claims["ls-main"].streakBest }
+md.claims["ls-alias2"] = { day = today, playedMs = R.requiredOnlineMs(0), claimedCount = 0, paid = {}, milestones = 0,
+    streak = 3, streakDay = today, streakBest = 3 }
+R.mergeAccount("ls-alias2", "ls-main", nowMs)
+local m2 = md.claims["ls-main"]
+check(m1.streak == 11 and m1.day == today and m1.best == 11 and m2.streak == 11 and m2.streakBest == 11
+    and md.claims["ls-alias"] == nil and md.claims["ls-alias2"] == nil,
+    "LS-12: a merge keeps the longer run, grows it by the day the other side already counted today, and never adds the two")
+
+local oldDay = R.dayKey(nowMs)
+for _ = 1, R.UPTIME_DAYS + 2 do nextDay(); tick() end   -- a minute of uptime each day: none of them witnessed
+local nowDay = R.dayKey(nowMs)
+local kept = R.dayKey(nowMs - 5 * 86400000)
+local n = 0
+for _ in pairs(md.upDays) do n = n + 1 end
+check(n == R.UPTIME_DAYS and md.upFloor ~= nil and md.upFloor > oldDay and md.upDays[kept] ~= nil
+    and R.streakOf({ streak = 5, streakDay = oldDay }, nowDay) == 0 and R.streakOf({ streak = 5, streakDay = kept }, nowDay) == 5,
+    "LS-13: the uptime record keeps the newest UPTIME_DAYS days, and a run older than what it dropped reads as broken")
+
+onlinePlayers = {}
+nowMs = R.nextResetMs(R.nextResetMs(nowMs)) - 200000   -- a later day, 200 s before its reset
+fire("OnTickEvenPaused")                     -- nobody online, so the sessions end; a stalled gap adds no uptime
+local dT = R.dayKey(nowMs)
+onlinePlayers = { ann }
+fire("OnClientCommand", EC.COMMAND_MODULE, "hello", ann, {})
+tick(); tick()                               -- 80 s before the reset: 120 s online, short of the threshold
+local before = st("ls-ann")
+nowMs = nowMs + 90000                        -- one late tick, 10 s past the reset
+fire("OnTickEvenPaused")
+check(before.streakToday == false and md.claims["ls-ann"].streakDay == dT and md.upDays[dT] == 200000
+    and md.upDays[R.dayKey(nowMs)] == 10000,
+    "LS-14: the part of a tick's gap before the reset still counts for the day it ran in, connected time and uptime alike")
+
+local dOn = R.dayKey(nowMs)
+sb.CheckinAmount = 0
+tick()                                       -- the daily reward is off at this tick
+local upOff = md.upDays[dOn]
+nowMs = nowMs + 59000
+sb.CheckinAmount = 10                        -- switched back on a second before the next one
+nowMs = nowMs + 1000
+fire("OnTickEvenPaused")
+local upFirst = md.upDays[dOn]
+tick()
+check(upOff == 10000 and upFirst == 10000 and md.upDays[dOn] == 70000,
+    "LS-15: uptime counts only a stretch the daily reward was on at both ends, so switching it on just before a tick witnesses nothing")
+
+local keptDays, keptN = {}, 0
+for d in pairs(md.upDays) do keptDays[d], keptN = true, keptN + 1 end
+local floorWas = md.upFloor
+local later = nowMs
+onlinePlayers = {}
+nowMs = later - 60 * 86400000                -- the server restarts with its clock two months back
+local ancient = R.dayKey(nowMs)
+R.init(md)
+nowMs = nowMs + 60000; R.onTick()
+nowMs = nowMs + 60000; R.onTick()            -- the second tick adds that day's uptime
+local same, n2 = true, 0
+for d in pairs(md.upDays) do
+    n2 = n2 + 1
+    if not keptDays[d] then same = false end
+end
+nowMs = later + 1000
+R.init(md)
+check(keptN == R.UPTIME_DAYS and same and n2 == R.UPTIME_DAYS and md.upDays[ancient] == nil and md.upFloor == floorWas,
+    "LS-16: a day older than every day kept, from a clock set back over a restart, pushes no newer day out")
+
+today, yesterday = R.dayKey(nowMs), R.dayKey(R.dayStartMs(nowMs) - 1000)
+md.claims["ls-tie-a"] = { day = today, playedMs = R.requiredOnlineMs(0), claimedCount = 0, paid = {}, milestones = 0,
+    streak = 1, streakDay = today, streakBest = 1 }
+md.claims["ls-tie-c"] = { day = yesterday, playedMs = R.requiredOnlineMs(0), claimedCount = 0, paid = {}, milestones = 0,
+    streak = 1, streakDay = yesterday, streakBest = 1 }
+R.mergeAccount("ls-tie-a", "ls-tie-c", nowMs)
+local tie = md.claims["ls-tie-c"]
+check(tie.streak == 2 and tie.streakDay == today and tie.streakBest == 2,
+    "LS-17: two one-day runs join up in a merge when one stopped yesterday and the other counted today")
+
+sb.CheckinMinPlaytimeMinutes = 0
+md.claims["ls-z-a"] = { day = yesterday, playedMs = 0, claimedCount = 0, paid = {}, milestones = 0,
+    streak = 2, streakDay = yesterday, streakBest = 2 }
+md.claims["ls-z-c"] = { day = yesterday, playedMs = 0, claimedCount = 0, paid = {}, milestones = 0 }
+R.mergeAccount("ls-z-a", "ls-z-c", nowMs)
+local z = md.claims["ls-z-c"]
+check(z.streak == 2 and z.streakDay == yesterday,
+    "LS-18: a merge counts no day of its own, not even with no first threshold")
+
+md.upDays["29990102"] = 30000                -- fixture: a day the server was up for 30 s
+local brief = R.streakOf({ streak = 4, streakDay = "29990101" }, "29990103")
+md.upDays["29990102"] = 61000
+local minute = R.streakOf({ streak = 4, streakDay = "29990101" }, "29990103")
+md.upDays["29990102"] = nil
+sb.CheckinMinPlaytimeMinutes = 3
+check(brief == 4 and minute == 0,
+    "LS-19: with no first threshold a few seconds up witness nothing, a minute does")
+
+do
+    local p = fakePlayer("ls-v5")
+    onlinePlayers = { p }
+    nowMs = R.nextResetMs(R.nextResetMs(nowMs)) - 200000
+    fire("OnTickEvenPaused")
+    fire("OnClientCommand", EC.COMMAND_MODULE, "hello", p, {})
+    tick(); tick()                           -- 80 s before the reset
+    nowMs = nowMs + 90000                    -- 10 s past it, before the next tick
+    md.claims["ls-v5-alias"] = { day = R.dayKey(nowMs), playedMs = 0, claimedCount = 0, paid = {}, milestones = 0 }
+    R.mergeAccount("ls-v5-alias", "ls-v5", nowMs)
+    fire("OnTickEvenPaused")
+    check(md.claims["ls-v5"].playedMs == 10000,
+        "LS-20: a merge that moved the record to the new day first keeps the part before the reset out of the new day's time")
+end
+
+do
+    local q = fakePlayer("ls-v3")
+    nowMs = R.nextResetMs(nowMs) - 2000000   -- about 33 min before a reset
+    restart(q); tick(); tick()               -- 2 min online, short of the threshold
+    nowMs = R.nextResetMs(nowMs) + 10000     -- the next tick only 10 s past the reset
+    fire("OnTickEvenPaused")
+    check(md.claims["ls-v3"].streakDay == nil,
+        "LS-21: a gap longer than UPTIME_GAP_MS over the reset gives the day before nothing")
+end
+
+do
+    local r = fakePlayer("ls-v4")
+    nowMs = R.nextResetMs(R.nextResetMs(nowMs)) - 300000
+    sb.CheckinAmount = 0
+    restart(r); ticks(4)                     -- 4 min online on a day the daily reward is off
+    nowMs = nowMs + 70000                    -- 10 s past the reset, before the next tick
+    sb.CheckinAmount = 10
+    fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", r, {})
+    check(md.claims["ls-v4"].streakDay == nil,
+        "LS-22: switched on between the reset and the next tick, the daily reward leaves the day it was off uncounted")
+end
+sb.CheckinAmount, sb.CheckinMinPlaytimeMinutes, sb.CheckinDailyLimit, sb.CheckinIntervalMinutes = was[1], was[2], was[3], was[4]
+sb.RewardDayResetHour, sb.RewardTimezoneUTC, sb.CheckinServerDailyCap = was[5], was[6], was[7]
 onlinePlayers = {}
 end)()
 
