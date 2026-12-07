@@ -200,6 +200,7 @@ A server option; it only appears once the server allows it.
 [list]
 [*] [b]Daily online rewards[/b]: unlock with connected time that day; how many and the thresholds are set by the server. Collecting late never delays the next one.
 [*] [b]Progress[/b]: a progress bar shows today's online minutes and the threshold, and the claim button shows the amount; a gold "Ready" beside Rewards means one can be claimed.
+[*] [b]Login streak[/b]: a day counts once your online time reaches the first check-in threshold, claimed or not; a "Login streak" pill at the top of the Rewards page shows the days, and the daily check-in rules show your best and whether today counted. A day the server was up long enough without you reaching it resets the count; days the server was down or the daily check-in was off never break it. It is a record only, with no extra rewards; admins see it on the player page.
 [*] [b]Survival milestones[/b]: paid automatically, once per milestone per account per season, from one character's survival this season; a track shows reached milestones, the next one (days to go) and those after.
 [/list]
 [h3]Leaderboards[/h3]

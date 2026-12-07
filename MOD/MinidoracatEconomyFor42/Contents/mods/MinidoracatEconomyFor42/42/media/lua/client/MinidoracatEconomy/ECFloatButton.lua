@@ -166,7 +166,7 @@ do
             and ui.CAPABILITIES ~= nil and ui.CAPABILITIES.whatsNew == true and ui.WhatsNew ~= nil then
         ui.WhatsNew.register({
             modId = "MinidoracatEconomyFor42",
-            since = "0.30.0",
+            since = "0.31.0",
             name = "IGUI_MinidoracatEconomy_Title",
             text = "IGUI_MinidoracatEconomy_WhatsNew",
         })

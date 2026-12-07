@@ -106,7 +106,7 @@
   "IGUI_MinidoracatEconomy_Kb_Copied": "已拷贝完整内容到剪贴板",
   "IGUI_MinidoracatEconomy_Kb_CopyFailed": "拷贝失败，剪贴板无法使用",
   "IGUI_MinidoracatEconomy_Title": "经济中心",
-  "IGUI_MinidoracatEconomy_WhatsNew": "每日签到可以领取时，家族工具栏上的经济中心图标会亮红点，窗口关着也看得到。",
+  "IGUI_MinidoracatEconomy_WhatsNew": "奖励页新增「连续登录」天数：当天在线时间达到第一次签到的门槛就算一天，有没有领取都算。",
   "IGUI_MinidoracatEconomy_Currency_survivor": "幸存币",
   "IGUI_MinidoracatEconomy_Currency_cat": "猫币",
   "IGUI_MinidoracatEconomy_Tab_Wallet": "钱包",

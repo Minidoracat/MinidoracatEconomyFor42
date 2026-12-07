@@ -106,7 +106,7 @@
   "IGUI_MinidoracatEconomy_Kb_Copied": "Metnin tamamı panoya kopyalandı",
   "IGUI_MinidoracatEconomy_Kb_CopyFailed": "Kopyalama başarısız: pano kullanılamıyor",
   "IGUI_MinidoracatEconomy_Title": "Ekonomi Merkezi",
-  "IGUI_MinidoracatEconomy_WhatsNew": "Günlük giriş ödülü alınabilir olduğunda, araç çubuğundaki Ekonomi Merkezi simgesinde kırmızı bir nokta görünür.",
+  "IGUI_MinidoracatEconomy_WhatsNew": "Ödüller sayfasında artık giriş serisi var: ilk günlük giriş süresine ulaştığınız gün, ödülü almasanız da sayılır.",
   "IGUI_MinidoracatEconomy_Currency_survivor": "Hayatta Kalan Sikkesi",
   "IGUI_MinidoracatEconomy_Currency_cat": "Kedi Sikkesi",
   "IGUI_MinidoracatEconomy_Tab_Wallet": "Cüzdan",

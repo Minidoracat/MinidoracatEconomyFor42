@@ -78,6 +78,14 @@
                          `x:setName(x:getScriptItem():getDisplayName())` 是設回原名、不存不送，不列（Bags bags-names-1030a）；
                          本來就要改名的 repo（翻譯包）寫進 verify_ignore.txt 並註明理由。抓不到原版程式寫進的名字
                          （ISClothingExtraAction:createItemNew 換穿時把帶磨損、染血字樣的 getName() 當成改名，:76-79）
+ 18b. getVehicles() 不用 get(i) — Lua 拿得到的 getVehicles() 只有 IsoCell 的，回傳 Set、沒有 get（IsoCell.java:2732；
+                         回 ArrayList 的 VehicleManager.getVehicles 沒有暴露給 Lua）。有車時丟 Object tried to call nil，
+                         那段選單或事件整個中斷；沒車時迴圈不跑、看不出來（2026-10-12 車輛膠囊、11-18 Tesla Semi、
+                         11-30 AnyCar 翻正三次踩到）。用 iterator()。只抓同一個運算式接著 :get(
+ 18c. server／shared 的 checkPermissions（WARN，不擋）— 只在專用伺服器找得到這個玩家的連線時才查，其他一律回 true
+                         （LuaManager.java:3075-3084）：shared 的程式在客戶端與單人上對誰都是 true；伺服器上玩家斷線時
+                         連線比角色先拿掉，這段空窗內一般玩家被當成有權限（AnyCar 翻正 2026-11-30 審查）。
+                         改看 player:getRole():hasCapability(...)；只在收到玩家指令當下呼叫的寫進 verify_ignore.txt
  19. repo 專屬檢查        — scripts/verify_local.py（選用）：只有單一 MOD 用得到的靜態檢查放那裡，不改本檔
                           （本檔是家族模板的副本，照模板更新時整份覆寫）。它照本檔格式印 PASS／FAIL／SKIP／WARN 行
                           （兩個空白、狀態、兩個空白、標籤），本檔逐行轉印並算進總結；結束碼非零卻沒印 FAIL 行也算 FAIL。
@@ -1746,6 +1754,46 @@ for f in LUA_FILES:
         if _DISPLAY_NAME.search(arg):
             server_names.append(f"setName in {lua_rel}:{code.count(chr(10), 0, mm.end()) + 1}")
 warn("server／shared 不用顯示名稱 setName（名稱存檔並照原樣送給所有客戶端）", server_names)
+
+# ---- 18b. getVehicles() 不用 get(i) ----
+# Lua 拿得到的 getVehicles() 只有 IsoCell 的，回傳 Set<BaseVehicle>，沒有 get（IsoCell.java:2732）；回 ArrayList 的
+# VehicleManager.getVehicles（VehicleManager.java:87）沒有暴露給 Lua。有車時丟「Object tried to call nil」，那次選單或
+# 事件整段中斷；沒車時迴圈不跑，離線假 cell 又多半回可以用索引的清單，所以一直漏（家族 pitfalls.md「世界物件與載具」，
+# 2026-11-30 AnyCar 翻正 acup-mp-1130a：多人時右鍵選單出錯）。做法：
+# `local it = getCell():getVehicles():iterator()`，`while it:hasNext() do local v = it:next() … end`。
+# 只抓同一個運算式接著 :get(；先存進變數再 get 的抓不到。
+_VEH_GET = re.compile(r"getVehicles\s*\(\s*\)\s*:\s*get\s*\(")
+veh_gets = []
+for f in LUA_FILES:
+    lua_rel = os.path.relpath(f, REPO).replace(os.sep, "/").split("/lua/", 1)[-1]
+    with open(f, encoding="utf-8", errors="replace") as fh:
+        src = _LONG_COMMENT.sub(lambda mm: "\n" * mm.group().count("\n"), fh.read())
+    for lineno, line in enumerate(src.split("\n"), 1):
+        if _VEH_GET.search(line.split("--", 1)[0]):
+            veh_gets.append(f"getVehicles():get in {lua_rel}:{lineno}")
+_t = "getVehicles() 不用 get(i)（回傳 Set，用 iterator()）"
+fail(_t, veh_gets) if veh_gets else ok(_t)
+
+# ---- 18c. server／shared 的 checkPermissions（警告）----
+# checkPermissions 只在專用伺服器、找得到這個玩家的連線時才查，其他情況一律回 true（LuaManager.java:3075-3084）：
+# shared 的程式在客戶端與單人上跑時對誰都是 true；伺服器上玩家斷線時連線比角色先拿掉（UdpEngine.java:318-342、
+# GameServer.java:931-932,2666-2669），這段空窗內一般玩家被當成有權限（2026-11-30 AnyCar 翻正審查第 2 輪）。
+# 做法：看角色本身 `player:getRole() and player:getRole():hasCapability(Capability.X)`，伺服器上角色和連線的權限
+# 一起更新（GameServer.java:2869,3681-3683、RolesPacket.java:122-127）；單機的 getRole() 是 nil（pitfalls.md「多人
+# （MP）權限與同步」）。只在收到玩家指令當下呼叫（那時連線一定在）的用法：把 finding 寫進 scripts/verify_ignore.txt
+# （例 `checkPermissions in server/Foo.lua:`），上一行用 # 註明為什麼連線一定在。
+_CHECK_PERM = re.compile(r"(?<![\w.:])checkPermissions\s*\(")
+perm_calls = []
+for f in LUA_FILES:
+    lua_rel = os.path.relpath(f, REPO).replace(os.sep, "/").split("/lua/", 1)[-1]
+    if not lua_rel.startswith(("server/", "shared/")):
+        continue
+    with open(f, encoding="utf-8", errors="replace") as fh:
+        src = _LONG_COMMENT.sub(lambda mm: "\n" * mm.group().count("\n"), fh.read())
+    for lineno, line in enumerate(src.split("\n"), 1):
+        if _CHECK_PERM.search(line.split("--", 1)[0]):
+            perm_calls.append(f"checkPermissions in {lua_rel}:{lineno}")
+warn("server／shared 不用 checkPermissions（找不到連線時回 true）", perm_calls)
 
 # ---- 19. repo 專屬檢查（scripts/verify_local.py，選用）----
 # 只有單一 MOD 用得到的檢查放那個檔，本檔照模板整份更新時才不會蓋掉它（Builder 2026-11-01：管理面板規則頁的標籤寬）。
