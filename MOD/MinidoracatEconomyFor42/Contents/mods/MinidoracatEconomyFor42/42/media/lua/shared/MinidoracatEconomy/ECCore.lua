@@ -375,31 +375,40 @@ function EC.roleChoices()
     return out
 end
 
+-- The role of a player, or nil. Only IsoPlayer has getRole (IsoPlayer.java:7575; the vanilla hooks
+-- ECAtmProtection wraps take any IsoGameCharacter), and single player has no role at all
+-- (IsoPlayer.java:330, Roles filled only by a server or a connected client). Both are checked
+-- before the call rather than caught: a pcall'd error still raises the player's red ERROR counter
+-- (KahluaThread.java:894-895 -> ExceptionLogger.java:49-51).
+local function roleOf(player)
+    if not instanceof(player, "IsoPlayer") then return nil end
+    return player:getRole()
+end
+
 -- May this player change the options that decide who the economy's admins are? Only the native
 -- role-editing capability says yes: Capability.RolesWrite is the gate on vanilla's own role
 -- editor (ISRolesList.lua:20/110, RolesEditPacket.java:19), answered by Role.hasCapability
 -- (Role.java:185-191). Deliberately not one of this mod's own role lists - the list this guards
 -- could then be re-pointed by the very people it limits - and deliberately not "may see the
 -- panel": moderator holds SandboxOptions without RolesWrite (Roles.java:448-461). Fails closed
--- when the API or the capability is missing.
+-- without a role.
 function EC.canManageSettings(player)
-    if player == nil then return false end
-    local ok, cap = pcall(function() return player:getRole():hasCapability(Capability.RolesWrite) end)
-    return ok and cap == true
+    local role = roleOf(player)
+    return role ~= nil and role:hasCapability(Capability.RolesWrite) == true
 end
 
--- Terminal administration also requires the native AddItem capability.
+-- Terminal administration: a role listed in AdminRoles that also holds the native AddItem
+-- capability. No role (single player) is no.
 function EC.canManageTerminals(player)
-    local ok, role = pcall(function() return player:getRole():getName() end)
-    if not ok or type(role) ~= "string" then return false end
+    local role = roleOf(player)
+    if role == nil then return false end
     local option = isClient() and EC.Client and EC.Client.options and EC.Client.options.AdminRoles
     local roles
     if type(option) == "table" and (type(option.value) == "string" or type(option.value) == "table") then
         roles = option.value
     else roles = EC.sandbox("AdminRoles", "admin") end
-    if not EC.roleSet(roles)[role] then return false end
-    local okCap, cap = pcall(function() return player:getRole():hasCapability(Capability.AddItem) end)
-    return okCap and cap == true
+    if not EC.roleSet(roles)[role:getName()] then return false end
+    return role:hasCapability(Capability.AddItem) == true
 end
 
 -- ---------- time ----------

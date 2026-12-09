@@ -1273,6 +1273,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: the other lanes of that 
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 6    -- +6: second review of the one-save assist (scenario 44c-2 WA-40: the save asked for seen in the poll that finds the option at other minutes is put back, never followed; WA-41: a save that lands after the assist's value left the engine is no sample of the server's own pace; scenario 44d WA-42: receipts a save already covered do not count toward R.PENDING_ASK, however many stay open; WA-43: a receipt written for an operation id issued earlier asks on its own seq; WA-44: a claimed item the receipt does not hold asks for nothing; WA-45: a refusal no save moves on does not tell the player to wait for one); WA-29 reads the refusal's next step, WA-31 puts the claimed unit in the server's receipt, the pending-bound fixture of the refusal-detail scenario sets the bound to the records present (a smaller bound is the oversized-table refusal now)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 34   -- +34: the check-in dot on the toolbar entry (scenario RH-1..11: the reward state pushed at hello, then by the tick only when a claim opens or closes or an open claim's reward day moves on, never on a quiet tick and without building a state to find out; a freeze, a balance cap, a respawn and the option fan-out each told once; a refused push leaves the player untold; RH-12..25, review rounds 1 to 4: a claim that reopens before the next tick, two objects of one account, a record that stops reading, a clock set back and put right adds no time, a closed claim across a day flip, a push that throws, the snapshot number, another object's claim moves the index on, an object that left is forgotten, the error owed after a claim reply, an error push that throws, a claim reply followed by the truth when that equals the last push, the refusal notice numbered between the pushes before and after it, a new character of a refused name told at once; DK-9: the toolbar badge is -1 for an open check-in without mail and the one status line names both; DK-10: the fallback button paints the same 8 px dot and its tip says so; RC-1..7: the client drops its reward state and mail count on identity.unverified and keeps out what left before it, ignores a refusal older than the state shown, keeps the state shown on a respawn and asks for the new one's, keeps a state that lands ahead of hello.ack after a verified respawn, keeps the newest snapshot by its number, and lets a newer claim reply or error push replace it)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 22   -- +22: the login streak (scenario LS-1..13: a day counts at the first threshold unclaimed and the opening push says so, an older record starts at 1 whatever it was paid, the next day makes 2, a refused claim still counts and that alone is pushed once, a day the server was down or up too briefly breaks nothing, a frozen day counts nothing and breaks, a witnessed missed day breaks when read while the record is left alone (admin lookup too), check-in off pauses both, a day moved back neither grows nor resets (the tick runs on it), no first threshold counts at login, a merge keeps the longer run and never adds, the uptime record keeps UPTIME_DAYS days and a run older than its floor reads broken; LS-14..19, review round 1: a tick's gap across the reset gives the day before its part, uptime needs the daily reward on at both ticks, a day from a clock set back pushes no newer day out, two one-day runs join up in a merge, a merge counts no day of its own, with no first threshold a few seconds up witness nothing; LS-20..22, review round 2: a merge that moved the record on first keeps yesterday's part out of today, a stalled gap over the reset gives yesterday nothing, a day the daily reward was off stays uncounted when it is switched on before the next tick)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: single player has no role (scenario RL: the build entry and both manager checks say no and the ATM stays guarded without raising an error a pcall would catch; a non-player, false or nil manages nothing the same way)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -3009,7 +3010,8 @@ check(EC.roleChoices() == nil,
 serverRoles = scenarioRoles
 check(EC.canManageSettings(owner) == true and EC.canManageSettings(gmx) == false
     and EC.canManageSettings(mod) == false and EC.canManageSettings(joe) == false
-    and EC.canManageSettings(nil) == false and EC.canManageSettings({}) == false,
+    and EC.canManageSettings(nil) == false and EC.canManageSettings({}) == false
+    and EC.canManageSettings({ __class = "IsoPlayer", getRole = function() return nil end }) == false,
     "canManageSettings answers the native RolesWrite capability alone and fails closed without one")
 
 -- manageOnly 閘門：經濟 write 不夠，原生角色能力才算
@@ -18878,7 +18880,7 @@ io.write("scenario RL: the admin check without a connection\n")
 local savedGetPlayer, savedGetAccessLevel, savedIsServer = getPlayer, getAccessLevel, isServer
 local role = "admin"
 getAccessLevel = function() error("GameClient.connection is null") end
-getPlayer = function() return { getRole = function()
+getPlayer = function() return { __class = "IsoPlayer", getRole = function()
     return role and { getName = function() return role end, hasCapability = function() return true end } or nil
 end } end
 isServer = function() return false end
@@ -18898,11 +18900,37 @@ role = nil
 local okNone, none = pcall(EC.localRoleName)
 getPlayer = function() return nil end
 local okNoPlayer, noPlayer = pcall(EC.localRoleName)
+-- Single player has no role at all (IsoPlayer.java:330 takes Roles.getDefaultForNewUser(), and
+-- only a server or a connected client fills Roles), and only IsoPlayer has getRole while the vanilla
+-- hooks ECAtmProtection wraps take any character. The build entry, both manager checks and the ATM
+-- guard must answer no without raising: a pcall'd error still raises the player's red ERROR
+-- counter (KahluaThread.java:894-895 -> ExceptionLogger.java:49-51), so a caught error is a visible one.
+local solo = { __class = "IsoPlayer", getRole = function() return nil end }
+local zombie = { __class = "IsoZombie" }
+local atm = { getSprite = function() return { getName = function() return "location_business_bank_01_64" end } end }
+local raised, basePcall = 0, pcall
+pcall = function(...)
+    local ok, a, b = basePcall(...)
+    if not ok then raised = raised + 1 end
+    return ok, a, b
+end
+local soloBuild = MinidoracatEconomy_AdminBuildOnly({ player = solo })
+local soloTerminals, soloSettings = EC.canManageTerminals(solo), EC.canManageSettings(solo)
+local soloAtm = EC.AtmProtection.blocked(solo, atm)
+local others = { EC.canManageTerminals(zombie), EC.canManageSettings(zombie), EC.canManageTerminals(false),
+    EC.canManageSettings(false), EC.canManageTerminals(nil), EC.canManageSettings(nil) }
+pcall = basePcall
 getPlayer, getAccessLevel, isServer = savedGetPlayer, savedGetAccessLevel, savedIsServer
 check(okAdmin and admin == true and okNone and none == "" and okNoPlayer and noPlayer == "",
     "the admin check reads the local player's role and never the connection, even after a disconnect")
 check(keeper == true and unlisted == false,
     "the build entry follows AdminRoles: a listed custom role sees it, the admin role does not once it is not listed")
+check(soloBuild == false and soloTerminals == false and soloSettings == false and soloAtm == true and raised == 0,
+    "single player has no role: the build entry and both manager checks say no and the ATM stays guarded, without raising an error")
+local othersFalse = true
+for i = 1, 6 do if others[i] ~= false then othersFalse = false end end
+check(othersFalse and raised == 0,
+    "a character that is not a player, false or nil manages nothing, without raising an error")
 end)()
 
 ;(function()
