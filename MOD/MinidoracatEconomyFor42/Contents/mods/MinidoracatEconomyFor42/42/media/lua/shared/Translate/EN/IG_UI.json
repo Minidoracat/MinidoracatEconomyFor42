@@ -1601,7 +1601,7 @@
   "IGUI_MinidoracatEconomy_Admin_Shop_StatePaused": "Paused",
   "IGUI_MinidoracatEconomy_Admin_Shop_TxItem": "Only this item: %1",
   "IGUI_MinidoracatEconomy_Filter_SearchScope": "Searches only the %1 records loaded here",
-  "IGUI_MinidoracatEconomy_Wallet_SearchHint": "Note, counterparty, item or transaction id",
+  "IGUI_MinidoracatEconomy_Wallet_SearchHint": "Note, counterparty, item or ID",
   "IGUI_MinidoracatEconomy_Market_History_SearchHint": "Item, counterparty or reason",
   "IGUI_MinidoracatEconomy_Market_History_Truncated": "Only the newest %1 market records are kept; older ones are not in this list",
   "IGUI_MinidoracatEconomy_History_ReadFailed": "Could not read the records - press Retry to read them again",
