@@ -18,14 +18,15 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3801482125
 === 🧰 Wallet
 {{img:01-economy-center-wallet-en.jpg}}
 [list]
-[*] [b]Two currencies[/b]: Survivor Coin and Cat Coin show available and reserved amounts; the server can rename them and change icons.
+[*] [b]Two currencies[/b]: one chip per currency at the top of the window shows the available and reserved amounts; the server can rename them and change icons.
+[*] [b]Summary cards[/b]: four cards above the wallet show the available balance, reserved, this month's income and this month's spending, and say so while this month's records are still loading.
 [*] [b]Player ID[/b]: your login account (not your character name) sits at the bottom of the navigation rail, red while unverified; click it to open the full account name and copy it, and give it to an admin when you need help.
 [*] [b]Merged logins[/b]: logins of one Steam account that the server merged show "main account (login: current login)"; the wallet and records are one and the same.
 [/list]
 [h3]Statement[/h3]
 [list]
 [*] [b]Filters[/b]: one filter row (period, keyword, type, custom dates); click the Time or Amount column header to sort.
-[*] [b]Notes[/b]: transfer fees and the sales tax taken on a sale follow the note; market and auction trades name the item ("Flashlight x1 · seller").
+[*] [b]Counterparty and note[/b]: the other side of the trade (a player, the system or an outside source) is in the Counterparty column; transfer fees and the sales tax taken on a sale follow the note; market and auction trades name the item ("Flashlight x1 · seller").
 [*] [b]Card[/b]: click any line for its card: item, amount (green in, red out), time and balance after; the transaction ID sits under Technical info.
 [*] [b]Slot payments[/b]: read "Entitlement purchase/renewal/refund" with the product name.
 [/list]
@@ -85,7 +86,7 @@ A server option; it only appears once the server allows it.
 [list]
 [*] [b]Fixed prices[/b]: buy at fixed server prices, with per-player or server-wide daily limits.
 [*] [b]Title bar[/b]: shows today's sell-back allowance and the countdown to the limit reset.
-[*] [b]Buying and selling[/b]: use each row's own button; entries that ran out show "Sold out".
+[*] [b]Buying and selling[/b]: buy with each row's button; sell back with Sell on the card (rows that are buyback only carry the Sell button themselves); entries that ran out show "Sold out".
 [*] [b]Buy window[/b]: shows only the quantity, total, your balance after and whether it fits your bag; specs and limits are under Details and limits.
 [*] [b]Quantity[/b]: type it in, or press Max for the most this order can buy (or sell); the server owner sets how many units one order may carry (default 10), and one order holds at most 100 pieces.
 [*] [b]Currencies[/b]: Survivor Coin and Cat Coin sell and buyback prices are set per entry; each trade uses the currency you choose, and [b]no quote never means free[/b].
@@ -219,16 +220,16 @@ A server option.
 [/list]
 === 🧰 Interface and controls
 [list]
-[*] [b]Cards[/b]: clicking a row opens a floating card (movable, copyable, as tall as its content).
-[*] [b]No misclicks[/b]: the row itself never buys, cancels or bids, so use the buttons on the row or the card.
+[*] [b]Cards[/b]: in a wide enough window the row's card sits on the right side of the window with the list still beside it, and the arrow keys change the card as they move the pick; in a narrow window or with a large font, the card opens floating instead (movable, copyable, as tall as its content).
+[*] [b]No misclicks[/b]: the row itself never buys, cancels or bids, so use the buttons on the row or the card. Each row keeps one button; the other actions (the shop's Sell, the auction's History, a wanted order's Ask more and Ignore) are on the card.
 [*] [b]Technical info[/b]: item codes and IDs sit at the bottom of the card.
 [*] [b]Rules[/b]: each page's description is one line; full rules (rates, limits, reset times, how things are calculated) sit under each page's Rules button (top right), one short heading and one line per rule.
-[*] [b]Keyboard and controller[/b]: every page works with the keyboard (Tab switches areas, arrows pick rows, Enter opens details, Esc closes) and a controller (A confirms, B goes back, LB/RB switch tabs).
+[*] [b]Keyboard and controller[/b]: every page works with the keyboard (Tab switches areas, arrows pick rows, Enter opens details, Esc closes a floating card; a card on the right side follows the pick and needs no closing) and a controller (A confirms, B goes back, LB/RB switch tabs).
 [*] [b]Remembered[/b]: window position, size and preferences are remembered.
 [/list]
 [h3]List or grid[/h3]
 [list]
-[*] [b]Switch[/b]: the Shop, the Market's Browse page and the Auction's Browse page have List | Grid at the right end of the toolbar; List is the default, and each page remembers your choice.
+[*] [b]Switch[/b]: the Shop, the Market's Browse page and the Auction's Browse page have List | Grid in the toolbar above the list; List is the default, and each page remembers your choice.
 [*] [b]Grid[/b]: one large icon per item with its name and price, plus one line for the units left, the seller or the time left; click a tile to open its card, and buy, bid or sell back from the card.
 [*] [b]Everything else stays[/b]: search, category, currency and sort work the same in both views; My listings, My auctions and the History pages stay lists.
 [*] [b]Keyboard and controller[/b]: the arrow keys move between tiles, and Enter or A opens the card.
