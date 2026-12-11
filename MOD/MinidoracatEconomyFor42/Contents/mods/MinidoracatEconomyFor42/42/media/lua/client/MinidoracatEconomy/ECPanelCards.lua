@@ -109,27 +109,26 @@ local KIND_ICONS = { checkin = "gift", milestone = "gift", transfer = "transacti
 function K.statement(panel, e, title)
     local cur = e.currency
     local c = { source = title, sourceIcon = "wallet", item = e.item, rows = {}, tech = {} }
-    -- who was on the other side: a deal with a player names what changed hands and with whom
-    local detail = nil
-    if e.cpClass == "player" then
-        detail = e.item and tr(e.amount < 0 and "Card_BoughtFrom" or "Card_SoldTo", e.counterparty) or e.counterparty
-    elseif e.item == nil and e.desc ~= "-" then
-        detail = e.desc
-    end
+    -- the statement's own two columns (party, note: normalize) are the card's rows, under the
+    -- same names; an item record's title already says what the note would
     if e.item then
         c.name = tr("Card_ItemQty", C.wantedName(e.item, e.kinds), tostring(e.qty or 1))
-        c.sub = detail and join({ e.kindText, detail }) or e.kindText
+        c.sub = e.kindText
     else
         c.iconKey = KIND_ICONS[e.kind] or "coins"
-        c.name, c.sub = e.kindText, detail
+        c.name = e.kindText
     end
     c.hero = { value = e.valueText, token = e.amount >= 0 and "positive" or "negative", coin = cur,
         unit = W.currencyLabel(cur), strike = e.rolledBack }
     if e.rolledBack then c.chips = { { value = tr("Wallet_RolledBack"), token = "negative", dot = true } } end
     addRow(c, tr("Wallet_Col_Time"), e.time)
+    if e.party and e.party ~= "-" then addRow(c, tr("Wallet_Col_Party"), e.party, nil, nil, nil) end
+    local note = (e.item == nil and e.note and e.note ~= "-") and e.note or nil
+    if note then addRow(c, tr("Wallet_Col_Note"), note, nil, nil, nil) end
     if e.after ~= nil then addRow(c, tr("Card_BalanceAfter"), U.amountText(e.after), nil, nil, cur) end
     if e.fee then addRow(c, tr(U.FEE_KEY[e.kind] or "Wallet_Col_Fee"), e.feeText, nil, nil, cur) end
-    if e.reasonText and e.reasonText ~= "" then
+    -- a memo or reason the note already carries is not said twice
+    if e.reasonText and e.reasonText ~= "" and not (note and string.find(note, e.reasonText, 1, true)) then
         addRow(c, tr(e.kind == "transfer" and "Transfer_Memo" or "Admin_Tx_Field_Reason"), e.reasonText)
     end
     addTech(c, "Detail_TxId", e.txId)

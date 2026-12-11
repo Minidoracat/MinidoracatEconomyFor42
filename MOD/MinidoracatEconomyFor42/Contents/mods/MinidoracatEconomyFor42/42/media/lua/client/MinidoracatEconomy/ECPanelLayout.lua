@@ -64,22 +64,6 @@ local function tableColumns(specs, leftX, rightX, nameMin, rows, moreRows)
         if c.key == "expires" or c.key == "ending" then deadlineWidths(c, rows, moreRows) end
     end
     U.framework.Table.layoutColumns(specs, leftX, rightX, nameMin, PAD)
-    -- A strip where the item name keeps less than twice its floor, or a column loses its own title
-    -- (the minimum window, a long language), gives up the currency column first: the coin beside
-    -- every price already names the currency, and the row's record window spells it out.
-    local tight = specs[1].w < nameMin * 2
-    for i = 2, #specs do
-        if specs[i].w < textWidth(specs[i].title) + PAD then tight = true end
-    end
-    if tight then
-        for i = 2, #specs do
-            if specs[i].key == "cur" then
-                table.remove(specs, i)
-                U.framework.Table.layoutColumns(specs, leftX, rightX, nameMin, PAD)
-                break
-            end
-        end
-    end
     return specs
 end
 
@@ -196,27 +180,17 @@ local function drawNote(self, lines, x, y, token)
     end
 end
 
--- The top of a trade page: the mode tabs at the left with the page's actions right-aligned on the
--- same row (under the tabs when the row is too narrow), then the card's title row - the title,
+-- The title row of a trade card, which starts at the top of the workspace (its mode tabs and
+-- actions sit in the toolbar under this row: W.tradeBar, UI redesign 2026-12-11): the title,
 -- the two fee pills of `info` and the rules chip at the right. Pills that do not fit beside the
 -- title get a row of their own under it (a pill is never cut). Without `info` (the record pages)
 -- the rules chip follows the title instead: the filter bar's compact toggle owns the right end.
 -- Leaves g.<prefix>CardY, PillX / PillY (where the pills start), PillH (what a pill row of its own
 -- adds under the title, else 0) and RulesX / RulesY (the rules block places the chip there).
-local function tradeTop(self, prefix, tabs, actions, title, info)
+local function tradeTop(self, prefix, title, info)
     local g = self.g
-    local bx, bw, y = g.bodyX, g.bodyW, g.contentY
-    local barH = math.max(tabs.height, CHIP_H)
-    tabs:setX(bx); tabs:setY(y)
-    local ax = bx + bw + 6
-    for i = 1, #actions do ax = ax - actions[i].width - 6 end
-    if ax < bx + tabs.width + PAD then y = y + barH + 6 end
-    for i = 1, #actions do
-        local b = actions[i]
-        b:setX(ax); b:setY(y + math.floor((barH - b.height) / 2))
-        ax = ax + b.width + 6
-    end
-    local cardY = y + barH + PAD
+    local bx, bw = g.bodyX, g.bodyW
+    local cardY = g.contentY
     local rules = self.rulesButton
     local titleR = bx + PAD + textWidth(title, UIFont.Medium) + PAD
     local rulesX = info and (bx + bw - PAD - rules.width) or titleR
@@ -282,7 +256,8 @@ function L.layoutMarket(self, workBottom, chipBand, toolBand, capH, watch)
     local g = self.g
     local bw = g.bodyW
     local x, y
-    -- ----- market: the mode tabs and actions, then search / category / sort above one table --
+    -- ----- market: one card; under its title the toolbar (mode tabs, search / category /
+    -- currency / sort, view tabs and actions), then one table --
     local isMarket = self.tab == "Market"
     local mineMode = self.marketMode == "mine"
     local historyMode = self.marketMode == "history"
@@ -290,8 +265,7 @@ function L.layoutMarket(self, workBottom, chipBand, toolBand, capH, watch)
     self.marketTabs:setVisible(isMarket)
     self.marketRefreshButton:setVisible(isMarket)
     self.marketListButton:setVisible(isMarket)   -- listing starts from either page
-    tradeTop(self, "market", self.marketTabs, { self.marketRefreshButton, self.marketListButton },
-        getText(T .. (historyMode and "Market_History_Title" or "Market_Title")),
+    tradeTop(self, "market", getText(T .. (historyMode and "Market_History_Title" or "Market_Title")),
         (not historyMode) and self.marketInfo or nil)
     y = g.marketCardY
     g.marketCardX, g.marketCardW = g.bodyX, bw
@@ -319,17 +293,22 @@ function L.layoutMarket(self, workBottom, chipBand, toolBand, capH, watch)
     self.marketCurCombo:setVisible(browseMode)
     self.marketCurCombo:setWidth(comboWidth(self.marketCurCombo, 110, math.floor(bw * 0.25)))
     self.marketViewTabs:setVisible(browseMode)
+    local tools, right = {}, {}
     if browseMode then
-        local tools = { search.entry }
+        tools[1] = search.entry
         if chip:getIsVisible() then tools[2] = chip end
         tools[#tools + 1] = self.marketCatCombo
         tools[#tools + 1] = self.marketCurCombo
         tools[#tools + 1] = self.marketSortCombo
-        tools[#tools + 1] = self.marketViewTabs
-        y = placeRow(tools, g.marketCardX + PAD, y + capH, mktRight, toolBand, capH + 6) + 6
-        G.pinRight(search.entry, mktRight, self.marketViewTabs)
-        -- the candidate list hangs under wherever the row placer left the box, and is capped to
-        -- the card so it can never paint past it
+        right[1] = self.marketViewTabs
+    end
+    right[#right + 1] = self.marketRefreshButton
+    right[#right + 1] = self.marketListButton
+    y = W.tradeBar(self.marketTabs, tools, right, g.marketCardX + PAD, y, mktRight, toolBand, capH) + 6
+    g.marketNoteY = y
+    if browseMode then
+        -- the candidate list hangs under wherever the bar left the box, and is capped to the card
+        -- so it can never paint past it
         search:anchorDrop(mktBottom - (search.entry.y + search.entry.height) - PAD)
     elseif historyMode then
         y = y + noteRowH() + noteLineH()          -- the record's state band: two wrapped lines
@@ -370,8 +349,6 @@ function L.layoutMarket(self, workBottom, chipBand, toolBand, capH, watch)
             { key = "name", title = getText(T .. "Market_Col_Item"), sortable = false },
             { key = "qty", title = getText(T .. "Market_Col_Qty"), sample = "999",
               right = true, sortable = false, soft = true },
-            { key = "cur", title = getText(T .. "Market_Col_Currency"), sample = W.currencySample(),
-              right = true, sortable = false, soft = true },
             { key = "price", title = getText(T .. "Market_Col_LotPrice"), sample = "999,999",
               extra = COIN_SMALL + 4, right = true, sortable = false },
             { key = "expires", title = getText(T .. "Market_Col_Expires"), sample = getText(T .. "Time_DH", "99", "23"),
@@ -384,9 +361,7 @@ function L.layoutMarket(self, workBottom, chipBand, toolBand, capH, watch)
               soft = true },
             { key = "seller", title = getText(T .. "Market_Col_Seller"), sample = "mmmmmmmm",
               soft = true },
-            -- a browse page may quote two currencies at once, so the row names its own
-            { key = "cur", title = getText(T .. "Market_Col_Currency"), sample = W.currencySample(),
-              right = true, sortable = false, soft = true },
+            -- the coin beside each price names its currency (a record without one says so there)
             { key = "price", title = getText(T .. "Market_Col_Price"), sample = "999,999",
               extra = COIN_SMALL + 4, right = true },
             { key = "expires", title = getText(T .. "Market_Col_Expires"), sample = getText(T .. "Time_DH", "99", "23"),
@@ -403,8 +378,6 @@ function L.layoutMarket(self, workBottom, chipBand, toolBand, capH, watch)
     mktCols.sellerW = mktBy.seller and math.max(0, mktBy.seller.w - PAD) or nil
     mktCols.priceR, mktCols.priceW = mktBy.price.textR, mktBy.price.textW
     mktCols.expiresR, mktCols.expiresW = mktBy.expires.textR, mktBy.expires.textW
-    mktCols.curR = mktBy.cur and mktBy.cur.textR or nil
-    mktCols.curW = mktBy.cur and mktBy.cur.textW or nil
     if self.marketList.width ~= mktListW or self.marketList.height ~= mktListH then
         self.marketList:resize(mktListW, mktListH)
     end
@@ -449,6 +422,184 @@ function L.layoutMarket(self, workBottom, chipBand, toolBand, capH, watch)
     if isMarket then
         watch[#watch + 1] = { kind = "market", list = self.marketList }
         watch[#watch + 1] = { kind = "history", list = hist }
+    end
+end
+
+-- ----- auction: one card; under its title the toolbar (mode tabs, search / currency / sort,
+-- view tabs and actions), then the page's lists -- out of L.layout for its locals budget --
+-- Browsing is a sortable table with the server's pager under it; "my auctions" splits the card
+-- into the two lists (what the player sells, what they bid on), and the record page swaps the
+-- whole table for the two-line history list with its own filter bar. All three item tables
+-- read one column set (they are the same width), so the numbers below are computed once. The
+-- record pane takes the right of the card from the lists' top down, in all three modes.
+function L.layoutAuction(self, workBottom, capH, watch)
+    local g = self.g
+    local bx, bw = g.bodyX, g.bodyW
+    local isAuction = self.tab == "Auction"
+    local aucMine = self.auctionMode == "mine"
+    local aucHistory = self.auctionMode == "history"
+    local aucTable = isAuction and not aucMine and not aucHistory
+    local aucBand = math.max(CHIP_H, self.auctionEntry.height)
+    self.auctionTabs:setVisible(isAuction)
+    self.auctionRefreshButton:setVisible(isAuction)
+    self.auctionCreateButton:setVisible(isAuction)
+    tradeTop(self, "auction", getText(T .. (aucHistory and "Auction_History_Title" or "Auction_Title")),
+        (not aucHistory) and self.auctionInfo or nil)
+    local y = g.auctionCardY
+    g.auctionCardX, g.auctionCardW = bx, bw
+    g.auctionCardH = math.max(CARD_TITLE_H + ROW * 3, workBottom - y)
+    local aucBottom = g.auctionCardY + g.auctionCardH
+    local aucRight = g.auctionCardX + g.auctionCardW - PAD
+    self.auctionEmptyButton:setVisible(false)     -- the paint shows it over an empty table
+    -- the browse table searches through the combined "item or seller" box (the market's own
+    -- shape); the record page has a search box of its own (an id, an account, an item)
+    local aucSearch, aucChip = self.auctionSearch, self.auctionSellerChip
+    aucSearch:setVisible(aucTable)
+    aucSearch.entry:setWidth(math.max(160, math.min(300, math.floor(bw * 0.28))))
+    aucSearch.entry:setHeight(self.auctionEntry.height)
+    aucChip:setVisible(aucTable and self.auctionSeller ~= nil)
+    if self.auctionSeller ~= nil then
+        local label = getText(T .. "Market_SellerChip", self.auctionSeller)
+        aucChip:setWidth(math.min(textWidth(label) + 22, math.max(60, math.floor(bw * 0.3))))
+        U.setButtonTitle(aucChip, label)
+    end
+    self.auctionEntry:setVisible(isAuction and aucHistory)
+    self.auctionEntry:setWidth(math.max(140, math.min(280, math.floor(bw * 0.26))))
+    self.auctionSortCombo:setVisible(aucTable)
+    self.auctionSortCombo:setWidth(comboWidth(self.auctionSortCombo, 140, math.floor(bw * 0.3)))
+    self.auctionCurCombo:setVisible(aucTable)
+    self.auctionCurCombo:setWidth(comboWidth(self.auctionCurCombo, 110, math.floor(bw * 0.25)))
+    self.auctionViewTabs:setVisible(aucTable)
+    y = y + CARD_TITLE_H + g.auctionPillH
+    local tools, right = {}, {}
+    if aucTable then
+        tools[1] = aucSearch.entry
+        if aucChip:getIsVisible() then tools[2] = aucChip end
+        tools[#tools + 1] = self.auctionCurCombo
+        tools[#tools + 1] = self.auctionSortCombo
+        right[1] = self.auctionViewTabs
+    elseif aucHistory then
+        tools[1] = self.auctionEntry
+    end
+    right[#right + 1] = self.auctionRefreshButton
+    right[#right + 1] = self.auctionCreateButton
+    -- the record page's own box has no caption over it
+    y = W.tradeBar(self.auctionTabs, tools, right, g.auctionCardX + PAD, y, aucRight, aucBand,
+        aucTable and capH or 0) + 6
+    if aucTable then aucSearch:anchorDrop(aucBottom - (aucSearch.entry.y + aucSearch.entry.height) - PAD) end
+    g.auctionNoteY = y
+    if aucHistory then y = y + noteRowH() + noteLineH() end   -- the record's state band
+    -- as on the market: the browse grid has no header row
+    g.aucGridOn = aucTable and G.on("auction")
+    g.auctionHeaderY = y
+    g.auctionListY = g.aucGridOn and y or (y + ROW)
+    -- The pager is placed *under the table*, the way the market page does it, instead of being
+    -- pinned to the card bottom and then overrun: a toolbar that wrapped (a large font, a long
+    -- locale, one control more) shortens the table, and the table never grows into the row the
+    -- pager owns. It keeps one operable row at the floor, and the pager stays inside the
+    -- workspace even when the card itself was measured taller than what is left.
+    local aucFooterH = aucTable and ROW or 0
+    local aucListH = math.max(ROW, aucBottom - g.auctionListY - PAD - aucFooterH)
+    aucListH = math.min(aucListH, math.max(ROW, workBottom - g.auctionListY - 2 - aucFooterH))
+    g.auctionFooterY = g.auctionListY + aucListH + 2
+
+    local aucListW = isAuction and W.dockList(g, g.auctionCardX + 1, g.auctionCardW - 2, y, aucBottom - PAD)
+        or g.auctionCardW - 2
+    local aCols = self.auctionList.cols
+    aCols.icon = PAD
+    aCols.name = PAD + ITEM_ICON + PAD
+    aCols.qtyR, aCols.sellerX, aCols.sellerW = nil, nil, nil   -- both live in the name block
+    aCols.actionW = math.max(textWidth(getText(T .. "Auction_Bid")), textWidth(getText(T .. "Auction_Own")),
+        textWidth(getText(T .. "Auction_Leading")), textWidth(getText(T .. "Auction_Outbid")),
+        textWidth(getText(T .. "Auction_Raise")),
+        textWidth(getText(T .. "Auction_Ended")), textWidth(getText(T .. "Auction_CancelTitle"))) + 22
+    aCols.actionX = math.max(aCols.name, aucListW - 12 - aCols.actionW - PAD)
+    -- the same shared strip the market table uses: three right-aligned columns between the name
+    -- block and the action chip, each with an arrow gutter of its own. The bid count and the
+    -- countdown are the soft ones here -- the row's record carries both in full -- while the
+    -- current bid keeps its own width (its coin names the currency).
+    local aSpecs = {
+        { key = "name", title = getText(T .. "Market_Col_Item") },
+        { key = "price", title = getText(T .. "Auction_Col_Bid"), extra = COIN_SMALL + 4,
+          sample = getText(T .. "Auction_StartsAt", "999,999"), right = true },
+        { key = "bids", title = getText(T .. "Auction_Col_Bids"), soft = true,
+          sample = getText(T .. "Auction_NoBids"), right = true },
+        { key = "ending", title = getText(T .. "Auction_Col_Ends"), right = true, soft = true,
+          sample = getText(T .. "Auction_Ends_In", getText(T .. "Time_DH", "99", "23")) },
+    }
+    if aucMine then
+        tableColumns(aSpecs, aCols.name, aCols.actionX - PAD, textWidth("mmmmmmmm"),
+            self.auctionSellRows, self.auctionBidRows)
+    else
+        tableColumns(aSpecs, aCols.name, aCols.actionX - PAD, textWidth("mmmmmmmm"), self.auctionRows)
+    end
+    self.auctionHeader:setColumns(aSpecs)
+    aCols.nameW = aSpecs[1].w
+    aCols.priceR, aCols.priceW = aSpecs[2].textR, aSpecs[2].textW
+    aCols.bidsR, aCols.bidsW = aSpecs[3].textR, aSpecs[3].textW
+    aCols.expiresR, aCols.expiresW = aSpecs[4].textR, aSpecs[4].textW
+
+    self.auctionHeader:setVisible(aucTable and not g.aucGridOn)
+    self.auctionHeader:setX(g.auctionCardX + 1); self.auctionHeader:setY(g.auctionHeaderY)
+    self.auctionHeader:setWidth(aucListW); self.auctionHeader:setHeight(ROW)
+    -- (the table height was measured with the pager above, so the two can never overlap)
+    self.auctionList:setVisible(aucTable)
+    self.auctionList:setX(g.auctionCardX + 1); self.auctionList:setY(g.auctionListY)
+    self.auctionList.ecChromeH = g.auctionListY - g.contentY + ROW
+    if self.auctionList.width ~= aucListW or self.auctionList.height ~= aucListH then
+        self.auctionList:resize(aucListW, aucListH)
+    end
+    G.fit(self, "auction", aucTable)
+    -- "my auctions": the selling half over the bidding half, one section title each, and under the
+    -- bids one muted line for the server's cap (it lists only the bids ending soonest)
+    g.aucSellLabelY = y
+    g.aucMineBottom = aucBottom - PAD
+    g.aucSellY = g.aucSellLabelY + ROW
+    g.aucSellH = math.max(ROW, math.floor((g.aucMineBottom - g.aucSellY - ROW * 2) / 2))
+    g.aucBidLabelY = g.aucSellY + g.aucSellH
+    g.aucBidY = g.aucBidLabelY + ROW
+    g.aucBidH = math.max(ROW, g.aucMineBottom - ROW - g.aucBidY)
+    g.aucBidNoteY = g.aucBidY + g.aucBidH
+    for _, spec in ipairs({ { self.auctionSellList, g.aucSellY, g.aucSellH },
+        { self.auctionBidList, g.aucBidY, g.aucBidH } }) do
+        spec[1]:setVisible(isAuction and aucMine)
+        spec[1]:setX(g.auctionCardX + 1); spec[1]:setY(spec[2])
+        spec[1].ecChromeH = spec[2] - g.contentY + PAD
+        if spec[1].width ~= aucListW or spec[1].height ~= spec[3] then spec[1]:resize(aucListW, spec[3]) end
+    end
+    -- the record page: the filter bar, the two-line list and the bar's own pager (the snapshot is
+    -- paged on the client, exactly like the market ring)
+    local ahist = self.auctionHistoryList
+    local ahY, ahH, showAuctionHistory = self.auctionHistoryBar:layoutViewport(g.auctionCardX + PAD, g.auctionHeaderY,
+        aucRight - (g.auctionCardW - 2 - aucListW), aucBottom - PAD, isAuction and aucHistory,
+        g.auctionCardY + math.max(0, (CARD_TITLE_H - CHIP_H) / 2), W.historyRowHeight())
+    ahist:setVisible(showAuctionHistory)
+    ahist:setX(g.auctionCardX + 1); ahist:setY(ahY)
+    ahist.ecChromeH = ahY - g.contentY + ROW
+    local ahCols = ahist.cols
+    local ahInner = aucListW - 12
+    local aKindW = 0
+    for _, k in ipairs(AUCTION_HISTORY_KINDS) do
+        aKindW = math.max(aKindW, textWidth(getTextOrNull(T .. "Market_Kind_" .. k) or k))
+    end
+    ahCols.kind = PAD
+    ahCols.name = ahCols.kind + aKindW + PAD
+    ahCols.status = math.max(ahCols.name, ahInner - textWidth(getText(T .. "Wallet_RolledBack")) - PAD)
+    ahCols.amountR = ahCols.status - PAD
+    ahCols.nameW = math.max(0, ahCols.amountR - textWidth("999,999,999") - PAD - ahCols.name)
+    if ahist.width ~= aucListW or ahist.height ~= ahH then ahist:resize(aucListW, ahH) end
+    g.aucHistoryFooterY = self.auctionHistoryBar.pagerY
+    local x = g.auctionCardX + PAD + textWidth(getText(T .. "Market_Page", "99", "99")) + PAD
+    for _, b in ipairs({ self.auctionPrevButton, self.auctionNextButton }) do
+        b:setVisible(aucTable)
+        b:setX(x); b:setY(g.auctionFooterY + math.floor((ROW - CHIP_H) / 2))
+        x = x + b.width + 6
+    end
+    if isAuction then
+        watch[#watch + 1] = { kind = "auction", list = self.auctionList }
+        watch[#watch + 1] = { kind = "auction", list = self.auctionSellList }
+        watch[#watch + 1] = { kind = "auction", list = self.auctionBidList }
+        watch[#watch + 1] = { kind = "history", list = ahist }
     end
 end
 
@@ -738,7 +889,6 @@ function L.layout(self)
     local toolBand = math.max(CHIP_H, self.shopEntry.height)
     local capH = fontH.small + 4
     local watch = {}
-    local x, y
     local isRewards = self.tab == "Rewards"
     -- ----- the wallet, and the work area every page reads: L.layoutWallet -----
     local workBottom, sheet, boxX, boxY, boxW, boxH = L.layoutWallet(self, open, watch)
@@ -751,186 +901,7 @@ function L.layout(self)
     C.PanelShopMail.layoutMail(self, workBottom, watch)
 
     self:layoutMarket(workBottom, chipBand, toolBand, capH, watch)
-
-    -- ----- auction: the mode tabs and actions, then search / sort over one full-workspace card --
-    -- Browsing is a sortable table with the server's pager under it; "my auctions" splits the card
-    -- into the two lists (what the player sells, what they bid on), and the record page swaps the
-    -- whole table for the two-line history list with its own filter bar. All three item tables
-    -- read one column set (they are the same width), so the numbers below are computed once.
-    local isAuction = self.tab == "Auction"
-    local aucMine = self.auctionMode == "mine"
-    local aucHistory = self.auctionMode == "history"
-    local aucTable = isAuction and not aucMine and not aucHistory
-    local aucBand = math.max(CHIP_H, self.auctionEntry.height)
-    self.auctionTabs:setVisible(isAuction)
-    self.auctionRefreshButton:setVisible(isAuction)
-    self.auctionCreateButton:setVisible(isAuction)
-    tradeTop(self, "auction", self.auctionTabs, { self.auctionRefreshButton, self.auctionCreateButton },
-        getText(T .. (aucHistory and "Auction_History_Title" or "Auction_Title")),
-        (not aucHistory) and self.auctionInfo or nil)
-    y = g.auctionCardY
-    g.auctionCardX, g.auctionCardW = bx, bw
-    g.auctionCardH = math.max(CARD_TITLE_H + ROW * 3, workBottom - y)
-    local aucBottom = g.auctionCardY + g.auctionCardH
-    local aucRight = g.auctionCardX + g.auctionCardW - PAD
-    self.auctionEmptyButton:setVisible(false)     -- the paint shows it over an empty table
-    -- the browse table searches through the combined "item or seller" box (the market's own
-    -- shape); the record page has a search box of its own (an id, an account, an item)
-    local aucSearch, aucChip = self.auctionSearch, self.auctionSellerChip
-    aucSearch:setVisible(aucTable)
-    aucSearch.entry:setWidth(math.max(160, math.min(300, math.floor(bw * 0.28))))
-    aucSearch.entry:setHeight(self.auctionEntry.height)
-    aucChip:setVisible(aucTable and self.auctionSeller ~= nil)
-    if self.auctionSeller ~= nil then
-        local label = getText(T .. "Market_SellerChip", self.auctionSeller)
-        aucChip:setWidth(math.min(textWidth(label) + 22, math.max(60, math.floor(bw * 0.3))))
-        U.setButtonTitle(aucChip, label)
-    end
-    self.auctionEntry:setVisible(isAuction and aucHistory)
-    self.auctionEntry:setWidth(math.max(140, math.min(280, math.floor(bw * 0.26))))
-    self.auctionSortCombo:setVisible(aucTable)
-    self.auctionSortCombo:setWidth(comboWidth(self.auctionSortCombo, 140, math.floor(bw * 0.3)))
-    self.auctionCurCombo:setVisible(aucTable)
-    self.auctionCurCombo:setWidth(comboWidth(self.auctionCurCombo, 110, math.floor(bw * 0.25)))
-    self.auctionViewTabs:setVisible(aucTable)
-    y = y + CARD_TITLE_H + g.auctionPillH
-    if aucHistory then y = y + noteRowH() + noteLineH() end   -- the record's state band
-    if aucTable then
-        local toolItems = { aucSearch.entry }
-        if aucChip:getIsVisible() then toolItems[2] = aucChip end
-        toolItems[#toolItems + 1] = self.auctionCurCombo
-        toolItems[#toolItems + 1] = self.auctionSortCombo
-        toolItems[#toolItems + 1] = self.auctionViewTabs
-        y = placeRow(toolItems, g.auctionCardX + PAD, y + capH, aucRight, aucBand, capH + 6) + 6
-        G.pinRight(aucSearch.entry, aucRight, self.auctionViewTabs)
-        aucSearch:anchorDrop(aucBottom - (aucSearch.entry.y + aucSearch.entry.height) - PAD)
-    elseif aucHistory then
-        y = placeRow({ self.auctionEntry }, g.auctionCardX + PAD, y, aucRight, aucBand, 6) + 6
-    end
-    -- as on the market: the browse grid has no header row
-    g.aucGridOn = aucTable and G.on("auction")
-    g.auctionHeaderY = y
-    g.auctionListY = g.aucGridOn and y or (y + ROW)
-    -- The pager is placed *under the table*, the way the market page does it, instead of being
-    -- pinned to the card bottom and then overrun: a toolbar that wrapped (a large font, a long
-    -- locale, one control more) shortens the table, and the table never grows into the row the
-    -- pager owns. It keeps one operable row at the floor, and the pager stays inside the
-    -- workspace even when the card itself was measured taller than what is left.
-    local aucFooterH = aucTable and ROW or 0
-    local aucListH = math.max(ROW, aucBottom - g.auctionListY - PAD - aucFooterH)
-    aucListH = math.min(aucListH, math.max(ROW, workBottom - g.auctionListY - 2 - aucFooterH))
-    g.auctionFooterY = g.auctionListY + aucListH + 2
-
-    local aucListW = g.auctionCardW - 2
-    local aCols = self.auctionList.cols
-    aCols.icon = PAD
-    aCols.name = PAD + ITEM_ICON + PAD
-    aCols.qtyR, aCols.sellerX, aCols.sellerW = nil, nil, nil   -- both live in the name block
-    aCols.actionW = math.max(textWidth(getText(T .. "Auction_Bid")), textWidth(getText(T .. "Auction_Own")),
-        textWidth(getText(T .. "Auction_Leading")), textWidth(getText(T .. "Auction_Outbid")),
-        textWidth(getText(T .. "Auction_Raise")),
-        textWidth(getText(T .. "Auction_Ended")), textWidth(getText(T .. "Auction_CancelTitle"))) + 22
-    aCols.actionX = math.max(aCols.name, aucListW - 12 - aCols.actionW - PAD)
-    -- the record button lives left of the action one on every auction row (browse and mine
-    -- alike): one column set, so the paint and the button can never disagree about where it is
-    aCols.histLabel = getText(T .. "Auction_History")
-    aCols.histW = textWidth(aCols.histLabel) + 22
-    aCols.histX = math.max(aCols.name, aCols.actionX - 6 - aCols.histW)
-    -- the same shared strip the market table uses: three right-aligned columns between the name
-    -- block and the record chip, each with an arrow gutter of its own. The bid count and the
-    -- countdown are the soft ones here -- the row's record window carries both in full -- while
-    -- the current bid keeps its own width.
-    local aSpecs = {
-        { key = "name", title = getText(T .. "Market_Col_Item") },
-        -- the currency each auction was fixed in: a mixed board quotes more than one
-        { key = "cur", title = getText(T .. "Market_Col_Currency"), sample = W.currencySample(),
-          right = true, sortable = false, soft = true },
-        { key = "price", title = getText(T .. "Auction_Col_Bid"), extra = COIN_SMALL + 4,
-          sample = getText(T .. "Auction_StartsAt", "999,999"), right = true },
-        { key = "bids", title = getText(T .. "Auction_Col_Bids"), soft = true,
-          sample = getText(T .. "Auction_NoBids"), right = true },
-        { key = "ending", title = getText(T .. "Auction_Col_Ends"), right = true, soft = true,
-          sample = getText(T .. "Auction_Ends_In", getText(T .. "Time_DH", "99", "23")) },
-    }
-    if aucMine then
-        tableColumns(aSpecs, aCols.name, aCols.histX - PAD, textWidth("mmmmmmmm"),
-            self.auctionSellRows, self.auctionBidRows)
-    else
-        tableColumns(aSpecs, aCols.name, aCols.histX - PAD, textWidth("mmmmmmmm"), self.auctionRows)
-    end
-    self.auctionHeader:setColumns(aSpecs)
-    aCols.nameW = aSpecs[1].w
-    -- by key: a tight strip drops the currency column (tableColumns)
-    aCols.curR, aCols.curW = nil, nil
-    for _, c in ipairs(aSpecs) do
-        if c.key == "cur" then aCols.curR, aCols.curW = c.textR, c.textW
-        elseif c.key == "price" then aCols.priceR, aCols.priceW = c.textR, c.textW
-        elseif c.key == "bids" then aCols.bidsR, aCols.bidsW = c.textR, c.textW
-        elseif c.key == "ending" then aCols.expiresR, aCols.expiresW = c.textR, c.textW end
-    end
-
-    self.auctionHeader:setVisible(aucTable and not g.aucGridOn)
-    self.auctionHeader:setX(g.auctionCardX + 1); self.auctionHeader:setY(g.auctionHeaderY)
-    self.auctionHeader:setWidth(aucListW); self.auctionHeader:setHeight(ROW)
-    -- (the table height was measured with the pager above, so the two can never overlap)
-    self.auctionList:setVisible(aucTable)
-    self.auctionList:setX(g.auctionCardX + 1); self.auctionList:setY(g.auctionListY)
-    self.auctionList.ecChromeH = g.auctionListY - g.contentY + ROW
-    if self.auctionList.width ~= aucListW or self.auctionList.height ~= aucListH then
-        self.auctionList:resize(aucListW, aucListH)
-    end
-    G.fit(self, "auction", aucTable)
-    -- "my auctions": the selling half over the bidding half, one section title each, and under the
-    -- bids one muted line for the server's cap (it lists only the bids ending soonest)
-    g.aucSellLabelY = g.auctionCardY + CARD_TITLE_H + g.auctionPillH
-    g.aucMineBottom = aucBottom - PAD
-    g.aucSellY = g.aucSellLabelY + ROW
-    g.aucSellH = math.max(ROW, math.floor((g.aucMineBottom - g.aucSellY - ROW * 2) / 2))
-    g.aucBidLabelY = g.aucSellY + g.aucSellH
-    g.aucBidY = g.aucBidLabelY + ROW
-    g.aucBidH = math.max(ROW, g.aucMineBottom - ROW - g.aucBidY)
-    g.aucBidNoteY = g.aucBidY + g.aucBidH
-    for _, spec in ipairs({ { self.auctionSellList, g.aucSellY, g.aucSellH },
-        { self.auctionBidList, g.aucBidY, g.aucBidH } }) do
-        spec[1]:setVisible(isAuction and aucMine)
-        spec[1]:setX(g.auctionCardX + 1); spec[1]:setY(spec[2])
-        spec[1].ecChromeH = spec[2] - g.contentY + PAD
-        if spec[1].width ~= aucListW or spec[1].height ~= spec[3] then spec[1]:resize(aucListW, spec[3]) end
-    end
-    -- the record page: the filter bar, the two-line list and the bar's own pager (the snapshot is
-    -- paged on the client, exactly like the market ring)
-    local ahist = self.auctionHistoryList
-    local ahY, ahH, showAuctionHistory = self.auctionHistoryBar:layoutViewport(g.auctionCardX + PAD, g.auctionHeaderY,
-        aucRight, aucBottom - PAD, isAuction and aucHistory, g.auctionCardY + math.max(0, (CARD_TITLE_H - CHIP_H) / 2),
-        W.historyRowHeight())
-    ahist:setVisible(showAuctionHistory)
-    ahist:setX(g.auctionCardX + 1); ahist:setY(ahY)
-    ahist.ecChromeH = ahY - g.contentY + ROW
-    local ahCols = ahist.cols
-    local ahInner = aucListW - 12
-    local aKindW = 0
-    for _, k in ipairs(AUCTION_HISTORY_KINDS) do
-        aKindW = math.max(aKindW, textWidth(getTextOrNull(T .. "Market_Kind_" .. k) or k))
-    end
-    ahCols.kind = PAD
-    ahCols.name = ahCols.kind + aKindW + PAD
-    ahCols.status = math.max(ahCols.name, ahInner - textWidth(getText(T .. "Wallet_RolledBack")) - PAD)
-    ahCols.amountR = ahCols.status - PAD
-    ahCols.nameW = math.max(0, ahCols.amountR - textWidth("999,999,999") - PAD - ahCols.name)
-    if ahist.width ~= aucListW or ahist.height ~= ahH then ahist:resize(aucListW, ahH) end
-    g.aucHistoryFooterY = self.auctionHistoryBar.pagerY
-    x = g.auctionCardX + PAD + textWidth(getText(T .. "Market_Page", "99", "99")) + PAD
-    for _, b in ipairs({ self.auctionPrevButton, self.auctionNextButton }) do
-        b:setVisible(aucTable)
-        b:setX(x); b:setY(g.auctionFooterY + math.floor((ROW - CHIP_H) / 2))
-        x = x + b.width + 6
-    end
-    if isAuction then
-        watch[#watch + 1] = { kind = "auction", list = self.auctionList }
-        watch[#watch + 1] = { kind = "auction", list = self.auctionSellList }
-        watch[#watch + 1] = { kind = "auction", list = self.auctionBidList }
-        watch[#watch + 1] = { kind = "history", list = ahist }
-    end
+    L.layoutAuction(self, workBottom, capH, watch)
 
     -- ----- the public board -----
     -- Its own module owns its controls, its geometry and its paint; the window only tells it
@@ -977,8 +948,8 @@ function L.layout(self)
         local ry, rh = g.walletNoteY, self.list.rowHeight
         if self.tab == "Shop" then ry, rh = g.shopNoteY, ROW
         elseif self.tab == "Market" and self.marketMode == "mine" then ry, rh = g.marketMineNoteY, ROW
-        elseif self.tab == "Market" then ry, rh = g.marketCardY + CARD_TITLE_H, ROW
-        elseif self.tab == "Auction" then ry, rh = g.auctionCardY + CARD_TITLE_H, ROW end
+        elseif self.tab == "Market" then ry, rh = g.marketNoteY, ROW
+        elseif self.tab == "Auction" then ry, rh = g.auctionNoteY, ROW end
         -- (the wallet's list card stops left of the record pane)
         retryB:setX((self.tab == "Wallet" and g.walletRight or right) - retryB.width)
         retryB:setY(ry + math.floor((rh - retryB.height) / 2))
@@ -1695,7 +1666,7 @@ function L.drawMarketHistory(self)
     local g = self.g
     local list = self.marketHistoryList
     card(self, g.marketCardX, g.marketCardY, g.marketCardW, g.marketCardH, getText(T .. "Market_History_Title"))
-    local x, y = g.marketCardX + PAD, g.marketCardY + CARD_TITLE_H
+    local x, y = g.marketCardX + PAD, g.marketNoteY
     local retryB = self.historyRetryButton
     local noteR = retryB:getIsVisible() and retryB.x - 6 or g.marketCardX + g.marketCardW - PAD
     local noteW = math.max(0, noteR - x)
@@ -1764,8 +1735,7 @@ function L.drawMarket(self)
     end
     if not snap then
         if empty:getIsVisible() then empty:setVisible(false) end
-        text(self, getText(T .. "Wallet_Loading"), g.marketCardX + PAD,
-            rowTextY(g.marketCardY + CARD_TITLE_H + g.marketPillH), "textMuted")
+        text(self, getText(T .. "Wallet_Loading"), g.marketCardX + PAD, rowTextY(g.marketHeaderY), "textMuted")
         return
     end
     if not mine then
@@ -1813,7 +1783,7 @@ function L.drawAuctionHistory(self)
     local list = self.auctionHistoryList
     card(self, g.auctionCardX, g.auctionCardY, g.auctionCardW, g.auctionCardH,
         getText(T .. "Auction_History_Title"))
-    local x, y = g.auctionCardX + PAD, g.auctionCardY + CARD_TITLE_H
+    local x, y = g.auctionCardX + PAD, g.auctionNoteY
     local ty = rowTextY(y)
     local retryB = self.historyRetryButton
     local noteR = retryB:getIsVisible() and retryB.x - 6 or g.auctionCardX + g.auctionCardW - PAD
@@ -1859,8 +1829,7 @@ function L.drawAuction(self)
     local empty = self.auctionEmptyButton
     if (mine and not C.myAuctions) or (not mine and not C.auction) then
         if empty:getIsVisible() then empty:setVisible(false) end
-        text(self, getText(T .. "Wallet_Loading"), g.auctionCardX + PAD,
-            rowTextY(g.auctionCardY + CARD_TITLE_H + g.auctionPillH), "textMuted")
+        text(self, getText(T .. "Wallet_Loading"), g.auctionCardX + PAD, rowTextY(g.auctionHeaderY), "textMuted")
         return
     end
     if mine then
@@ -1922,7 +1891,7 @@ function L.drawAuction(self)
     text(self, getText(T .. "Market_Page", tostring(self.auctionPage), tostring(info.pages)),
         g.auctionCardX + PAD, fy, "textMuted")
     textRight(self, getText(T .. "Auction_Total", tostring(info.total)),
-        g.auctionCardX + g.auctionCardW - PAD, fy, "textMuted")
+        self.auctionList.x + self.auctionList.width - PAD, fy, "textMuted")
 end
 
 function L.drawFooter(self)

@@ -175,8 +175,7 @@ end
 function M.layoutShop(self, workBottom, toolBand, capH, watch)
     local g = self.g
     local bx, bw = g.bodyX, g.bodyW
-    local right, listX, listW = bx + bw - PAD, bx + 1, bw - 2
-    local inner = listW - 12
+    local right, listX = bx + bw - PAD, bx + 1
     local isShop = self.tab == "Shop"
     local rules = self.rulesButton
     if isShop then
@@ -216,19 +215,22 @@ function M.layoutShop(self, workBottom, toolBand, capH, watch)
     g.shopHeaderY = y
     local listY = g.shopGridOn and y or (y + ROW)
     local listH = math.max(ROW * 2, workBottom - listY - PAD)
+    -- the record pane takes the right of the card from the table's top down; the toolbar above
+    -- it keeps the whole width
+    local listW = isShop and W.dockList(g, listX, bw - 2, y, workBottom - PAD) or bw - 2
+    local inner = listW - 12
     self.shopList:setVisible(isShop)
     self.shopList:setX(listX); self.shopList:setY(listY)
     self.shopList.ecChromeH = listY - g.contentY + PAD
     local sc = self.shopList.cols
     sc.icon = PAD
     sc.name = PAD + ITEM_ICON + PAD
-    sc.buyW = math.max(textWidth(getText(T .. "Shop_Buy")), textWidth(getText(T .. "Shop_SoldOutButton"))) + 22
+    -- one button per row: buy, or sell on a delisted buyback-only row (it fits "Sell 1,000,000",
+    -- so the columns never move when the faucet opens)
+    sc.buyW = math.max(textWidth(getText(T .. "Shop_Buy")) + 22, textWidth(getText(T .. "Shop_SoldOutButton")) + 22,
+        textWidth(getText(T .. "Shop_Sell", "1,000,000")) + 16)
     sc.buyX = math.max(sc.name, inner - sc.buyW - PAD)
-    -- the sell chip (only painted on buyback rows) sits left of the buy chip; its width fits
-    -- "Sell 1,000,000" so the columns never move when the faucet opens
-    sc.sellW = textWidth(getText(T .. "Shop_Sell", "1,000,000")) + 16
-    sc.sellX = math.max(sc.name, sc.buyX - 6 - sc.sellW)
-    sc.remainR = sc.sellX - PAD
+    sc.remainR = sc.buyX - PAD
     -- the column holds the widest thing it ever paints: its header, a count, or "unlimited"
     sc.priceR = math.max(sc.name + PAD, sc.remainR - PAD
         - math.max(textWidth(getText(T .. "Shop_Col_Remaining")), textWidth("99,999"),
@@ -252,8 +254,7 @@ end
 function M.layoutMail(self, workBottom, watch)
     local g = self.g
     local bx, bw = g.bodyX, g.bodyW
-    local right, listX, listW = bx + bw - PAD, bx + 1, bw - 2
-    local inner = listW - 12
+    local right, listX = bx + bw - PAD, bx + 1
     local isMail = self.tab == "Mail"
     local claimB = self.mailClaimAllButton
     claimB:setVisible(isMail)
@@ -276,6 +277,8 @@ function M.layoutMail(self, workBottom, watch)
     local listY = g.contentY + g.mailHeadH + 4
     g.mailListY = listY
     local listH = math.max(ROW * 2, workBottom - listY - PAD)
+    local listW = isMail and W.dockList(g, listX, bw - 2, listY, workBottom - PAD) or bw - 2
+    local inner = listW - 12
     self.mailList:setVisible(isMail)
     self.mailList:setX(listX); self.mailList:setY(listY)
     self.mailList.ecChromeH = listY - g.contentY + PAD

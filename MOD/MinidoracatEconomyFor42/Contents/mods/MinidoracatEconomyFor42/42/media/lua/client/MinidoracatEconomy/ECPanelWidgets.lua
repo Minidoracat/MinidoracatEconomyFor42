@@ -902,8 +902,9 @@ local function shopRow(it, currency, buyback)
 end
 
 -- Shop row: icon + name (and the "buyback only" tag) over "N per lot", the unit price, what the
--- cap has left, and the real action buttons of the row (buy -- "sold out" and shut once the share
--- is spent -- and sell on a buyback sku; a delisted row has no buy button at all). The row body
+-- cap has left, and the row's one action button: buy ("sold out" and shut once the share is
+-- spent), or sell on a delisted buyback-only row; a listed buyback sku sells from its record card
+-- (UI redesign 2026-12-11: one button per row). The row body
 -- itself only selects and reads: ECRowActions owns those buttons, so a press is a press and never
 -- a hit-tested area of the row. Column edges come from Panel:layout (list.cols) and
 -- `list.buyDisabled` closes both buttons while the write gate is shut (frozen account, no
@@ -941,13 +942,12 @@ function ShopCell:render()
     textRight(self, e.remainText, cols.remainR, ty, litToken(lit, e.remainToken))
     local chipY, chipH = math.floor((h - CHIP_H) / 2), CHIP_H
     R.begin(self)
-    if e.buyback then
-        R.put(self, "sell", e.sellLabel, cols.sellX, chipY, cols.sellW, chipH,
-            e.buybackOpen == true and self.list.buyDisabled ~= true and e.buybackRemaining ~= 0)
-    end
     if not e.delisted then
         R.put(self, "buy", e.buyLabel, cols.buyX, chipY, cols.buyW, chipH,
             self.list.buyDisabled ~= true and not e.soldOut and e.hasQuote)
+    elseif e.buyback then
+        R.put(self, "sell", e.sellLabel, cols.buyX, chipY, cols.buyW, chipH,
+            e.buybackOpen == true and self.list.buyDisabled ~= true and e.buybackRemaining ~= 0)
     end
     R.finish(self)
 end
@@ -1065,8 +1065,8 @@ end
 -- button at once (frozen, no terminal in reach, a write in flight); a row that offers nothing
 -- (an own listing on the browse page, an auction that ended) paints its state as plain text.
 -- The auction tables share the cell: their `cols` drops the qty/seller columns (both live in
--- the name block), adds the bid-count one and adds the record button, so every column here is
--- painted only when the owning table asked for it.
+-- the name block) and adds the bid-count one, so every column here is painted only when the
+-- owning table asked for it. An auction's record is a button on its card, not on the row.
 local ListingCell = ISPanel:derive("MinidoracatEconomyListingCell")
 
 function ListingCell:render()
@@ -1101,27 +1101,20 @@ function ListingCell:render()
     local priceText = fitText(e.priceText, cols.priceW)
     textRight(self, priceText, cols.priceR, ty, "accent")
     local coinX = cols.priceR - textWidth(priceText) - COIN_SMALL - 4
-    if coinX > rightOfName then
+    if e.currency == nil then
+        -- a record that carries no currency says "unknown" where the coin goes, instead of being
+        -- read as the default one (the coin names every other row's currency)
+        local curR = cols.priceR - textWidth(priceText) - 4
+        if curR - textWidth(e.currencyText) > rightOfName then textRight(self, e.currencyText, curR, ty, "warn") end
+    elseif coinX > rightOfName then
         drawCoin(self, e.currency, coinX, math.floor((h - COIN_SMALL) / 2), COIN_SMALL)
-    end
-    -- The currency of this very record, spelled out next to the coin: an icon alone cannot say
-    -- which currency a mixed page is quoting, and a record that carries none says "unknown"
-    -- instead of being read as the default one.
-    if cols.curR then
-        textRight(self, fitText(e.currencyText, cols.curW), cols.curR, ty,
-            e.currency and litToken(lit, "textMuted") or "warn")
     end
     if cols.bidsR then
         textRight(self, fitText(e.bidsText, cols.bidsW), cols.bidsR, ty, litToken(lit, e.bidsToken or "textFaint"))
     end
     textRight(self, fitText(e.expiresText, cols.expiresW), cols.expiresR, ty, litToken(lit, e.expiresToken or "textFaint"))
-    -- The record button of the auction tables, left of the action one: it opens this auction's
-    -- own timeline. A record is a read, so the write gate (list.actionDisabled) never closes it.
     local chipY = math.floor((h - CHIP_H) / 2)
     R.begin(self)
-    if cols.histX then
-        R.put(self, "history", cols.histLabel, cols.histX, chipY, cols.histW, CHIP_H, true)
-    end
     if e.actionId ~= nil then
         -- withdrawing a listing or an auction looks the same here as on its detail card
         local danger = e.actionId == "cancel" or e.actionId == "acancel"
@@ -1496,6 +1489,31 @@ local function placeRow(items, x, y, right, band, gap)
         cx = cx + el.width + 6
     end
     return cy + band
+end
+
+-- A list page's toolbar inside its card, from y (UI redesign 2026-12-11): the mode tabs, then
+-- `tools` (the search box and its drop-downs, each under a caption capH tall; may be empty), and
+-- `right` (view tabs, refresh, the primary action) at the right end. One row when it all fits,
+-- the first tool taking the room left over; else two fixed rows -- the tabs with `right` on top,
+-- the tools under them (wrapping only past that) -- so a long language never scatters the
+-- controls. Returns the y under the bar.
+function W.tradeBar(tabs, tools, right, x, y, rightX, band, capH)
+    local rw, tw = 0, 0
+    for i = 1, #right do rw = rw + right[i].width + 6 end
+    for i = 1, #tools do tw = tw + tools[i].width + 6 end
+    local spare = rightX - x - tabs.width - 12 - tw - rw
+    local rowY = (spare >= 0 and #tools > 0) and y + capH or y
+    tabs:setX(x); tabs:setY(rowY + math.floor((band - tabs.height) / 2))
+    local ax = rightX - rw + 6
+    for i = 1, #right do
+        local b = right[i]
+        b:setX(ax); b:setY(rowY + math.floor((band - b.height) / 2))
+        ax = ax + b.width + 6
+    end
+    if #tools == 0 then return rowY + band end
+    if spare < 0 then return placeRow(tools, x, rowY + band + 6 + capH, rightX, band, capH + 6) end
+    tools[1]:setWidth(tools[1].width + spare)
+    return placeRow(tools, x + tabs.width + 12, rowY, rightX - rw - 6, band, capH + 6)
 end
 
 -- Native combo box, skinned with the mod's own tokens: a category or sort set is a short list of

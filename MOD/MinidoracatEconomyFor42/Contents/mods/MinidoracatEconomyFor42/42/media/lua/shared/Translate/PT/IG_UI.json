@@ -3266,8 +3266,6 @@
   "IGUI_MinidoracatEconomy_Card_DescItem": "%1 x%2 · %3",
   "IGUI_MinidoracatEconomy_Card_ItemQty": "%1 ×%2",
   "IGUI_MinidoracatEconomy_Card_KindItem": "%1 %2",
-  "IGUI_MinidoracatEconomy_Card_BoughtFrom": "comprado de %1",
-  "IGUI_MinidoracatEconomy_Card_SoldTo": "vendido para %1",
   "IGUI_MinidoracatEconomy_Card_Buyer": "Comprador %1",
   "IGUI_MinidoracatEconomy_Card_BalanceAfter": "Saldo depois",
   "IGUI_MinidoracatEconomy_Card_PerLot": "%1 / unidade",

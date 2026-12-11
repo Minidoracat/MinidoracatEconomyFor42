@@ -184,15 +184,19 @@ function Cell:render()
     local x = cols.actionR
     local acts = e.actions
     if acts then
-        -- each action has its own gate (Page:sync): a frozen account may still cancel and ignore
+        -- each action has its own gate (Page:sync): a frozen account may still cancel and ignore.
+        -- One button per row (UI redesign 2026-12-11): asking more and ignoring an asking price
+        -- live on the record card only (cardOf lists every action of the row).
         local open = self.list.actionOpen
         for i = #acts, 1, -1 do
             local id = acts[i]
-            local w = cols.actW[id]
-            x = x - w
-            R.put(self, id, cols.actLabel[id], x, chipY, w, CHIP_H,
-                open ~= nil and open[id] == true and not (id == "raise" and e.raiseOff), id == "cancel" and "danger" or nil)
-            x = x - 6
+            if id ~= "offer" and id ~= "dismiss" then
+                local w = cols.actW[id]
+                x = x - w
+                R.put(self, id, cols.actLabel[id], x, chipY, w, CHIP_H,
+                    open ~= nil and open[id] == true and not (id == "raise" and e.raiseOff), id == "cancel" and "danger" or nil)
+                x = x - 6
+            end
         end
     elseif e.pill then
         linePill(self, x - textWidth(e.pill) - 12, ty - 1, e.pill, "textMuted")
@@ -214,6 +218,7 @@ end
 local function newList(panel, page, cell, height)
     local list = U.newTable(cell, height)
     list.onSelect = function(_, row) page:openDetail(row) end
+    Detail.follow(list)   -- in pane mode the record walks with the arrow keys
     list.onRowAction = function(_, row, id) page:onRowAction(row, id) end
     panel:addChild(list)
     return list
@@ -237,6 +242,7 @@ function M.create(panel)
     p.mineList.cols = p.list.cols         -- one width, one column set
     p.histList = U.newTable(W.HistoryCell, W.historyRowHeight())
     p.histList.onSelect = function(_, row) p:openDetail(row) end
+    Detail.follow(p.histList)
     panel:addChild(p.histList)
     p.histBar = U.framework.FilterBar.new({
         parent = panel, target = panel, theme = U.theme, height = math.max(CHIP_H, fontH.small + 8),
@@ -949,31 +955,19 @@ function Page:modeError()
     return self.histError, self.histSnap
 end
 
--- The whole page inside the workspace the window handed over: the mode tabs with the refresh and
--- create buttons at their right, then one card. Under its title (the two rates as pills, the
--- rules chip at the right) one state line: a refused read, the first read, or why the page's
--- buttons are shut (away from a terminal, frozen, no order slot left).
+-- The whole page inside the workspace the window handed over: one card. Under its title (the two
+-- rates as pills, the rules chip at the right) the toolbar -- the mode tabs, the browse tools,
+-- refresh and create at the right end (W.tradeBar, the market's shape) -- then one state line: a
+-- refused read, the first read, or why the page's buttons are shut (away from a terminal,
+-- frozen, no order slot left).
 function Page:layout(x, y, w, h)
     local g = {}
     self.g = g
     local open = self.panel:pageVisible("Wanted")
     local right = x + w - PAD
-    local tabs = self.tabs
-    local barH = math.max(tabs.height, CHIP_H)
-    tabs:setX(x); tabs:setY(y)
-    local actions = { self.refreshButton, self.createButton }
-    local ax = x + w + 6
-    for i = 1, #actions do ax = ax - actions[i].width - 6 end
-    local ty = y
-    if ax < x + tabs.width + PAD then ty = y + barH + 6 end
-    for i = 1, #actions do
-        local b = actions[i]
-        b:setX(ax); b:setY(ty + math.floor((barH - b.height) / 2))
-        ax = ax + b.width + 6
-    end
-    local cardY = ty + barH + PAD
+    local cardY = y
     g.cardX, g.cardY, g.cardW = x, cardY, w
-    g.cardH = math.max(CARD_TITLE_H + ROW * 3, y + h - cardY)
+    g.cardH = math.max(CARD_TITLE_H + ROW * 3, h)
     local bottom = cardY + g.cardH
     g.title = tr(self.mode == "history" and "Wanted_HistoryTitle" or "Wanted_Title")
     g.pillX = x + PAD + textWidth(g.title, UIFont.Medium) + PAD
@@ -992,6 +986,22 @@ function Page:layout(x, y, w, h)
             top = top + CHIP_H + 8
         end
     end
+    local browse, mine, history = self.mode == "browse", self.mode == "mine", self.mode == "history"
+    -- the toolbar; the browse tools (keyword and category) each under its caption
+    local capH = fontH.small + 4
+    local search, cat = self.search, self.catCombo
+    search:setVisible(open and browse)
+    cat:setVisible(open and browse)
+    local tools = {}
+    if browse then
+        if open then self:fillCategories() end   -- the item universe is scanned only for a page on screen
+        search:setWidth(math.max(160, math.min(300, math.floor(w * 0.3))))
+        search:setHeight(cat.height)
+        cat:setWidth(W.comboWidth(cat, 140, math.floor(w * 0.3)))
+        tools = { search, cat }
+    end
+    top = W.tradeBar(self.tabs, tools, { self.refreshButton, self.createButton }, x + PAD, top, right,
+        math.max(CHIP_H, search.height, cat.height), capH) + 6
     -- the state line: what failed, what is loading, or why the buttons are shut
     local err, snap = self:modeError()
     g.noteY = top
@@ -1014,23 +1024,14 @@ function Page:layout(x, y, w, h)
     retry:setX(right - retry.width)
     retry:setY(top + math.floor((ROW - retry.height) / 2))
     if g.note then top = top + ROW end
-    local browse, mine, history = self.mode == "browse", self.mode == "mine", self.mode == "history"
-    -- the browse tools: keyword and category, each under its caption
-    local capH = fontH.small + 4
-    local search, cat = self.search, self.catCombo
-    search:setVisible(open and browse)
-    cat:setVisible(open and browse)
+    -- the record pane takes the right of the card from the lists' top down (every mode); the
+    -- toolbar and the state line above it keep the whole width
+    local listW = open and W.dockList(self.panel.g, x + 1, w - 2, top, bottom - PAD) or w - 2
     if browse then
-        if open then self:fillCategories() end   -- the item universe is scanned only for a page on screen
-        search:setWidth(math.max(160, math.min(300, math.floor(w * 0.3))))
-        search:setHeight(cat.height)
-        cat:setWidth(W.comboWidth(cat, 140, math.floor(w * 0.3)))
-        top = W.placeRow({ search, cat }, x + PAD, top + capH, right, math.max(search.height, cat.height), capH + 6) + 6
         g.headerY = top
         top = top + ROW
     end
     -- the two tables share one column set
-    local listW = w - 2
     local footer = browse and ROW or 0
     local listH = math.max(ROW * 2, bottom - top - PAD - footer)
     U.placeList(self.list, open and browse, x + 1, top, listW, listH)
@@ -1046,7 +1047,7 @@ function Page:layout(x, y, w, h)
     end
     -- history: the market history's own filter bar and two-line rows
     local hist = self.histList
-    local hy, hh, shown = self.histBar:layoutViewport(x + PAD, top, right, bottom - PAD, open and history,
+    local hy, hh, shown = self.histBar:layoutViewport(x + PAD, top, right - (w - 2 - listW), bottom - PAD, open and history,
         cardY + math.max(0, (CARD_TITLE_H - CHIP_H) / 2), W.historyRowHeight())
     U.placeList(hist, shown and self.histSnap ~= nil, x + 1, hy, listW, hh)
     hist.ecChromeH = hy - y + ROW
@@ -1065,7 +1066,7 @@ function Page:columns(listW)
         cols.actW[id] = textWidth(cols.actLabel[id]) + 22
     end
     local a = cols.actW
-    cols.actionsW = math.max(a.fill + 6 + a.offer, a.cancel, a.raise + 6 + a.dismiss, textWidth(tr("Wanted_Own")) + 12)
+    cols.actionsW = math.max(a.fill, a.cancel, a.raise, textWidth(tr("Wanted_Own")) + 12)
     cols.actionR = listW - 12 - PAD
     local left = cols.actionR - cols.actionsW - PAD
     cols.expW = math.max(textWidth(tr("Time_DH", "99", "23")), textWidth(tr("Wanted_Col_Left")))
@@ -1168,7 +1169,7 @@ function Page:draw(owner)
         local fy = g.footerY + math.floor((ROW - fontH.small) / 2)
         text(owner, tr("Market_Page", tostring(self.pageNo), tostring(math.max(1, int(snap.pages)))),
             g.cardX + PAD, fy, "textMuted")
-        textRight(owner, tr("Wanted_Total", tostring(int(snap.total))), g.cardX + g.cardW - PAD, fy, "textMuted")
+        textRight(owner, tr("Wanted_Total", tostring(int(snap.total))), list.x + list.width - PAD, fy, "textMuted")
     end
     if #list:getItems() > 0 then
         if self.emptyButton:getIsVisible() then self.emptyButton:setVisible(false) end

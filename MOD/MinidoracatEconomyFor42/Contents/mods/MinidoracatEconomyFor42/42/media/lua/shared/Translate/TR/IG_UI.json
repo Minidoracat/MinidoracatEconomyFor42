@@ -3266,8 +3266,6 @@
   "IGUI_MinidoracatEconomy_Card_DescItem": "%1 x%2 · %3",
   "IGUI_MinidoracatEconomy_Card_ItemQty": "%1 ×%2",
   "IGUI_MinidoracatEconomy_Card_KindItem": "%1 %2",
-  "IGUI_MinidoracatEconomy_Card_BoughtFrom": "%1 kişisinden alındı",
-  "IGUI_MinidoracatEconomy_Card_SoldTo": "%1 kişisine satıldı",
   "IGUI_MinidoracatEconomy_Card_Buyer": "Alıcı %1",
   "IGUI_MinidoracatEconomy_Card_BalanceAfter": "Sonraki bakiye",
   "IGUI_MinidoracatEconomy_Card_PerLot": "%1 / birim",

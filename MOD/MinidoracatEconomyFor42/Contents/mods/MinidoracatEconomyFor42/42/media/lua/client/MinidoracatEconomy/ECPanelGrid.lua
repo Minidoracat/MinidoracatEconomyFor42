@@ -299,7 +299,11 @@ function G.pick(grid, strip, col, open)
     grid:setSelectedIndex(strip)
     src:setSelectedIndex(i)
     grid.ecSel = i
-    if open and src.onSelect then src.onSelect(src, row, i) end
+    if open and src.onSelect then
+        src.onSelect(src, row, i)
+    elseif not open and src.onHighlight then
+        src.onHighlight(src, row, i)   -- a docked record walks with the arrows (Detail.follow)
+    end
 end
 
 function G.prerender(grid)
