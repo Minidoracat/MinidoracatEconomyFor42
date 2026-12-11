@@ -325,7 +325,10 @@ function L.layoutMarket(self, workBottom, chipBand, toolBand, capH, watch)
     g.marketHeaderY = y
     local mktListY = g.marketGridOn and y or (y + ROW)
     local mktFooterH = mineMode and 0 or ROW
-    local mktListW = g.marketCardW - 2
+    -- the record pane takes the right of the card from the table's top down (all three modes);
+    -- the search row above it keeps the card's whole width
+    local mktListW = isMarket and W.dockList(g, g.marketCardX + 1, g.marketCardW - 2, g.marketHeaderY, mktBottom - PAD)
+        or g.marketCardW - 2
     local mktListH = math.max(ROW, mktBottom - mktListY - PAD - mktFooterH)
     self.marketList:setVisible(isMarket and not historyMode)
     self.marketList:setX(g.marketCardX + 1); self.marketList:setY(mktListY)
@@ -398,7 +401,8 @@ function L.layoutMarket(self, workBottom, chipBand, toolBand, capH, watch)
     -- column (kind, item, amount, status) and the bar's own pager under the table
     local hist = self.marketHistoryList
     local histY, histH, showHistory = self.historyBar:layoutViewport(g.marketCardX + PAD, g.marketHeaderY,
-        mktRight, mktBottom - PAD, isMarket and historyMode, g.marketCardY + math.max(0, (CARD_TITLE_H - CHIP_H) / 2),
+        mktRight - (g.marketCardW - 2 - mktListW), mktBottom - PAD, isMarket and historyMode,
+        g.marketCardY + math.max(0, (CARD_TITLE_H - CHIP_H) / 2),
         W.historyRowHeight())
     hist:setVisible(showHistory)
     hist:setX(g.marketCardX + 1); hist:setY(histY)
@@ -484,6 +488,8 @@ function L.layout(self)
     g.navW = nav:widthFor(w)
     g.bodyX = g.navX + g.navW + PAD
     g.bodyW = math.max(200, w - g.bodyX - PAD)
+    -- the record pane's width for this window (0: none); a page that has one calls W.dockList
+    g.paneW = open and C.DetailWindow.paneWidth(g.bodyW, g.contentH) or 0
     self.g = g
 
     -- ----- the location row's one button -----
@@ -906,6 +912,9 @@ function L.layout(self)
         end
     end
     self.detailWatch = watch
+    -- the pane goes where the page put it, or away (and a record it held floats on); a collapsed
+    -- window keeps it as it was, so folding the window does not pop the record out
+    if open then C.DetailWindow.place(self.detailPane, g.paneX, g.paneY, g.paneOn and g.paneW or nil, g.paneH) end
     self:syncDetail()
     box:setX(boxX); box:setY(boxY)
     if box.width ~= boxW then box:setWidth(boxW) end
@@ -1645,7 +1654,7 @@ function L.drawMarket(self)
     text(self, getText(T .. "Market_Page", tostring(self.marketPage), tostring(info.pages)),
         g.marketCardX + PAD, fy, "textMuted")
     textRight(self, getText(T .. "Market_Total", tostring(info.total)),
-        g.marketCardX + g.marketCardW - PAD, fy, "textMuted")
+        self.marketList.x + self.marketList.width - PAD, fy, "textMuted")
 end
 
 -- Record page: one card, the state band and the client-paged ring. The band is the page's state

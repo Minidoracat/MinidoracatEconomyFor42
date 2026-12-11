@@ -25,6 +25,25 @@
 --                                   key is named -- showing that key.
 --   D.text(owner)                   the copy value on screen right now, for the owner only.
 --
+-- Two views, one record. A big window may give its list pages a column on the right (the "pane",
+-- UI redesign 2026-12-11): the record is drawn there instead of in the floating window, and the
+-- calls above do not change -- D.open walks the owner up to its top-level window and uses that
+-- window's pane when the page on screen has placed it, the floating window otherwise. D.window
+-- is whichever view holds the record (D.float is the floating window). A window that grows past
+-- or shrinks under the threshold carries the record over to the other view as it is (key, card,
+-- technical-info toggle, scroll) and never tells the owner it closed.
+-- shortcut: one record per session in either view, not one per window; per-window records only
+--   if two windows must show a record each at once (only D's internals change then).
+--   D.newPane(host)                 builds the host's pane (hidden), host.detailPane
+--   D.paneWidth(bodyW, bodyH, admin?)  the pane's width for a page this big, 0 when too small
+--   D.place(pane, x, y, w, h)       every host layout pass: w == nil means no pane on this page
+--   D.docked(el)                    is el's window in pane mode right now
+--   D.follow(list)                  in pane mode the arrow keys walk the record with the pick
+--   D.targets(pane, out)            the pane's controls into the host's focus ring
+--   D.paintSlot(pane)               the host's prerender: the empty pane's frame and hint
+-- The pane is a child of its host: no title bar, no close glyph, no keyboard root of its own (the
+-- focus stays on the list, Escape is the host's), visible only while it holds a record.
+--
 -- The detail card (contract: .omc/plans/econ-detail-report-1005/impl-contract.md section 1). Every
 -- field is optional and a missing block is not drawn; card == nil shows `value` as paragraphs:
 --   source, sourceIcon        title bar: small muted label, framework Icons key left of it
@@ -110,6 +129,10 @@ local GAP = 8
 -- An ISLayoutManager name of its own: this window keeps a position independent of the two big
 -- windows, and keeps it across a close and a reopen.
 local LAYOUT_NAME = "MinidoracatEconomyDetailWindow"
+-- Pane mode only while the list beside it keeps this much width, and the column this much height
+-- (px at FONT_REF, scaled with the font); the admin pages are denser, so their list wants more.
+-- ponytail: calibration knobs, tuned on the four-language screenshots.
+local DOCK_LIST_MIN, DOCK_LIST_MIN_ADMIN, DOCK_MIN_H = 600, 760, 360
 local ICON_BOX, METER_H, ROW_COIN, CHEVRON = 44, 8, 16, 12
 local DIVIDER = { r = 1, g = 1, b = 1, a = 0.08 }
 local EMPTY = {}
@@ -686,9 +709,38 @@ end
 -- ---------- the window ----------
 
 local Win = ISCollapsableWindow:derive("MinidoracatEconomyDetailWindow")
+-- the docked view of the same record (see the header); its card methods are Win's own
+local Pane = ISPanel:derive("MinidoracatEconomyDetailPane")
+-- the view holding the record (or the one that held it last)
+local current
 
 function Win:titleBarHeight()
     return math.max(26, fontH.medium + 8)
+end
+
+-- body, copy chip, technical-info toggle and the button pool: the same parts in both views
+local function buildParts(view)
+    local body = ISPanel.new(Body, 0, 0, 10, 10)
+    body.background = false
+    body.scrollOffset = 0
+    body:initialise()
+    view:addChild(body)
+    view.body = body
+
+    local ch = chipH()
+    local copy = tr("Detail_Copy")
+    view.copyButton = Button.create(0, 0, textWidth(copy) + 24, ch, copy, view, Win.onCopyAll, "chip")
+    view:addChild(view.copyButton)
+
+    local toggle = ISButton:new(0, 0, 10, ch, "", view, Win.onTechToggle)
+    setmetatable(toggle, Toggle)
+    toggle.label = tr("Detail_Tech")
+    toggle:initialise()
+    view:addChild(toggle)
+    view.techToggle = toggle
+
+    view.actionButtons = {}
+    view.kbList = {}
 end
 
 function Win:createChildren()
@@ -708,39 +760,23 @@ function Win:createChildren()
     end
     self.closeButton.fullTitle = tr("Detail_Close")
     self.closeButton.tooltip = self.closeButton.fullTitle
-
-    local body = ISPanel.new(Body, 0, 0, 10, 10)
-    body.background = false
-    body.scrollOffset = 0
-    body:initialise()
-    self:addChild(body)
-    self.body = body
-
-    local ch = chipH()
-    local copy = tr("Detail_Copy")
-    self.copyButton = Button.create(0, 0, textWidth(copy) + 24, ch, copy, self, Win.onCopyAll, "chip")
-    self:addChild(self.copyButton)
-
-    local toggle = ISButton:new(0, 0, 10, ch, "", self, Win.onTechToggle)
-    setmetatable(toggle, Toggle)
-    toggle.label = tr("Detail_Tech")
-    toggle:initialise()
-    self:addChild(toggle)
-    self.techToggle = toggle
-
-    self.actionButtons = {}
-    self.kbList = {}
+    self.closeDesc = { kind = "button", control = self.closeButton, label = self.closeButton.fullTitle }
+    buildParts(self)
 end
 
 -- ----- content -----
+
+local function clearRecord(win)
+    win.detailOwner, win.detailKey, win.onDetailClose = nil, nil, nil
+    win.rawText, win.detailTitle, win.copyNote, win.card = nil, nil, nil, nil
+    for _, b in ipairs(win.actionButtons or EMPTY) do b.cardAction = nil end
+end
 
 local function closeNow(win)
     if win == nil or win.closing == true then return end
     local owner, callback = win.detailOwner, win.onDetailClose
     win.closing = true
-    win.detailOwner, win.detailKey, win.onDetailClose = nil, nil, nil
-    win.rawText, win.detailTitle, win.copyNote, win.card = nil, nil, nil, nil
-    for _, b in ipairs(win.actionButtons or EMPTY) do b.cardAction = nil end
+    clearRecord(win)
     if win:getIsVisible() then win:setVisible(false) end
     win.closing = false
     -- the owner is told after the window is already closed, so a callback that asks D.isOpen
@@ -995,21 +1031,63 @@ function Win:buildTargets(n)
     -- over it presses the copy chip, so there is one copy path.
     list[#list + 1] = { kind = "scroll", control = self.body, label = label, focusable = false,
         copyAll = self.copyButton }
-    list[#list + 1] = { kind = "button", control = self.closeButton, label = self.closeButton.fullTitle }
+    if self.closeDesc then list[#list + 1] = self.closeDesc end
     self.kbList = list
 end
 
-function Win:layoutTitle(width, th)
+-- x0: where the source icon starts (the window's close glyph sits left of it; the pane has none)
+function Win:layoutTitle(width, th, x0)
     local card = self.card
     local Icons = iconsLib()
     local source = card ~= nil and not blank(card.source) and tostring(card.source) or (self.detailTitle or tr("Detail_Title"))
     local size = math.min(16, fontH.small)
     local icon = card ~= nil and Icons ~= nil and Icons.get(card.sourceIcon) ~= nil and card.sourceIcon or nil
     self.titleIcon, self.titleIconSize = icon, size
-    self.titleIconX, self.titleIconY = th + 2, math.floor((th - size) / 2)
-    self.titleX = th + 2 + (icon ~= nil and size + 6 or 0)
+    self.titleIconX, self.titleIconY = x0, math.floor((th - size) / 2)
+    self.titleX = x0 + (icon ~= nil and size + 6 or 0)
     self.titleY = math.floor((th - fontH.small) / 2)
     self.titleShown = fitText(source, math.max(0, width - self.titleX - PAD))
+end
+
+-- The scrolling body at `top`, bodyH tall, and the fixed bottom right under it; then the focus
+-- list. The same placement in both views.
+local function placeCard(view, top, width, bodyH, n)
+    local body = view.body
+    body:setX(0)
+    body:setY(top)
+    body:setWidth(width)
+    body:setHeight(bodyH)
+    body:setVisible(bodyH > 0)
+    body:setScrollOffset(body.scrollOffset or 0)
+    local footerY = top + bodyH
+    view.footerY = footerY
+    for i = 1, n do
+        local b = view.actionButtons[i]
+        b:setX(PAD + b.relX)
+        b:setY(footerY + b.relY)
+    end
+    for _, b in ipairs({ view.techToggle, view.copyButton }) do
+        b:setX(PAD + b.relX)
+        b:setY(footerY + b.relY)
+    end
+    view:buildTargets(n)
+end
+
+-- The title row, the footer's dividers and texts, and the per-frame enabled state of a card
+-- button that asks a function. Both views' prerender.
+local function paintCard(view, h)
+    if view.titleIcon ~= nil then
+        local Icons = iconsLib()
+        if Icons ~= nil then
+            Icons.draw(view, view.titleIcon, view.titleIconX, view.titleIconY, view.titleIconSize, color("textMuted"), 1)
+        end
+    end
+    if view.titleShown ~= nil then text(view, view.titleShown, view.titleX, view.titleY, "textMuted") end
+    paintOps(view, view.footerOps, view.footerY or 0, 0, h)
+    for _, b in ipairs(view.actionButtons) do
+        local a = b.cardAction
+        if a ~= nil and type(a.enabled) == "function" then b:setEnable(actionEnabled(a)) end
+    end
 end
 
 -- Size follows content: width from the font, the body as tall as it needs up to 70 % of the
@@ -1029,26 +1107,8 @@ function Win:layout()
     if self.width ~= width then self:setWidth(width) end
     local h = th + bodyH + footerH
     if self.height ~= h then self:setHeight(h) end
-    local body = self.body
-    body:setX(0)
-    body:setY(th)
-    body:setWidth(width)
-    body:setHeight(bodyH)
-    body:setVisible(bodyH > 0)
-    body:setScrollOffset(body.scrollOffset or 0)
-    local footerY = th + bodyH
-    self.footerY = footerY
-    for i = 1, n do
-        local b = self.actionButtons[i]
-        b:setX(PAD + b.relX)
-        b:setY(footerY + b.relY)
-    end
-    for _, b in ipairs({ self.techToggle, self.copyButton }) do
-        b:setX(PAD + b.relX)
-        b:setY(footerY + b.relY)
-    end
-    self:layoutTitle(width, th)
-    self:buildTargets(n)
+    placeCard(self, th, width, bodyH, n)
+    self:layoutTitle(width, th, th + 2)
     self.layoutW, self.layoutSW, self.layoutSH = width, sw, sh
     self:clampToScreen()
 end
@@ -1124,18 +1184,7 @@ function Win:prerender()
     local c = color("border")
     self:drawRect(0, th - 1, w, 1, c.a, c.r, c.g, c.b)
     if self.clearStentil then self:setStencilRect(0, 0, w, h) end
-    if self.titleIcon ~= nil then
-        local Icons = iconsLib()
-        if Icons ~= nil then
-            Icons.draw(self, self.titleIcon, self.titleIconX, self.titleIconY, self.titleIconSize, color("textMuted"), 1)
-        end
-    end
-    if self.titleShown ~= nil then text(self, self.titleShown, self.titleX, self.titleY, "textMuted") end
-    paintOps(self, self.footerOps, self.footerY or 0, 0, h)
-    for _, b in ipairs(self.actionButtons) do
-        local a = b.cardAction
-        if a ~= nil and type(a.enabled) == "function" then b:setEnable(actionEnabled(a)) end
-    end
+    paintCard(self, h)
 end
 
 function Win:render()
@@ -1224,18 +1273,202 @@ local function placeBeside(win, owner)
     win:setY(math.max(0, math.min(oy + math.floor((oh - win.height) / 2), sh - win.height)))
 end
 
+local function floatWin()
+    if D.float == nil then D.float = create() end
+    return D.float
+end
+
+-- ---------- the pane ----------
+
+Pane.measureBody = Win.measureBody
+Pane.actionButton = Win.actionButton
+Pane.layoutActions = Win.layoutActions
+Pane.layoutTech = Win.layoutTech
+Pane.layoutFooter = Win.layoutFooter
+Pane.buildTargets = Win.buildTargets
+Pane.layoutTitle = Win.layoutTitle
+Pane.onCopyAll = Win.onCopyAll
+Pane.onTechToggle = Win.onTechToggle
+Pane.onAction = Win.onAction
+
+local function paneTitleH() return fontH.small + 12 end
+
+function Pane:createChildren() buildParts(self) end
+
+-- The rectangle is the host's (D.place); the body takes what the title row and the fixed bottom
+-- leave, and scrolls.
+-- shortcut: a footer taller than the pane (the admin's technical info open in a short window) is
+--   cut by the stencil, not reflowed; DOCK_MIN_H keeps that rare -- reflow it if a page needs it.
+function Pane:layout()
+    local w, h = self.width, self.height
+    if self.bodyDirty or self.layoutW ~= w then
+        self:measureBody(w)
+        self.bodyDirty = false
+    end
+    local footerH, n = self:layoutFooter(w)
+    local th = paneTitleH()
+    placeCard(self, th, w, math.max(0, h - th - footerH), n)
+    self:layoutTitle(w, th, PAD)
+    self.layoutW, self.layoutH = w, h
+    -- the card's buttons are in the host's ring (D.targets), and they just changed
+    if self.parent ~= nil then Keys.invalidate(self.parent) end
+end
+
+-- a press on the pane is the pane's: it must not reach the host, which would drag the window
+function Pane:onMouseDown() return true end
+
+-- the window's close, for code that holds D.window (the owner is told, as with the window)
+function Pane:close() closeNow(self) end
+
+function Pane:prerender()
+    -- the page that opened the record switched mode, hid, or lost its right: the record goes
+    if self.detailOwner ~= nil and not alive(self.detailOwner) then
+        closeNow(self)
+        return
+    end
+    local w, h = self.width, self.height
+    U.card(self, 0, 0, w, h)
+    local c = color("border")
+    local th = paneTitleH()
+    self:drawRect(1, th - 1, w - 2, 1, c.a * U.alpha, c.r, c.g, c.b)
+    self:setStencilRect(0, 0, w, h)
+    paintCard(self, h)
+end
+
+function Pane:render()
+    self:clearStencilRect()
+end
+
+-- the host's ring gains or loses the pane's controls
+function Pane:setVisible(visible)
+    ISPanel.setVisible(self, visible)
+    if self.parent ~= nil then Keys.invalidate(self.parent) end
+end
+
+-- The top-level window el sits in, and its pane while the page on screen placed it.
+local function dockedPane(el)
+    for _ = 1, OWNER_DEPTH do
+        if type(el) ~= "table" or el.parent == nil then break end
+        el = el.parent
+    end
+    local pane = type(el) == "table" and el.detailPane or nil
+    if pane ~= nil and pane.docked == true then return pane end
+    return nil
+end
+
+-- The record changes view (the window crossed the threshold): everything comes along, and the
+-- owner is not told anything closed -- nothing did.
+local function move(from, to)
+    to.detailOwner, to.detailKey, to.onDetailClose = from.detailOwner, from.detailKey, from.onDetailClose
+    to.detailTitle, to.rawText, to.card = from.detailTitle, from.rawText, from.card
+    to.copyNote, to.techOpen = from.copyNote, from.techOpen
+    to.body.scrollOffset = from.body.scrollOffset or 0
+    to.bodyDirty = true
+    clearRecord(from)
+    from.closing = true
+    if from:getIsVisible() then from:setVisible(false) end
+    from.closing = false
+    current, D.window = to, to
+    if to == D.float then
+        to:layout()
+        if not to.placed then
+            placeBeside(to, to.detailOwner)
+            to.placed = true
+        end
+        to:clampToScreen()
+        to:setVisible(true)
+        to.raisePending = 2
+    else
+        to:setVisible(true)
+        to:layout()
+    end
+end
+
 -- ---------- module API ----------
+
+function D.newPane(host)
+    local pane = ISPanel:new(0, 0, 10, 10)
+    setmetatable(pane, Pane)
+    pane.background = false
+    pane:initialise()
+    pane:instantiate()
+    pane:setVisible(false)
+    host:addChild(pane)
+    host.detailPane = pane
+    return pane
+end
+
+function D.paneWidth(bodyW, bodyH, admin)
+    local scale = fontH.small / FONT_REF
+    local w = cardWidth(getCore():getScreenWidth())
+    if bodyW - w - PAD < math.floor((admin and DOCK_LIST_MIN_ADMIN or DOCK_LIST_MIN) * scale)
+        or bodyH < math.floor(DOCK_MIN_H * scale) then
+        return 0
+    end
+    return w
+end
+
+function D.place(pane, x, y, w, h)
+    if pane == nil then return end
+    local docked = w ~= nil and w > 0
+    local was = pane.docked == true
+    pane.docked = docked
+    if docked then
+        if pane.x ~= x then pane:setX(x) end
+        if pane.y ~= y then pane:setY(y) end
+        if pane.width ~= w then pane:setWidth(w) end
+        if pane.height ~= h then pane:setHeight(h) end
+        if pane.hintW ~= w then
+            pane.hintLines, pane.hintW = wrapAll(tr("Detail_Hint"), w - PAD * 2, nil), w
+        end
+        if pane:getIsVisible() and (pane.layoutW ~= w or pane.layoutH ~= h) then pane:layout() end
+    end
+    if docked == was then return end
+    local f = D.float
+    if docked then
+        if f ~= nil and current == f and f:getIsVisible() and ownedBy(f.detailOwner, pane.parent) then move(f, pane) end
+    elseif current == pane and pane:getIsVisible() then
+        move(pane, floatWin())
+    end
+end
+
+function D.docked(el) return dockedPane(el) ~= nil end
+
+-- In pane mode the record walks with the pick (Up / Down on the list): the same handler a click
+-- runs. A floating record still opens on a click or Enter only.
+function D.follow(list)
+    list.onHighlight = function(l, item, index)
+        if l.onSelect ~= nil and dockedPane(l) ~= nil then l.onSelect(l, item, index) end
+    end
+end
+
+function D.targets(pane, out)
+    if pane == nil or pane.docked ~= true or not pane:getIsVisible() then return end
+    for _, desc in ipairs(pane.kbList) do out[#out + 1] = desc end
+end
+
+-- The pane's place while it holds no record: the card frame and the hint, painted by the host.
+function D.paintSlot(pane)
+    if pane == nil or pane.docked ~= true or pane:getIsVisible() then return end
+    local host = pane.parent
+    U.card(host, pane.x, pane.y, pane.width, pane.height)
+    local lines = pane.hintLines or EMPTY
+    local lh = lineH()
+    local y = pane.y + math.floor((pane.height - #lines * lh) / 2)
+    local cx = pane.x + math.floor(pane.width / 2)
+    for i = 1, #lines do U.textCentre(host, lines[i], cx, y + (i - 1) * lh, "textFaint") end
+end
 
 -- owner: the page the record belongs to (any UI element). key: "kind:id", so the same row opened
 -- twice is the same window and two different rows replace each other's content.
 function D.open(owner, key, title, value, onClose, card)
     if type(owner) ~= "table" or type(key) ~= "string" or key == "" then return nil end
     if not U.init() then return nil end
-    local win = D.window
-    if win == nil then
-        win = create()
-        D.window = win
-    end
+    local pane = dockedPane(owner)
+    local win = pane or floatWin()
+    -- the other view's record is closed the ordinary way (its owner is told)
+    if current ~= nil and current ~= win then closeNow(current) end
+    current, D.window = win, win
     local shown = win:getIsVisible()
     local reset = not shown or win.detailOwner ~= owner or win.detailKey ~= key
     -- a record that belonged to somebody else is handed over, and that somebody is told
@@ -1249,6 +1482,10 @@ function D.open(owner, key, title, value, onClose, card)
     win.detailOwner, win.detailKey = owner, key
     win.onDetailClose = type(onClose) == "function" and onClose or nil
     setContent(win, title, value, card, reset)
+    if win == pane then
+        if not shown then win:setVisible(true) end
+        return win
+    end
     if not shown then
         -- the player's own place wins over the default one, and it survives the close: only a
         -- window that has never been placed is put beside its owner
@@ -1269,7 +1506,7 @@ end
 -- Only the window that is really on screen for this owner and key. A reply that came back after
 -- the admin closed the window is answered with false and changes nothing.
 function D.update(owner, key, title, value, card)
-    local win = D.window
+    local win = current
     if win == nil or not win:getIsVisible() then return false end
     if win.detailOwner ~= owner or win.detailKey ~= key then return false end
     setContent(win, title, value, card, false)
@@ -1278,14 +1515,14 @@ end
 
 -- The owner (or any ancestor of it: a window closes every page's record with one call).
 function D.close(owner)
-    local win = D.window
+    local win = current
     if win == nil or win.detailOwner == nil then return end
     if owner ~= nil and not ownedBy(win.detailOwner, owner) then return end
     closeNow(win)
 end
 
 function D.isOpen(owner, key)
-    local win = D.window
+    local win = current
     if win == nil or not win:getIsVisible() or win.detailOwner == nil then return false end
     if owner ~= nil and not ownedBy(win.detailOwner, owner) then return false end
     if key ~= nil and win.detailKey ~= key then return false end
@@ -1295,7 +1532,7 @@ end
 -- What the copy chip hands to the clipboard, unwrapped. nil when this owner has no window open.
 function D.text(owner)
     if not D.isOpen(owner) then return nil end
-    return D.window.rawText
+    return current.rawText
 end
 
 return D

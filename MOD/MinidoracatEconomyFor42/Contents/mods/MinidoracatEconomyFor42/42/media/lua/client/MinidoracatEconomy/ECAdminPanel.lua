@@ -107,6 +107,9 @@ local TABS = { "Dashboard", "Recovery", "Player", "Identity", "Shop", "Whitelist
 -- tab -> the group it opens (Admin_Group_<id>); a field rather than another main-chunk local
 P.TAB_GROUPS = { Dashboard = "Overview", Player = "Players", Shop = "Market", Transactions = "Money",
     Currencies = "Integration", Settings = "Server" }
+-- the pages whose record docks right of them in a big window (ECAdminWindow, ECDetailWindow)
+P.DOCK_TABS = { Recovery = true, Player = true, Identity = true, Listings = true, Auctions = true,
+    Wanted = true, Transactions = true, Audit = true, Settings = true, Seasons = true }
 -- The rail's glyph per tab (ECAdminWindow draws them; a detail card wears its page's glyph).
 -- "Seasons" wears the rotation glyph on purpose: the framework ships neither a calendar nor a
 -- clock, and a season tab is about the turn from one period to the next rather than a date.
@@ -1944,6 +1947,7 @@ function Admin:createChildren()
     self:addChild(self.freezeButton)
     self.receiptList = U.newTable(ReceiptCell, rowH())
     self.receiptList.onSelect = function(_, item) self:onReceiptRow(item) end
+    D.follow(self.receiptList)   -- in pane mode the record walks with the arrow keys
     self.receiptList.onRowAction = function(_, item, id) self:onReceiptAction(item, id) end
     self:addChild(self.receiptList)
     -- the account's whole money flow: one entry, on the status card
@@ -1965,6 +1969,7 @@ function Admin:createChildren()
     self.summaryList.onSelect = function(_, item)
         if item then self:showDetail("balance", item.id, item.name, item.detailText, nil, Admin.balanceCard, item) end
     end
+    D.follow(self.summaryList)
     self:addChild(self.summaryList)
     self.freezeAuditButton = Button.create(0, 0, 120, btnH(), tr("Admin_Player_FreezeAudit"), self, Admin.onFreezeAudit, "chip")
     self:addChild(self.freezeAuditButton)
@@ -2153,6 +2158,7 @@ function Admin:createChildren()
     -- the row body only reads: picking one spells the whole record out in the shared detail
     -- window, and the delist button on the right is the one thing that can arm a write
     self.listingsList.onSelect = function(_, item) self:onListingRow(item) end
+    D.follow(self.listingsList)
     self.listingsList.onRowAction = function(_, item, id) self:onListingAction(item, id) end
     self:addChild(self.listingsList)
     -- the same card in history mode: the search box asks for an account (Enter, or a pause,
@@ -2166,6 +2172,7 @@ function Admin:createChildren()
         self.marketHistoryDetailId = row.id
         self:showDetail("market_history", row.id, tr("Admin_Lst_History"), row.detailText, nil, Admin.marketHistoryCard, row)
     end
+    D.follow(self.historyList)
     self:addChild(self.historyList)
     -- the history filter row: type / date / sort / page, all of it local to this side
     self.histF = newAdminFilter(self, { field = "kind", label = marketKindLabel }, { field = "ts" },
@@ -2194,6 +2201,7 @@ function Admin:createChildren()
     -- window. The record jump and the seller jump are reads and stay live for a read-only role;
     -- the cancel button is the only write.
     self.auctionsList.onSelect = function(_, item) self:onAuctionRow(item) end
+    D.follow(self.auctionsList)
     self.auctionsList.onRowAction = function(_, item, id) self:onAuctionAction(item, id) end
     self:addChild(self.auctionsList)
     self.aucActiveButton = Button.create(0, 0, 90, 22, tr("Admin_Auc_Active"), self, Admin.onAuctionMode, "chip")
@@ -2210,6 +2218,7 @@ function Admin:createChildren()
         self.auctionHistoryDetailId = row.id
         self:showDetail("auction_history", row.id, tr("Auction_History_Title"), row.detailText, nil, Admin.auctionHistoryCard, row)
     end
+    D.follow(self.aucHistoryList)
     self:addChild(self.aucHistoryList)
     -- the record's filter row: type / date / sort / page, all of it local to this side. "time"
     -- sorts on the position the reply gave each line, so newest first is the exact reversal of
@@ -2239,6 +2248,7 @@ function Admin:createChildren()
     self.settingsList.onSelect = function(_, item)
         self:onSettingRow(item)
     end
+    D.follow(self.settingsList)
     self.settingsList.onRowAction = function(_, item, action)
         self:onOptionAction(item, action)
     end
@@ -3642,6 +3652,7 @@ end
 function Admin:newStatList()
     local list = U.newTable(P.StatCell, math.max(22, fontH.small + 8))
     list.onSelect = function(_, item) self:onStatRow(item) end
+    D.follow(list)
     self:addChild(list)
     return list
 end

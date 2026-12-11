@@ -31,6 +31,8 @@ local function activate(cell, button)
         or cell.ecActionsRevision ~= list.revision or list.items[cell.index] ~= entry then return end
     if type(list.onRowAction) ~= "function" then return end
     list:setSelectedIndex(cell.index)
+    -- the docked record follows the row whose button was pressed (ECDetailWindow D.follow)
+    if list.onHighlight then list.onHighlight(list, entry, cell.index) end
     list.onRowAction(list, entry, button.internal)
 end
 
@@ -49,7 +51,8 @@ function R.begin(cell)
 end
 
 -- `style` (optional): "danger" for an action that cannot be undone (delist, cancel an auction);
--- any other value keeps the routine chip with its accent outline while enabled.
+-- any other value is the plain chip: a row's buttons stay quiet, the record's card carries the
+-- gold one (UI redesign 2026-12-11).
 function R.put(cell, id, label, x, y, width, height, enabled, style)
     local buttons = cell.ecRowButtons
     local button = buttons[id]
@@ -67,7 +70,7 @@ function R.put(cell, id, label, x, y, width, height, enabled, style)
     if refit then U.setButtonTitle(button, label) end
     button:setEnable(enabled == true)
     button.style = style == "danger" and "danger" or "chip"
-    button.stateToken = (enabled == true and button.style == "chip") and "accent" or nil
+    button.stateToken = nil
     button:setVisible(true)
     button.ecSeenPass = cell.ecActionPass
     cell.ecActionCount = cell.ecActionCount + 1

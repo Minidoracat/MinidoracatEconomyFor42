@@ -237,6 +237,7 @@ function Panel:createChildren()
     self.list = U.newTable(StatementCell, math.max(ROW, fontH.small + 8))
     -- picking a row reads it: the record opens as the session's own floating window (Detail)
     self.list.onSelect = function(_, item) self:onDetailRow("statement", item) end
+    Detail.follow(self.list)   -- in pane mode the record walks with the arrow keys
     self:addChild(self.list)
     -- the next step of an empty statement that only the filters emptied (drawWallet places it
     -- over the table; a chip, the page's gold button stays the transfer)
@@ -270,6 +271,7 @@ function Panel:createChildren()
         function(panel, id) panel:onWalletMode(id) end)
     self.entList = U.newTable(C.PanelEntitlements.EntCell, C.PanelEntitlements.rowHeight())
     self.entList.onSelect = function(_, item) self:onDetailRow("ent", item) end
+    Detail.follow(self.entList)
     self:addChild(self.entList)
 
     -- ----- the balance reader -----
@@ -302,6 +304,7 @@ function Panel:createChildren()
     -- A row is a read: it selects the sku and spells it out in the reader. Buying and selling
     -- are the row's own buttons (ECRowActions), which is also the keyboard's way in.
     self.shopList.onSelect = function(_, item) self:onDetailRow("shop", item) end
+    Detail.follow(self.shopList)
     self.shopList.onRowAction = function(_, row, actionId) self:onShopAction(row, actionId) end
     self:addChild(self.shopList)
     -- the filtered-out table's way back (ECPanelShopMail.drawShop shows it)
@@ -315,6 +318,7 @@ function Panel:createChildren()
     -- segments, without ever splitting an envelope.
     self.mailList = U.newTable(MailCell, itemRowHeight())
     self.mailList.onSelect = function(_, item) self:onDetailRow("mail", item) end
+    Detail.follow(self.mailList)
     self.mailList.onRowAction = function(_, row, actionId) self:onMailAction(row, actionId) end
     self:addChild(self.mailList)
     -- the page's one gold action: every letter that is ready
@@ -347,10 +351,12 @@ function Panel:createChildren()
     self.marketList = U.newTable(ListingCell, itemRowHeight())
     -- a listing row reads; buying it (or pulling an own one back) is the row's own button
     self.marketList.onSelect = function(_, item) self:onDetailRow("market", item) end
+    Detail.follow(self.marketList)
     self.marketList.onRowAction = function(_, row, actionId) self:onMarketAction(row, actionId) end
     self:addChild(self.marketList)
     self.marketHistoryList = U.newTable(HistoryCell, historyRowHeight())
     self.marketHistoryList.onSelect = function(_, item) self:onDetailRow("history", item) end
+    Detail.follow(self.marketHistoryList)
     self:addChild(self.marketHistoryList)
     self.marketHeader = newTableHeader(self, "marketSort",
         function(panel) return panel.marketMode == "browse" and not panel.browseBusy end,
@@ -405,6 +411,7 @@ function Panel:createChildren()
         local context = spec[2]
         local list = U.newTable(ListingCell, itemRowHeight())
         list.onSelect = function(_, item) self:onDetailRow("auction", item) end
+        Detail.follow(list)
         list.onRowAction = function(_, row, actionId) self:onAuctionAction(row, actionId, context) end
         self:addChild(list)
         self[spec[1]] = list
@@ -421,6 +428,7 @@ function Panel:createChildren()
     -- ring uses, over the snapshot the server filtered for this player (or for one auction)
     self.auctionHistoryList = U.newTable(HistoryCell, historyRowHeight())
     self.auctionHistoryList.onSelect = function(_, item) self:onDetailRow("history", item) end
+    Detail.follow(self.auctionHistoryList)
     self:addChild(self.auctionHistoryList)
     self.auctionHistoryBar = newFilterBar(self, W.marketKindText, function(p) p:rebuildAuctionHistory() end)
     for _, spec in ipairs({ { "Prev", "Market_Prev", Panel.onAuctionPage }, { "Next", "Market_Next", Panel.onAuctionPage } }) do
@@ -471,6 +479,9 @@ function Panel:createChildren()
     self.collapseButton.fullTitle = getText(T .. "Window_Pin")
     self.pinButton.fullTitle = getText(T .. "Window_Unpin")
     for _, b in ipairs({ self.closeButton, self.collapseButton, self.pinButton }) do b.tooltip = b.fullTitle end
+
+    -- the record pane (ECDetailWindow): under the backdrop, so a modal covers it like the page
+    Detail.newPane(self)
 
     -- the backdrop every modal of this window sits on (see ModalGuard): added before the
     -- popover, raised under whichever modal is up
@@ -687,6 +698,7 @@ function Panel:keyboardTargets()
     elseif tab == "Wanted" then self.wanted:keyboardTargets(out)
     end
     out[#out + 1] = { kind = "button", control = self.rulesButton, label = getText(T .. "Trade_Rules") }
+    Detail.targets(self.detailPane, out)
     self:detailTargets(out)
     out[#out + 1] = { kind = "button", control = self.resetSizeButton,
         label = getText(T .. "Window_ResetSize") }
@@ -882,8 +894,10 @@ function Panel:onEscape()
     if self.marketSearch:isOpen() then self.marketSearch:close(); return true end
     if self.auctionSearch:isOpen() then self.auctionSearch:close(); return true end
     -- the record window closes before the keyboard is given back: Escape walks back out of what
-    -- it opened, and it is this window's own child in spirit even though it floats on its own
-    if Detail.isOpen(self) then Detail.close(self); return true end
+    -- it opened, and it is this window's own child in spirit even though it floats on its own.
+    -- The docked pane is part of the page, not an overlay: Escape goes past it to the window's
+    -- own handling (the ring drops; a controller's B closes the window).
+    if Detail.isOpen(self) and not Detail.docked(self) then Detail.close(self); return true end
     return false
 end
 
@@ -4498,6 +4512,7 @@ function Panel:prerender()
         self.leaderboard:sync()
         self.leaderboard:draw(self)
     end
+    Detail.paintSlot(self.detailPane)
     self:drawFooter()
 end
 

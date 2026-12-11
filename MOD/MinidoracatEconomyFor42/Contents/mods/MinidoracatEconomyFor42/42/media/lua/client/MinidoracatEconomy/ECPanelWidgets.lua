@@ -1700,6 +1700,16 @@ function W.tabsNext(tabs)
     if not tabs:selectRelative(1) then tabs:setSelected(tabs.firstId) end
 end
 
+-- The record pane beside a list (ECDetailWindow D.place): the list at x, w wide, gives the pane its
+-- right-hand part from top to bottom and keeps the rest, which is returned. g.paneW == 0 (no pane
+-- in this window, or too small for one) keeps the list whole, and the page's record floats.
+function W.dockList(g, x, w, top, bottom)
+    local pw = g.paneW or 0
+    if pw <= 0 then return w end
+    g.paneX, g.paneY, g.paneH, g.paneOn = x + w - pw, top, bottom - top, true
+    return w - pw - PAD
+end
+
 -- The mode row of a trade page: the framework's segmented tabs (accent underline on the open one),
 -- `items` as UI.Tabs takes them, `onSelect(owner, id)` on a change.
 function W.modeTabs(owner, items, selected, onSelect)

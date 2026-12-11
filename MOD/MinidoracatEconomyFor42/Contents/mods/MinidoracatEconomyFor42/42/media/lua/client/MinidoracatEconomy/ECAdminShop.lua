@@ -674,10 +674,21 @@ function Form:prerender()
     if not paint then return end
     self.vscroll:updatePos()
     local c = U.color("border")
-    for _, e in ipairs(paint.heads) do
-        text(self, e.text, e.x, e.y, "text", UIFont.Medium)
-        self:drawRect(e.x, e.y + fontH.medium + 3, e.w, 1, c.a * U.alpha, c.r, c.g, c.b)
+    local a, scroll, h = c.a * U.alpha, self.scrollOffset or 0, self.height
+    -- each section's frame (content rows, placeForm), cut at the viewport's edges: a card under
+    -- the fold has no bottom edge on screen yet, and nothing is drawn past the field area
+    for _, e in ipairs(paint.cards) do
+        local top, bottom = e.y - scroll, e.y + e.h - scroll
+        local y0, y1 = math.max(0, top), math.min(h, bottom)
+        if y1 > y0 then
+            fill(self, e.x, y0, e.w, y1 - y0, "surfaceTitle")
+            self:drawRect(e.x, y0, 1, y1 - y0, a, c.r, c.g, c.b)
+            self:drawRect(e.x + e.w - 1, y0, 1, y1 - y0, a, c.r, c.g, c.b)
+            if top >= 0 then self:drawRect(e.x, top, e.w, 1, a, c.r, c.g, c.b) end
+            if bottom <= h then self:drawRect(e.x, bottom - 1, e.w, 1, a, c.r, c.g, c.b) end
+        end
     end
+    for _, e in ipairs(paint.heads) do text(self, e.text, e.x, e.y, "textMuted") end
     for _, e in ipairs(paint.labels) do text(self, e.text, e.x, e.y, "textMuted") end
     for _, e in ipairs(paint.notes) do text(self, e.text, e.x, e.y, e.token) end
 end
@@ -871,11 +882,12 @@ function Page:createChildren()
     self.cancelButton = chip(tr("Admin_Cancel"), Page.onCancelEdit)
     self.detailButton = chip(tr("Admin_Shop_Detail"), Page.onShowDetail)
     self.backButton = chip(tr("Admin_Shop_Back"), Page.onBack)
-    -- the one irreversible action on this page: placed on the editor's title row (layout), never
-    -- beside Apply, in the danger style, and it only ever opens a confirmation
+    -- the one irreversible action on this page: the left end of the action bar (placeFooter),
+    -- never beside Apply, in the danger style, and it only ever opens a confirmation
     self.deleteButton = chip(tr("Admin_Shop_Delete"), Page.onDelete, "danger")
-    self.editorButtons = { self.applyButton, self.cancelButton, self.detailButton, self.backButton,
-        self.deleteButton }
+    -- screen order: Item info on the title row, then the action bar left to right (placeFooter)
+    self.editorButtons = { self.detailButton, self.backButton, self.deleteButton, self.cancelButton,
+        self.applyButton }
 
     self.confirm = ISPanel:new(0, 0, self.width, self.height)
     setmetatable(self.confirm, Confirm)
@@ -2879,20 +2891,20 @@ function Page:placeLabel(label, tip, x, ay, cy, maxW)
     if tip then self:placeTip(tip, x + textWidth(shown) + 4, cy) end
 end
 
--- One group's heading and the rule under it, with the group's own marker after the words.
--- Returns the y its first row starts at.
+-- One group's heading -- a small caption at the top of its card -- with the group's own marker
+-- after the words. Returns the y its first row starts at.
 function Page:placeHead(head, x, top, colW, tip)
     local paint = self.form.paint
     local scroll = self.form.scrollOffset or 0
-    local headH = fontH.medium + 4
+    local headH = fontH.small + 4
     local ay = top - scroll
     local tipW, th = self:tipSize()
-    local shown = fitText(head, math.max(0, colW - (tip and tipW + 6 or 0)), UIFont.Medium)
+    local shown = fitText(head, math.max(0, colW - (tip and tipW + 6 or 0)))
     if ay >= 0 and ay + headH <= self.form.height then
-        paint.heads[#paint.heads + 1] = { text = shown, x = x, y = ay, w = colW }
+        paint.heads[#paint.heads + 1] = { text = shown, x = x, y = ay + 2 }
     end
     if tip then
-        self:placeTip(tip, x + textWidth(shown, UIFont.Medium) + 6, top + math.floor((headH - th) / 2))
+        self:placeTip(tip, x + textWidth(shown) + 6, top + math.floor((headH - th) / 2))
     end
     return top + headH + 4
 end
@@ -2983,21 +2995,53 @@ local function pairedRows(rows)
     return out
 end
 
--- One group of the editor: a heading and its rows, at the place the fixed order gave it.
--- Returns the new bottom of the column.
-function Page:placeGroup(group, x, top, colW, labelW, valueW)
+-- One fact, wrapped whole at width `w` -- never cut to three lines: half a sentence about what
+-- this form would write (or about what the server reported) is worse than the room it costs, and
+-- the area this sits in scrolls. Returns the y under its last line.
+function Page:placeNote(note, token, x, y, w)
     local paint = self.form.paint
+    local scroll = self.form.scrollOffset or 0
+    local h = self.form.height
+    local noteH = lineH()
+    for _, line in ipairs(U.wrapText(note, w, math.huge)) do
+        local ay = y - scroll
+        if ay >= 0 and ay + noteH <= h then
+            paint.notes[#paint.notes + 1] = { text = line, x = x, y = ay, token = token or "warn" }
+        end
+        y = y + noteH
+    end
+    return y
+end
+
+-- One group in its own card (a frame painted by Form:prerender) at content x/top, `cw` wide.
+-- Returns the card's bottom; the card entry is returned too, so two cards side by side can be
+-- given the same height.
+local CARD_PAD = 8
+function Page:placeCard(group, x, top, cw, labelW, valueW, single)
+    local cards = self.form.paint.cards
+    local e = { x = x, y = top, w = cw }
+    cards[#cards + 1] = e
+    local bottom = self:placeGroup(group, x + CARD_PAD, top + CARD_PAD, cw - CARD_PAD * 2, labelW, valueW, single)
+        - 4 + CARD_PAD
+    e.h = bottom - top
+    return bottom, e
+end
+
+-- One group of the editor: a heading and its rows, at the place the fixed order gave it.
+-- `single`: one field per line even where the group would pair them (its card shares the width
+-- with another card). Returns the new bottom of the column (the last row's gap included).
+function Page:placeGroup(group, x, top, colW, labelW, valueW, single)
     local scroll = self.form.scrollOffset or 0
     local h = self.form.height
     local rowH = math.max(chipH(), entryH())
     local y = self:placeHead(group.head, x, top, colW, group.tip)
-    if group.quotes then return self:placeQuoteTable(x, y, self.quoteCols) + PAD end
+    if group.quotes then return self:placeQuoteTable(x, y, self.quoteCols) end
     local ay
     -- a column too narrow to hold "label  control" side by side stacks them instead of squeezing
     -- the control down to a stub: every field stays operable at every window width, and the
     -- field area scrolls for the height it costs
     local stacked = colW - labelW - 8 < 72
-    local paired = group.paired and colW >= 2 * (labelW + valueW + 8) + PAD
+    local paired = not single and group.paired and colW >= 2 * (labelW + valueW + 8) + PAD
     local fieldW = paired and math.floor((colW - PAD) / 2) or colW
     local slot = 0
     for _, row in ipairs(paired and pairedRows(group.rows) or group.rows) do
@@ -3007,16 +3051,16 @@ function Page:placeGroup(group, x, top, colW, labelW, valueW)
             if slot == 0 then y = y + rowH + 4 end
         elseif row.note then
             if slot > 0 then y, slot = y + rowH + 4, 0 end
-            -- a fact is wrapped whole, never cut to three lines: half a sentence about what this
-            -- form would write (or about what the server reported) is worse than the room it
-            -- costs, and the area this sits in scrolls
-            local noteH = lineH()
-            for _, line in ipairs(U.wrapText(row.note, colW, math.huge)) do
-                ay = y - scroll
-                if ay >= 0 and ay + noteH <= h then
-                    paint.notes[#paint.notes + 1] = { text = line, x = x, y = ay, token = row.token or "warn" }
-                end
-                y = y + noteH
+            -- a fact with another `beside` it: two to a line when each fits its half whole,
+            -- otherwise one under the other
+            local b = row.beside
+            local half = math.floor((colW - PAD) / 2)
+            if b ~= nil and textWidth(row.note) <= half and textWidth(b.note) <= half then
+                self:placeNote(row.note, row.token, x, y, half)
+                y = self:placeNote(b.note, b.token, x + half + PAD, y, colW - half - PAD)
+            else
+                y = self:placeNote(row.note, row.token, x, y, colW)
+                if b ~= nil then y = self:placeNote(b.note, b.token, x, y + 4, colW) end
             end
             y = y + 4
         elseif stacked then
@@ -3064,7 +3108,7 @@ function Page:placeGroup(group, x, top, colW, labelW, valueW)
         end
     end
     if slot > 0 then y = y + rowH + 4 end
-    return y + PAD
+    return y
 end
 
 -- The one line over the form: what the write is doing, or what happened to it. Recomputed on
@@ -3128,11 +3172,11 @@ function Page:refreshIdent()
     end
     local d = self.draft
     if d == nil then return end
-    set(1, getText(T .. "Admin_Shop_IdentOriginal", itemOriginal(d.item) or itemName(d.item)))
-    set(2, getText(T .. "Admin_Shop_IdentType", tostring(d.item)))
+    -- the script's own name sits on the title row (layout); these are the type and the SKU line
+    set(1, getText(T .. "Admin_Shop_IdentType", tostring(d.item)))
     -- the id and how many pieces one unit is are the two facts a host cannot work without (a
     -- price is per unit), so they come first and the category is what a narrow line gives up
-    set(3, getText(T .. "Admin_Shop_IdentSku", tostring(d.id),
+    set(2, getText(T .. "Admin_Shop_IdentSku", tostring(d.id),
         tostring(math.max(1, parseCount(trimText(entryText(self.qtyEntry))) or 1)),
         categoryText(self:draftValue(self.fieldByKey.category))))
 end
@@ -3193,34 +3237,42 @@ function Page:currencyStatusNote(cur, info)
 end
 
 -- The read-only end of the form: what the SERVER says about buying back, never a column this
--- page writes. The master switch first and once; then, per currency, the configured caps and the
--- room left today as two separate lines exactly as they came ("-" while nothing carried them),
--- and at most one line saying why that currency is shut. With the master off nothing per currency
--- claims a 0 cap: the switch is the reason, and it is already on screen.
+-- page writes. The facts that are not about one currency first -- the master switch (once), the
+-- pause it causes, this SKU's own share room -- two to a line where they fit; then, per currency,
+-- the configured caps and the room left today as two separate facts exactly as they came ("-"
+-- while nothing carried them), side by side where they fit, and at most one line saying why that
+-- currency is shut. With the master off nothing per currency claims a 0 cap: the switch is the
+-- reason, and it is already on screen.
 function Page:statusGroup()
     local master = self:masterState()
-    local rows = { { note = getText(T .. "Admin_Shop_Master", master == nil and tr("Admin_Loading")
+    local facts = { { note = getText(T .. "Admin_Shop_Master", master == nil and tr("Admin_Loading")
         or tr(master and "Admin_Shop_StateOn" or "Admin_Shop_StateOff")),
         token = master == nil and "textFaint" or (master and "text" or "warn") } }
     if master == false then
-        rows[#rows + 1] = { note = tr("Shop_BuybackPaused"), token = "warn" }
-    end
-    for _, cur in ipairs(EC.CURRENCY_ORDER) do
-        local info = self:buybackInfo(cur) or {}
-        rows[#rows + 1] = { note = getText(T .. "Admin_Shop_QuoteRoomCap", currencyName(cur),
-            amountOr(info.accountCap), amountOr(info.serverCap)), token = "textFaint" }
-        rows[#rows + 1] = { note = getText(T .. "Admin_Shop_QuoteRoom", currencyName(cur),
-            amountOr(info.accountRemaining), amountOr(info.serverRemaining)), token = "text" }
-        local why = master == true and self:currencyStatusNote(cur, info) or nil
-        if why ~= nil then rows[#rows + 1] = { note = why, token = "warn" } end
+        facts[#facts + 1] = { note = tr("Shop_BuybackPaused"), token = "warn" }
     end
     -- this SKU's own share room, which is one pool across the currencies
     local d = self.draft
     local sku = d ~= nil and d.isNew ~= true and self:sku(d.id) or nil
     local skuRoom = sku and tonumber(sku.buybackRemaining) or nil
     if skuRoom ~= nil then
-        rows[#rows + 1] = { note = getText(T .. "Admin_Shop_BuybackRoomSku",
+        facts[#facts + 1] = { note = getText(T .. "Admin_Shop_BuybackRoomSku",
             tostring(math.floor(skuRoom))), token = "text" }
+    end
+    local rows = {}
+    for i = 1, #facts, 2 do
+        local row = facts[i]
+        row.beside = facts[i + 1]
+        rows[#rows + 1] = row
+    end
+    for _, cur in ipairs(EC.CURRENCY_ORDER) do
+        local info = self:buybackInfo(cur) or {}
+        rows[#rows + 1] = { note = getText(T .. "Admin_Shop_QuoteRoomCap", currencyName(cur),
+            amountOr(info.accountCap), amountOr(info.serverCap)), token = "textFaint",
+            beside = { note = getText(T .. "Admin_Shop_QuoteRoom", currencyName(cur),
+                amountOr(info.accountRemaining), amountOr(info.serverRemaining)), token = "text" } }
+        local why = master == true and self:currencyStatusNote(cur, info) or nil
+        if why ~= nil then rows[#rows + 1] = { note = why, token = "warn" } end
     end
     return { head = tr("Admin_Shop_GroupBuybackStatus"), rows = rows }
 end
@@ -3375,7 +3427,7 @@ function Page:placeForm(preserveFocus)
         -- draft's groups at all (the id of an existing SKU) must not keep the row it had
         c.ecFormY, c.ecFormH, c.ecFormLabelY = nil, nil, nil
     end
-    form.paint = { heads = {}, labels = {}, notes = {} }
+    form.paint = { cards = {}, heads = {}, labels = {}, notes = {} }
     if (self.draft == nil and self.batch == nil) or not form:getIsVisible() then
         form.contentH = 0
         closeCombo(self.categoryCombo)
@@ -3383,19 +3435,35 @@ function Page:placeForm(preserveFocus)
     end
     local w, h = form.width - 22, form.height
     -- The reading order is FIXED -- the item, the listing and its daily shares, the quotes, the
-    -- read-only buyback status -- so the one thing the width decides here is whether every
-    -- currency gets a row of its own inside the quote table or a stacked group. A group is never
-    -- moved into another column because the sentence above it grew: one column, top to bottom,
-    -- and the field area scrolls for the height it costs.
+    -- read-only buyback status -- each in a card of its own. What the width decides: whether every
+    -- currency gets a row of its own inside the quote table or a stacked group, and whether the
+    -- two paired groups (the item, the listing) stand side by side -- only when each half still
+    -- holds a whole label-and-box row, and then with one field per line and every box as wide as
+    -- its half allows, so the labels make one column and the boxes one width. A group is never
+    -- moved because the sentence above it grew, and the field area scrolls for the height it costs.
     self.quoteCols = self:quoteColumns()
-    self.quoteGrid = w >= self.quoteCols.total
+    self.quoteGrid = w - CARD_PAD * 2 >= self.quoteCols.total
     local labelW, valueW = self:formMetrics(not self.quoteGrid)
     local groups = self:formGroups()
     local scroll = form.scrollOffset or 0
-    local contentH = 0
-    for _, group in ipairs(groups) do
-        contentH = self:placeGroup(group, 0, contentH, w, labelW, math.min(valueW, w - labelW - 8))
+    local half = math.floor((w - PAD) / 2)
+    local fillW = half - CARD_PAD * 2 - labelW - 8
+    local contentH, i = 0, 1
+    while i <= #groups do
+        local a, b = groups[i], groups[i + 1]
+        if a.paired and b ~= nil and b.paired and fillW >= valueW then
+            local ya, ea = self:placeCard(a, 0, contentH, half, labelW, fillW, true)
+            local yb, eb = self:placeCard(b, half + PAD, contentH, w - half - PAD, labelW, fillW, true)
+            local bottom = math.max(ya, yb)
+            ea.h, eb.h = bottom - contentH, bottom - contentH
+            contentH, i = bottom + CARD_PAD, i + 2
+        else
+            contentH = self:placeCard(a, 0, contentH, w,
+                labelW, math.min(valueW, w - CARD_PAD * 2 - labelW - 8), false) + CARD_PAD
+            i = i + 1
+        end
     end
+    contentH = math.max(0, contentH - CARD_PAD)
     form.contentH = contentH
     form.vscroll:setX(form.width - 17)
     form.vscroll:setY(0)
@@ -3465,12 +3533,13 @@ function Page:refreshEditorChips()
     return paused
 end
 
--- The header's facts as pills on one row that wraps instead of cutting a number: the catalog
--- file's count against the host's limit and when it was read (or the file's error, which wins:
--- the server is still running with the previous catalog), the buyback master switch with the chip
--- that flips it (what the switch is, is the chip's tooltip), and the daily reset with its
--- countdown. Run by layout, and again from the paint pass when the minute, the catalog request's
--- pending state or the host's limit moves; the rows it took are what the search row sits under.
+-- The header's facts as read-only pills on a row of their own that wraps instead of cutting a
+-- number: the catalog file's count against the host's limit and when it was read (or the file's
+-- error, which wins: the server is still running with the previous catalog), the buyback master
+-- switch (the chip that flips it is on the action row, placeActions), and the daily reset with
+-- its countdown. Run by layout, and again from the paint pass when the minute, the catalog
+-- request's pending state or the host's limit moves; the rows it took are what the action row
+-- sits under.
 function Page:placeHeader()
     local g = self.g
     local w = self.width
@@ -3494,30 +3563,22 @@ function Page:placeHeader()
             value = pending and tr("Admin_Loading") or tr("Admin_Dash_Empty"), token = "textFaint" }
     end
     local state = self:masterState()
-    local master = { label = tr("Admin_Shop_MasterLabel"),
+    pills[#pills + 1] = { label = tr("Admin_Shop_MasterLabel"),
         value = state == nil and tr("Admin_Loading") or tr(state and "Admin_Shop_StateOn" or "Admin_Shop_StateOff"),
         token = state == nil and "textFaint" or (state and "positive" or "textMuted") }
-    pills[#pills + 1] = master
     local ends = type(snap) == "table" and tonumber(snap.dayEndsMs) or nil
     local off = self.owner.offsetMin
     pills[#pills + 1] = { label = tr("Admin_Shop_PillReset"), token = "textMuted",
         value = ends and getText(T .. "Admin_Shop_PillResetValue", dateText(ends, off), clockText(ends, off),
             durationText(math.max(0, ends - EC.now()))) or "-" }
 
-    local mb = self.masterButton
-    mb.fullTitle = tr(state == true and "Admin_Shop_BuybackOff" or "Admin_Shop_BuybackOn")
-    mb.tooltip, mb.autoTooltip = tr("Admin_Shop_MasterHint"), nil
-    mb:setWidth(math.min(textWidth(mb.fullTitle) + 24, math.floor(w * 0.34)))
-    U.setButtonTitle(mb, mb.fullTitle)
-
-    local ch = chipH()
-    local rowH = math.max(ch, U.CHIP_H)
+    local rowH = math.max(chipH(), U.CHIP_H)
     local maxW = math.max(40, w - PAD * 2)
-    local x, y, right, rows = PAD, g.headTop, g.headRight, 1
-    -- the first row ends at Add / Reload; a pill that does not fit starts the next full-width row
+    local x, y, rows = PAD, g.headTop, 1
+    -- a pill that does not fit starts the next row
     local function slot(iw)
-        if x + iw > right and (x > PAD or right < w - PAD) then
-            x, y, right, rows = PAD, y + rowH + 4, w - PAD, rows + 1
+        if x + iw > w - PAD and x > PAD then
+            x, y, rows = PAD, y + rowH + 4, rows + 1
         end
         local at = x
         x = x + iw + 6
@@ -3532,14 +3593,154 @@ function Page:placeHeader()
         end
         p.x = slot(pw)
         p.y = y + math.floor((rowH - U.CHIP_H) / 2)
-        if p == master then
-            mb:setVisible(true); mb:setHeight(ch)
-            mb:setX(slot(mb.width)); mb:setY(y + math.floor((rowH - ch) / 2))
-        end
     end
     g.pills, g.headRows, g.headBottom = pills, rows, y + rowH
-    self.headRows = rows
     g.headMinute, g.headPending, g.headMax = math.floor(EC.now() / 60000), pending, self:maxItems()
+end
+
+-- The header: the read-only pills (placeHeader), then one row of actions -- the catalog's own work
+-- on the left (Add, Reload, then the two chips the batch set is operated with, after a divider),
+-- the buyback master switch and the two money records at the right end. What does not fit wraps:
+-- the left group chip by chip, the right group onto a row of its own. Returns the search row's y.
+function Page:placeActions(top)
+    local g, w = self.g, self.width
+    local ch = chipH()
+    g.headTop = top
+    self:placeHeader()
+    local mb, bb = self.masterButton, self.batchButton
+    mb.fullTitle = tr(self:masterState() == true and "Admin_Shop_BuybackOff" or "Admin_Shop_BuybackOn")
+    mb.tooltip, mb.autoTooltip = tr("Admin_Shop_MasterHint"), nil
+    -- the count of picked rows is on the chip that opens them as one form
+    bb.fullTitle = self.pickedCount > 0 and getText(T .. "Admin_Shop_BatchN", tostring(self.pickedCount))
+        or tr("Admin_Shop_Batch")
+    bb.tooltip, bb.autoTooltip = tr("Admin_Shop_BatchSelectHint"), nil
+    local cap = math.floor(w * 0.28)
+    local function size(b)
+        b:setVisible(true); b:setHeight(ch)
+        b:setWidth(math.min(textWidth(b.fullTitle) + 24, cap))
+        U.setButtonTitle(b, b.fullTitle)
+        return b.width
+    end
+    local x, y = PAD, g.headBottom + 4
+    g.sepX = nil
+    for i, b in ipairs({ self.addButton, self.reloadButton, bb, self.clearSelButton }) do
+        local bw = size(b)
+        local gap = i == 3 and 8 or 0
+        if x > PAD and x + gap + bw > w - PAD then x, y, gap = PAD, y + ch + 4, 0 end
+        if gap > 0 then g.sepX, g.sepY = x + 1, y end
+        b:setX(x + gap); b:setY(y)
+        x = x + gap + bw + 6
+    end
+    local right, rw = { self.buysButton, self.salesButton, mb }, 0
+    for _, b in ipairs(right) do rw = rw + size(b) + 6 end
+    if x + rw + PAD * 2 > w then y = y + ch + 4 end
+    local rx = w - PAD
+    for _, b in ipairs(right) do
+        rx = rx - b.width
+        b:setX(math.max(PAD, rx)); b:setY(y)
+        rx = rx - 6
+    end
+    return y + ch + 6
+end
+
+-- The search box, the category filter and the row count share ONE budget, left to right, from
+-- PAD to `right`. The dropdown is measured from its own widest option (a translated category is
+-- long in some languages), but it may never eat the search box or the count beside it: what it
+-- asks for is capped, and if the row is still too tight the box shrinks first, then the dropdown,
+-- and the count simply has no room left and is not painted.
+function Page:placeSearch(y, right)
+    local g, eh = self.g, entryH()
+    local combo = self.catCombo
+    combo.tooltip = tr("Admin_Shop_CatFilterHint")
+    local rowW = math.max(120, right - PAD)
+    local countW = math.min(160, math.floor(rowW * 0.25))
+    local fw = math.min(comboWidth(combo, 110), math.floor(rowW * 0.4))
+    local searchW = math.min(400, rowW - fw - countW - 12)
+    if searchW < 120 then
+        -- too tight for all three: the count gives way, the dropdown keeps the option it shows
+        -- whole (ISComboBox paints it unfitted; picking one re-lays the row) and the box takes
+        -- what is left, never under 80
+        local shown = textWidth(combo:getOptionText(combo.selected) or "") + 30
+        searchW = math.max(80, math.min(160, rowW - shown - 6))
+        fw = math.max(60, math.min(shown, rowW - searchW - 6))
+    end
+    self.searchEntry:setVisible(true)
+    self.searchEntry:setX(PAD); self.searchEntry:setY(y)
+    self.searchEntry:setWidth(searchW)
+    self.searchEntry:setHeight(eh)
+    combo:setVisible(true)
+    combo:setWidth(fw); combo:setHeight(eh)
+    combo:setX(PAD + searchW + 6)
+    combo:setY(y)
+    g.countX = combo.x + fw + PAD
+    g.countY = y + math.floor((eh - fontH.small) / 2)
+    g.countW = math.max(0, right - g.countX)
+end
+
+-- The editor's title row: the item's icon, its display name (Medium) and, after it while there is
+-- room, the script's own name (a new SKU's display name when it has none); Item info at the right
+-- end. The batch form's title says how many SKUs it writes.
+function Page:placeEditorTitle(ex, ey, ew, titleH)
+    local g, ch = self.g, chipH()
+    local det = self.detailButton
+    local detW = math.min(textWidth(det.fullTitle) + 24, math.floor(ew * 0.4))
+    det:setVisible(true); det:setWidth(detW); det:setHeight(ch)
+    det:setX(ex + ew - detW); det:setY(ey + math.floor((titleH - ch) / 2))
+    U.setButtonTitle(det, det.fullTitle)
+    local d = self.batch == nil and self.draft or nil
+    g.icon = d and itemTexture(d.item) or nil
+    g.iconY, g.iconSize = ey, titleH
+    g.titleX = ex + (g.icon and titleH + 6 or 0)
+    g.titleY = ey + math.floor((titleH - fontH.medium) / 2)
+    local room = math.max(0, ex + ew - detW - 6 - g.titleX)
+    g.titleText = fitText(d == nil and getText(T .. "Admin_Shop_BatchTitle", tostring(#self.batch.ids))
+        or (d.isNew and tr("Admin_Shop_NewTitle") or itemName(d.item)), room, UIFont.Medium)
+    local sub = d and (itemOriginal(d.item) or (d.isNew and itemName(d.item))) or nil
+    local tw = textWidth(g.titleText, UIFont.Medium) + 8
+    g.titleSub, g.titleSubX = nil, g.titleX + tw
+    g.titleSubY = ey + math.floor((titleH - fontH.small) / 2)
+    if sub and room - tw > 40 then
+        g.titleSub = fitText(getText(T .. "Admin_Shop_IdentOriginal", sub), room - tw)
+    end
+end
+
+-- The editor's action bar, pinned under the field area: at the left Back (only on a page too
+-- narrow for the list) and Delete -- the one irreversible action, in the danger style and away
+-- from Apply on purpose, naming how much it removes (the batch form's count; a new SKU's draft has
+-- nothing to remove) -- and at the right end Cancel, then Apply.
+function Page:placeFooter(ex, ew, y, wide)
+    local ch = chipH()
+    local del = self.deleteButton
+    local hasDel = self.batch ~= nil or not self.draft.isNew
+    if hasDel then
+        del.fullTitle = self.batch ~= nil
+            and getText(T .. "Admin_Shop_DeleteN", tostring(#self.batch.ids)) or tr("Admin_Shop_Delete")
+    end
+    del:setVisible(hasDel)
+    self.backButton:setVisible(not wide)
+    local left = {}
+    if not wide then left[1] = self.backButton end
+    if hasDel then left[#left + 1] = del end
+    local right = { self.cancelButton, self.applyButton }
+    local room = math.floor((ew - 6 * (#left + #right - 1)) / (#left + #right))
+    local function size(b)
+        b:setVisible(true); b:setHeight(ch); b:setY(y)
+        b:setWidth(math.min(textWidth(b.fullTitle) + 24, room))
+        U.setButtonTitle(b, b.fullTitle)
+        return b.width
+    end
+    local x = ex
+    for _, b in ipairs(left) do
+        b:setX(x)
+        x = x + size(b) + 6
+    end
+    x = ex + ew
+    for i = #right, 1, -1 do
+        local b = right[i]
+        x = x - size(b)
+        b:setX(x)
+        x = x - 6
+    end
 end
 
 function Page:layout()
@@ -3560,7 +3761,7 @@ function Page:layout()
     -- the gate reads the label column the plain rows need; the currencies' own labels are the
     -- quote table's column titles, which placeForm measures for itself
     local labelW, valueW = self:formMetrics(false)
-    local editorMinW = math.max(labelW + valueW + PAD * 4, self:quoteColumns().total + 22)
+    local editorMinW = math.max(labelW + valueW + PAD * 4, self:quoteColumns().total + 22 + CARD_PAD * 2)
     local listMinW = math.max(200, textWidth("MMMMMMMMMMMMMMMMMMMM"))
     -- the batch form is an editor like any other: it owns the same half of the page, asks before
     -- it is left, and takes the whole page when there is no room for two columns
@@ -3569,87 +3770,35 @@ function Page:layout()
     -- needs room in BOTH directions: with the four header rows above it, a short window would
     -- leave the editor a peephole. Too small either way, the page discloses instead -- the editor
     -- takes the page and the list comes back with the Back chip.
-    -- the identity block: the script's own name, the item type and the SKU line. The quotes are
-    -- NOT repeated here -- they are the table in the form.
-    local identCount = self.batch ~= nil and 2 or 3
+    -- the identity block: the item type and the SKU line (the script's own name is on the title
+    -- row). The quotes are NOT repeated here -- they are the table in the form.
+    local identCount = 2
+    local titleH = math.max(fontH.medium + 4, ch)
     -- side by side is only worth it when the editor really gets a working editor: its title, the
     -- pinned identity lines, one whole label-plus-control row and the action bar. A field below
     -- the fold is reached by scrolling it into view (Form:scrollTo, driven by whoever focuses it),
     -- never by this gate reserving room for it.
     local minFormH = math.max(ch, eh) + fontH.small + 8
-    local editorMinH = fontH.medium + 4 + lh * identCount + minFormH + ch + PAD * 2
-    -- the pill rows the header took last pass (one unless a narrow window wrapped them) and the
-    -- search row under them
-    local headerRoom = (math.max(ch, U.CHIP_H) + 4) * (self.headRows or 1) + eh + 16
+    local editorMinH = titleH + lh * identCount + minFormH + ch + PAD * 2
+    -- the header the last pass took (the pill row and the action row, more when a narrow window
+    -- wrapped them): the editor starts right under it, level with the search row
+    local top = CARD_TITLE_H + 4
+    local headH = self.headH or (math.max(ch, U.CHIP_H) + 4 + ch + 6)
     local wide = w >= listMinW + editorMinW + PAD * 3
-        and (not editing or h - PAD - (CARD_TITLE_H + 4 + headerRoom) >= editorMinH)
+        and (not editing or h - PAD - (top + headH) >= editorMinH)
     local showList = on and (wide or not editing or self.view ~= "editor")
     local showEditor = on and editing and (wide or self.view == "editor")
     self.wide = wide
+    local listW = wide and math.max(listMinW, math.min(math.floor((w - PAD * 3) * 0.42),
+        w - PAD * 3 - editorMinW)) or math.max(80, w - PAD * 2)
 
-    local top = CARD_TITLE_H + 4
-    local headerH = 0
+    local bodyY = top
     if showList then
-        local x = w - PAD
-        for _, b in ipairs({ self.addButton, self.reloadButton }) do
-            local bw = math.min(textWidth(b.fullTitle) + 24, math.floor(w * 0.34))
-            b:setVisible(true); b:setWidth(bw); b:setHeight(ch)
-            b:setX(math.max(PAD, x - bw)); b:setY(top)
-            U.setButtonTitle(b, b.fullTitle)
-            x = x - bw - 6
-        end
-        -- the catalog, the buyback master switch and the daily reset: one row of pills left of
-        -- Add / Reload, wrapping under them when it runs out (placeHeader)
-        g.headTop, g.headRight = top, x - PAD
-        self:placeHeader()
-
-        local searchY = g.headBottom + 6
-        local sx = w - PAD
-        -- right to left over the search row: the two money shortcuts, then the two chips the batch
-        -- set is operated with (the count of picked rows is painted beside the row count)
-        U.setButtonTitle(self.batchButton, self.pickedCount > 0
-            and getText(T .. "Admin_Shop_BatchN", tostring(self.pickedCount)) or tr("Admin_Shop_Batch"))
-        self.batchButton.tooltip = tr("Admin_Shop_BatchSelectHint")
-        self.batchButton.autoTooltip = nil
-        for _, b in ipairs({ self.buysButton, self.salesButton, self.clearSelButton, self.batchButton }) do
-            local bw = math.min(textWidth(b.fullTitle) + 24, math.floor(w * 0.28))
-            b:setVisible(true); b:setWidth(bw); b:setHeight(ch)
-            b:setX(math.max(PAD, sx - bw)); b:setY(searchY + math.floor((eh - ch) / 2))
-            U.setButtonTitle(b, b.fullTitle)
-            sx = sx - bw - 6
-        end
-        -- The search box, the category filter and the row count share ONE budget, left to right,
-        -- and the chips already took the right end (sx). The dropdown is measured from its own
-        -- widest option (a translated category is long in some languages), but it may never eat
-        -- the search box or the count beside it: what it asks for is capped, and if the row is
-        -- still too tight the box shrinks first, then the dropdown, and the count simply has no
-        -- room left and is not painted.
-        self.catCombo.tooltip = tr("Admin_Shop_CatFilterHint")
-        local rowW = math.max(120, sx - PAD * 2)
-        local countW = math.min(160, math.floor(rowW * 0.25))
-        local fw = math.min(comboWidth(self.catCombo, 110), math.floor(rowW * 0.4))
-        local searchW = math.min(260, rowW - fw - countW - 12)
-        if searchW < 120 then
-            -- too tight for all three: the count gives way, the dropdown keeps the option it shows
-            -- whole (ISComboBox paints it unfitted; picking one re-lays the row) and the box takes
-            -- what is left, never under 80
-            local combo = self.catCombo
-            local shown = textWidth(combo:getOptionText(combo.selected) or "") + 30
-            searchW = math.max(80, math.min(160, rowW - shown - 6))
-            fw = math.max(60, math.min(shown, rowW - searchW - 6))
-        end
-        self.searchEntry:setVisible(true)
-        self.searchEntry:setX(PAD); self.searchEntry:setY(searchY)
-        self.searchEntry:setWidth(searchW)
-        self.searchEntry:setHeight(eh)
-        self.catCombo:setVisible(true)
-        self.catCombo:setWidth(fw); self.catCombo:setHeight(eh)
-        self.catCombo:setX(PAD + searchW + 6)
-        self.catCombo:setY(searchY)
-        g.countX = self.catCombo.x + fw + PAD
-        g.countY = searchY + math.floor((eh - fontH.small) / 2)
-        g.countW = math.max(0, sx - PAD - g.countX)
-        headerH = searchY + eh + 6 - top
+        local searchY = self:placeActions(top)
+        self.headH = searchY - top
+        -- beside an editor the search row is the list column's own; alone it spans the page
+        self:placeSearch(searchY, wide and PAD + listW or w - PAD)
+        bodyY = searchY + eh + 6
     else
         for _, b in ipairs({ self.addButton, self.reloadButton, self.masterButton, self.salesButton,
             self.buysButton, self.batchButton, self.clearSelButton }) do
@@ -3661,42 +3810,20 @@ function Page:layout()
         self.searchEntry:setVisible(false)
     end
 
-    local bodyY = top + headerH
     local bodyH = math.max(lh, h - PAD - bodyY)
-    local listW = wide and math.max(listMinW, math.min(math.floor((w - PAD * 3) * 0.42),
-        w - PAD * 3 - editorMinW)) or math.max(80, w - PAD * 2)
     U.placeList(self.list, showList, PAD, bodyY, listW, bodyH)
     g.emptyX, g.emptyY = PAD + PAD, bodyY + 4
 
     if showEditor then
         local ex = wide and (PAD * 2 + listW) or PAD
         local ew = wide and math.max(120, w - PAD - ex) or math.max(120, w - PAD * 2)
-        local ey = wide and bodyY or top
+        local ey = wide and (bodyY - eh - 6) or top
         local eBottom = h - PAD
         g.editorX, g.editorY, g.editorW = ex, ey, ew
-        g.titleY = ey
-        -- Delete owns the right end of the title row: away from Apply on purpose, and it names how
-        -- much it removes (the batch form's count). A new SKU's draft has nothing to remove.
-        local del, delW = self.deleteButton, 0
-        if self.batch ~= nil or not self.draft.isNew then
-            U.setButtonTitle(del, self.batch ~= nil
-                and getText(T .. "Admin_Shop_DeleteN", tostring(#self.batch.ids)) or tr("Admin_Shop_Delete"))
-            delW = math.min(textWidth(del.fullTitle) + 24, math.floor(ew * 0.4))
-            del:setVisible(true); del:setWidth(delW); del:setHeight(ch)
-            del:setX(ex + ew - delW)
-            del:setY(ey + math.max(0, math.floor((fontH.medium + 4 - ch) / 2)))
-            U.setButtonTitle(del, del.fullTitle)
-        else
-            del:setVisible(false)
-        end
-        g.titleText = fitText(self.batch ~= nil
-            and getText(T .. "Admin_Shop_BatchTitle", tostring(#self.batch.ids))
-            or (self.draft.isNew and tr("Admin_Shop_NewTitle") or itemName(self.draft.item)),
-            math.max(0, ew - (delW > 0 and delW + 6 or 0)), UIFont.Medium)
+        self:placeEditorTitle(ex, ey, ew, titleH)
         -- the identity block: pinned, never scrolled, never traded away for a field. The SKU line
-        -- (the batch form's target count) is the load-bearing one; the names above it are the
+        -- (the batch form's target count) is the load-bearing one; the type above it is the
         -- secondary text.
-        local titleH = fontH.medium + 4
         local strong = self.batch ~= nil and 1 or identCount
         local lines = {}
         for i = 1, identCount do
@@ -3710,10 +3837,9 @@ function Page:layout()
         -- server refusal plus a two-line master warning may never be the reason that no field is
         -- on screen at all. What does not fit is marked and shown whole in the detail window.
         local actionY = eBottom - ch
-        -- the same row the wide gate reserved: the note and the warning only ever get what is
-        -- left over, because a field on screen is worth more than a line of prose the detail
-        -- window holds in full
-        local minFormH = math.max(ch, eh) + fontH.small + 8
+        -- minFormH is the same row the wide gate reserved: the note and the warning only ever get
+        -- what is left over, because a field on screen is worth more than a line of prose the
+        -- detail window holds in full
         local textTop = g.identY + identCount * lh + 2
         local maxLines = math.max(0, math.floor((actionY - 6 - minFormH - 4 - textTop) / lh))
         g.noteY, g.noteW = textTop, ew
@@ -3741,18 +3867,7 @@ function Page:layout()
             if g.warnLines == nil or #all > #g.warnLines then g.warnFull = full end
         end
 
-        local buttons = { self.applyButton, self.cancelButton, self.detailButton }
-        if not wide then buttons[#buttons + 1] = self.backButton end
-        self.backButton:setVisible(not wide)
-        local bx = ex
-        local room = math.floor((ew - 6 * (#buttons - 1)) / #buttons)
-        for _, b in ipairs(buttons) do
-            local bw = math.min(textWidth(b.fullTitle) + 24, room)
-            b:setVisible(true); b:setWidth(bw); b:setHeight(ch)
-            b:setX(bx); b:setY(actionY)
-            U.setButtonTitle(b, b.fullTitle)
-            bx = bx + room + 6
-        end
+        self:placeFooter(ex, ew, actionY, wide)
 
         -- The field area takes everything under the pinned block, and the action bar is pinned
         -- under it. Two clamps, and the comment above the budget depends on both being true: the
@@ -3764,7 +3879,7 @@ function Page:layout()
         local formBottom = actionY - 6
         local rowMin = math.max(ch, eh) + 4
         local formY = math.min(g.warnY + (g.warnLines and #g.warnLines * lh or 0) + 4,
-            math.max(ey + fontH.medium + 4, formBottom - minFormH))
+            math.max(ey + titleH, formBottom - minFormH))
         self.form:setVisible(true)
         self.form:setX(ex); self.form:setY(formY)
         self.form:setWidth(ew); self.form:setHeight(math.max(rowMin, formBottom - formY))
@@ -3827,6 +3942,10 @@ function Page:prerender()
         if g.pills then
             for _, p in ipairs(g.pills) do U.drawPill(self, p.x, p.y, p.label, p.value, p.token) end
         end
+        if g.sepX then
+            local c = U.color("border")
+            self:drawRect(g.sepX, g.sepY + 3, 1, chipH() - 6, c.a * U.alpha, c.r, c.g, c.b)
+        end
         if g.countW > 0 then
             -- how many rows the filters left, and how many of them are in the batch set: the set
             -- is a number on screen, not something only the highlight tells
@@ -3850,7 +3969,11 @@ function Page:prerender()
         text(self, empty, g.emptyX, g.emptyY, "textFaint")
     end
     if self.form:getIsVisible() then
-        text(self, g.titleText, g.editorX, g.titleY, "text", UIFont.Medium)
+        if g.icon then
+            self:drawTextureScaledAspect(g.icon, g.editorX, g.iconY, g.iconSize, g.iconSize, U.alpha, 1, 1, 1)
+        end
+        text(self, g.titleText, g.titleX, g.titleY, "text", UIFont.Medium)
+        if g.titleSub then text(self, g.titleSub, g.titleSubX, g.titleSubY, "textMuted") end
         local y = g.identY
         for _, line in ipairs(g.identLines or {}) do
             -- the identity lines own their reserved rows; the clamp is what keeps a very short
@@ -3928,12 +4051,13 @@ function Page:keyboardTargets()
         group(tr("Admin_Shop_DiscardTitle"), { self.confirm.keepButton, self.confirm.discardButton })
         return out
     end
+    -- screen order: the action row (left group, then the right group right to left), the search row
     if self.searchEntry:getIsVisible() then
+        group(tr("Admin_Shop_Title"), { self.addButton, self.reloadButton, self.batchButton,
+            self.clearSelButton, self.masterButton, self.salesButton, self.buysButton })
         out[#out + 1] = { kind = "entry", label = tr("Admin_Shop_Search"), control = self.searchEntry._entry,
             frame = self.searchEntry }
         if self.catCombo:getIsVisible() then add("combo", tr("Admin_Shop_CatFilter"), self.catCombo) end
-        group(tr("Admin_Shop_Title"), { self.reloadButton, self.addButton, self.masterButton,
-            self.salesButton, self.buysButton, self.batchButton, self.clearSelButton })
     end
     -- Enter picks the row (opens it), Ctrl+Enter puts it in the batch set and Shift+Enter takes
     -- the range: all three arrive at onRow, so the keyboard picks a set exactly like the mouse
@@ -3962,6 +4086,7 @@ function Page:keyboardTargets()
                     scrollOwner = self.form, captionSide = "below" }
             end
         end
+        group(tr("Admin_Shop_Editor"), { self.detailButton })
         tip(self.batchTip)
         if self.draft ~= nil and self.draft.isNew == true then
             field("entry", tr("Admin_Shop_Id"), self.idEntry)
@@ -3983,7 +4108,7 @@ function Page:keyboardTargets()
                 field("entry", tr(name.label), name.control)
             end
         end
-        group(tr("Admin_Shop_Editor"), self.editorButtons)
+        group(tr("Admin_Shop_Editor"), { self.backButton, self.deleteButton, self.cancelButton, self.applyButton })
     end
     return out
 end
