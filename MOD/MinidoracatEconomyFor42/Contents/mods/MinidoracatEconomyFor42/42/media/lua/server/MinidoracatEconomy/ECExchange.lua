@@ -1,5 +1,6 @@
--- MinidoracatEconomyFor42 - Discord deposits, v1 inbound only (server authority; spec 12 stage H,
--- persistence spec 5.4-5.5).
+-- MinidoracatEconomyFor42 - external deposits (Discord points and any other source the order
+-- names), v1 inbound only (server authority; spec 12 stage H, persistence spec 5.4-5.5; the
+-- third-party contract is docs/deposit-orders-api.md).
 --
 -- The companion is the single writer of {cachedir}/Lua/MinidoracatEconomy/inbox/<orderId>.json
 -- (one JSON object per file, written as .tmp then renamed). This module polls the directory on
@@ -12,10 +13,17 @@
 -- pinned (rateVersion, rateSnapshot) must be the current rate or one of the last superseded
 -- ones (Cfg.rateAccepted, no clock); amount must be what the pinned rate gives for the points
 -- and lie in perOrderMin..perOrderMax; the per-account and server-wide daily caps count gross
--- deposits per reward day. Then a single posting EXTERNAL_DISCORD_<currency> -> player (kind
--- exchange_deposit, requestId discord:<orderId>): that account's balance is the Discord-side
--- liability. A failure is final for that orderId (tombstone status "failed"); Watchcord refunds
--- the points once exchange.failed is durable.
+-- deposits per reward day, every source together. Then a single posting from the source's
+-- external account (EC.externalAccount: EXTERNAL_DISCORD_<currency> for an order that names no
+-- source, EXTERNAL_<source>_<currency> otherwise) to the player (kind exchange_deposit,
+-- requestId <source>:<orderId>): that account's balance is what the source has paid in. A
+-- failure is final for that orderId (tombstone status "failed"); the caller refunds its points
+-- once exchange.failed is durable.
+--
+-- Sources: md.exchange.sources[id] = display name, the one place the name lives (receipts and
+-- ledger rows carry the id only, inside the account name and payload.sourceMod). An id is taken
+-- on its first deposit, up to SOURCES_MAX; a later deposit that carries another name renames
+-- it. Each change is an exchange.source event and a `config` push of the table.
 --
 -- Crash before the save: ModData rolls back (wallet and tombstone alike) but the inbox file is
 -- still there, so the next poll replays it exactly once. Tombstones are dropped once their file
@@ -52,7 +60,9 @@ Ex.PRUNE_EVERY_MS = 60000
 Ex.ORDER_ID_MAX = 64
 Ex.USERNAME_MAX = 64
 Ex.DAILY_KEEP_DAYS = 31
-Ex.ACCOUNT_PREFIX = "EXTERNAL_DISCORD_"
+Ex.SOURCE_ID_MAX = 16
+Ex.SOURCE_NAME_MAX = 32      -- Kahlua # counts UTF-16 units, like the companion's JS length
+Ex.SOURCES_MAX = 16
 
 local md = nil
 local lastPoll, lastPrune = 0, 0
@@ -66,6 +76,55 @@ end
 
 local function validOrderId(id)
     return type(id) == "string" and id ~= "" and #id <= Ex.ORDER_ID_MAX and string.match(id, "^[A-Za-z0-9_%-]+$") ~= nil
+end
+
+local function validSourceId(id)
+    return type(id) == "string" and #id <= Ex.SOURCE_ID_MAX and string.match(id, "^[a-z][a-z0-9]*$") ~= nil
+end
+
+-- Data shown in every client's UI, held to the companion's rule (orders.ts SOURCE_NAME_BAD and
+-- trim): no C0/C1 control character or line separator anywhere, no space of any kind at either
+-- end. EC.unicodeChar spells a code point the way this runtime's strings hold it (UTF-16 units in
+-- Kahlua, UTF-8 bytes offline), so the same names are refused in both.
+local NAME_BAD, NAME_PAD = { EC.unicodeChar(0x2028), EC.unicodeChar(0x2029) }, {}
+for c = 0x80, 0x9F do NAME_BAD[#NAME_BAD + 1] = EC.unicodeChar(c) end
+for _, c in ipairs({ 0xA0, 0x1680, 0x202F, 0x205F, 0x3000, 0xFEFF }) do NAME_PAD[#NAME_PAD + 1] = EC.unicodeChar(c) end
+for c = 0x2000, 0x200A do NAME_PAD[#NAME_PAD + 1] = EC.unicodeChar(c) end
+
+local function validSourceName(name)
+    if type(name) ~= "string" or name == "" or #name > Ex.SOURCE_NAME_MAX
+        or string.find(name, "%c") or string.find(name, "^%s") or string.find(name, "%s$") then
+        return false
+    end
+    for _, ch in ipairs(NAME_BAD) do
+        if string.find(name, ch, 1, true) then return false end
+    end
+    for _, ch in ipairs(NAME_PAD) do
+        if string.sub(name, 1, #ch) == ch or string.sub(name, -#ch) == ch then return false end
+    end
+    return true
+end
+
+-- A copy of the source table (hello.ack, config pushes, admin.system).
+function Ex.sources()
+    local out = {}
+    for id, name in pairs(md.exchange.sources) do out[id] = name end
+    return out
+end
+
+function Ex.sourceName(id)
+    return md and type(id) == "string" and md.exchange.sources[id] or nil
+end
+
+-- Takes or renames a source after a deposit committed. Returns the name now on record.
+local function noteSource(id, name)
+    local before = md.exchange.sources[id]
+    local after = name or before or id
+    if after == before then return after end
+    md.exchange.sources[id] = after
+    X.emit("exchange.source", { source = id, name = after, before = before })
+    S.broadcast("config", { exchangeSources = Ex.sources() })
+    return after
 end
 
 local function readOrder(name)
@@ -137,10 +196,17 @@ end
 function Ex.process(order, orderId)
     if md.exchange.tombstones[orderId] then return "skipped" end
     local function fail(reason, extra)
+        -- the source the order would have paid from, as on its deposited event: an order naming
+        -- none is Discord's; a malformed one has none
+        local src = nil
+        if type(order) == "table" then
+            if order.source == nil then src = EC.EXCHANGE_SOURCE_DEFAULT
+            elseif validSourceId(order.source) then src = order.source end
+        end
         local rec = { status = "failed", reason = reason, username = type(order) == "table" and order.username or nil,
-            currency = type(order) == "table" and order.currency or nil }
+            currency = type(order) == "table" and order.currency or nil, source = src }
         tombstone(orderId, rec)
-        local ev = { orderId = orderId, reason = reason, username = rec.username, currency = rec.currency,
+        local ev = { orderId = orderId, reason = reason, username = rec.username, currency = rec.currency, source = rec.source,
             amount = type(order) == "table" and order.amount or nil, points = type(order) == "table" and order.points or nil }
         if type(extra) == "table" then for k, v in pairs(extra) do ev[k] = v end end
         X.emit("exchange.failed", ev)
@@ -153,6 +219,20 @@ function Ex.process(order, orderId)
         return "deferred", "tombstone_cap"
     end
     if type(order) ~= "table" or order.orderId ~= orderId then return fail("invalid_order") end
+    local source = order.source
+    if source == nil then
+        source = EC.EXCHANGE_SOURCE_DEFAULT
+    elseif not validSourceId(source) then
+        return fail("invalid_source", nil)
+    end
+    if order.sourceName ~= nil and not validSourceName(order.sourceName) then return fail("invalid_source", nil) end
+    -- another source's ids carry its prefix, so two systems numbering orders alone never share a file
+    if source ~= EC.EXCHANGE_SOURCE_DEFAULT and string.sub(orderId, 1, #source + 1) ~= source .. "-" then
+        return fail("invalid_order", nil)
+    end
+    if md.exchange.sources[source] == nil and EC.countKeys(md.exchange.sources) >= Ex.SOURCES_MAX then
+        return fail("source_limit", { max = Ex.SOURCES_MAX })
+    end
     local username, currency = order.username, order.currency
     if type(username) ~= "string" or username == "" or #username > Ex.USERNAME_MAX or string.find(username, "%c") then return fail("invalid_order") end
     if type(currency) ~= "string" or not EC.CURRENCIES[currency] then return fail("unknown_currency") end
@@ -179,26 +259,28 @@ function Ex.process(order, orderId)
     local usedServer = row and (row.total[currency] or 0) or 0
     if usedAccount + order.amount > ex.perAccountDaily then return fail("daily_cap", { scope = "account", cap = ex.perAccountDaily, used = usedAccount }) end
     if usedServer + order.amount > ex.serverDaily then return fail("daily_cap", { scope = "server", cap = ex.serverDaily, used = usedServer }) end
-    local res = L.credit(account, currency, order.amount, Ex.ACCOUNT_PREFIX .. currency, {
-        kind = "exchange_deposit", requestId = "discord:" .. orderId, reasonCode = "exchange_deposit",
-        payload = { orderId = orderId, points = order.points, rateSnapshot = order.rateSnapshot, rateVersion = order.rateVersion, sourceMod = "discord" },
+    local res = L.credit(account, currency, order.amount, EC.externalAccount(source, currency), {
+        kind = "exchange_deposit", requestId = source .. ":" .. orderId, reasonCode = "exchange_deposit",
+        payload = { orderId = orderId, points = order.points, rateSnapshot = order.rateSnapshot, rateVersion = order.rateVersion, sourceMod = source },
     })
     if not res.ok then return fail(res.error) end
     row = dailyRow(day, true)
     if type(row.total) ~= "table" then row.total = {} end
     row.total[currency] = (row.total[currency] or 0) + order.amount
     row.accounts[account .. "\1" .. currency] = usedAccount + order.amount
-    tombstone(orderId, { status = "deposited", txId = res.txId, username = username, account = account, currency = currency, amount = order.amount })
+    tombstone(orderId, { status = "deposited", txId = res.txId, username = username, account = account, currency = currency, amount = order.amount, source = source })
     X.emit("exchange.deposited", {
         orderId = orderId, username = username, account = account, currency = currency, points = order.points, amount = order.amount,
-        rateSnapshot = order.rateSnapshot, rateVersion = order.rateVersion, txId = res.txId, creditSeq = res.seq,
+        rateSnapshot = order.rateSnapshot, rateVersion = order.rateVersion, txId = res.txId, creditSeq = res.seq, source = source,
     })
-    EC.log("deposit " .. orderId .. ": " .. account .. " +" .. tostring(order.amount) .. " " .. currency)
+    local sourceName = noteSource(source, order.sourceName)
+    EC.log("deposit " .. orderId .. " [" .. source .. "]: " .. account .. " +" .. tostring(order.amount) .. " " .. currency)
     -- the player hears about it when online; offline, the statement shows the receipt at the next login
     W.pushState(account)
     local p = S.onlinePlayer(account)
     if p then
-        S.reply(p, "exchange.notice", { orderId = orderId, currency = currency, amount = order.amount, points = order.points })
+        S.reply(p, "exchange.notice", { orderId = orderId, currency = currency, amount = order.amount, points = order.points,
+            source = source, sourceName = sourceName })
     end
     return "deposited"
 end
@@ -267,13 +349,24 @@ function Ex.onTick()
     Ex.poll()
 end
 
--- Admin / health view.
+-- Admin / health view. `sources`: per source, what it has paid in so far per currency (the
+-- negated balance of its external account; an admin's reversal books against SYSTEM_ADJUST).
 function Ex.stats()
     local n = EC.countKeys(md.exchange.tombstones)
     local today = dailyRow(R.dayKey(EC.now()), false)
     local total = {}
     if today and type(today.total) == "table" then for k, v in pairs(today.total) do total[k] = v end end
-    return { tombstones = n, tombstoneMax = Ex.TOMBSTONE_MAX, inboxFiles = lastSeen, lastPollAt = lastPoll, depositedToday = total }
+    local sources = {}
+    for id, name in pairs(md.exchange.sources) do
+        local paid = {}
+        for _, currency in ipairs(EC.CURRENCY_ORDER) do
+            local value = -L.getBalance(EC.externalAccount(id, currency), currency).available
+            if value ~= 0 then paid[currency] = value end
+        end
+        sources[#sources + 1] = { id = id, name = name, paid = paid }
+    end
+    EC.sortSafe(sources, function(a, b) return a.id < b.id end)
+    return { tombstones = n, tombstoneMax = Ex.TOMBSTONE_MAX, inboxFiles = lastSeen, lastPollAt = lastPoll, depositedToday = total, sources = sources }
 end
 
 -- Recorded outcome of one order (nil when unknown here: never seen, or already pruned).
@@ -286,6 +379,9 @@ function Ex.init(root)
     md = root
     md.exchange = md.exchange or { tombstones = {}, count = 0, daily = {} }
     if type(md.exchange.daily) ~= "table" then md.exchange.daily = {} end
+    -- Discord was the only source before sources existed; its name is known before its next order
+    if type(md.exchange.sources) ~= "table" then md.exchange.sources = {} end
+    if md.exchange.sources[EC.EXCHANGE_SOURCE_DEFAULT] == nil then md.exchange.sources[EC.EXCHANGE_SOURCE_DEFAULT] = "Discord" end
     local n = EC.countKeys(md.exchange.tombstones)
     md.exchange.count = n
     lastPoll, lastPrune = 0, 0

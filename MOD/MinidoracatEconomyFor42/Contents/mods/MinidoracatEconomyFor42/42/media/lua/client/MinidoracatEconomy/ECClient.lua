@@ -143,6 +143,8 @@ handlers["hello.ack"] = function(args)
     C.seasonState = type(args.seasonState) == "table" and args.seasonState or nil
     setUnclaimed(args)
     C.currencies = args.currencies or C.currencies
+    -- a server older than deposit sources sends none: its deposits are all Discord's
+    C.exchangeSources = type(args.exchangeSources) == "table" and args.exchangeSources or nil
     if type(args.terminals) == "table" then C.terminals = args.terminals end
     C.setMapAtms(args.atms)
     applyRadio(type(args.radio) == "table" and args.radio or nil)
@@ -192,6 +194,8 @@ handlers["config"] = function(args)
     if type(args.currencies) == "table" then
         C.currencies = args.currencies
     end
+    -- a deposit source was taken or renamed (ECExchange): the push carries the whole table
+    if type(args.exchangeSources) == "table" then C.exchangeSources = args.exchangeSources end
     if type(args.options) == "table" then
         local changed = optionValue(C.options, "LeaderboardEnabled") ~= optionValue(args.options, "LeaderboardEnabled")
             or optionValue(C.options, "LeaderboardShowAmounts") ~= optionValue(args.options, "LeaderboardShowAmounts")
@@ -219,6 +223,15 @@ function C.currencyName(id)
     if cur and cur.nameOverride then return cur.nameOverride end
     local static = EC.CURRENCIES[id]
     if static then return getText(static.nameKey) end
+    return tostring(id)
+end
+
+-- Display name of an external deposit source: the server's table (hello.ack, `config` pushes),
+-- else the id itself. Names are data the source sent, shown as they are.
+function C.exchangeSourceName(id)
+    local name = type(C.exchangeSources) == "table" and C.exchangeSources[id] or nil
+    if type(name) == "string" and name ~= "" then return name end
+    if id == EC.EXCHANGE_SOURCE_DEFAULT then return "Discord" end
     return tostring(id)
 end
 
@@ -603,11 +616,15 @@ handlers["shop.sell"] = function(args)
     C.requestShop()
 end
 
--- A Discord deposit landed while this player is online: { orderId, currency, amount, points }.
--- The wallet push that comes with it repaints the balance; this is only the toast.
+-- An external deposit landed while this player is online: { orderId, currency, amount, points,
+-- source, sourceName }. The wallet push that comes with it repaints the balance; this is only the
+-- toast. The name rides along so the toast does not depend on the cached source table.
 handlers["exchange.notice"] = function(args)
     local money = C.UI and C.UI.amountText or tostring
-    C.toast(getText("IGUI_MinidoracatEconomy_Exchange_Notice_deposited", money(args.amount), C.currencyName(args.currency), tostring(math.floor(tonumber(args.points) or 0))))
+    local source = type(args.sourceName) == "string" and args.sourceName ~= "" and args.sourceName
+        or C.exchangeSourceName(args.source or EC.EXCHANGE_SOURCE_DEFAULT)
+    C.toast(getText("IGUI_MinidoracatEconomy_Exchange_Notice_deposited", source, money(args.amount), C.currencyName(args.currency),
+        money(math.floor(tonumber(args.points) or 0))))
 end
 
 function C.requestShop() askSnapshot(shopSnapshot) end
@@ -1352,6 +1369,7 @@ local function onGameStart()
     sent = false
     C.identityUnverified, C.identityReason = false, nil
     C.session = nil
+    C.exchangeSources = nil
     C.unclaimed = 0
     C.wallet = nil
     C.rewards = nil

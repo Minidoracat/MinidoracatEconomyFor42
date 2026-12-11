@@ -152,7 +152,11 @@ end
 -- The initiating integration or actor, otherwise a related internal account. This is an
 -- origin label, not a claim about the direction or sign of a posting.
 local function txSourceName(d)
-    if d.kind == "exchange_deposit" then return U.accountClassName("discord") end
+    if d.kind == "exchange_deposit" then
+        -- payload.sourceMod is the deposit source's id (rows written before sources carry "discord")
+        local id = type(d.sourceMod) == "string" and d.sourceMod ~= "" and d.sourceMod or EC.EXCHANGE_SOURCE_DEFAULT
+        return C.exchangeSourceName(id)
+    end
     if type(d.sourceMod) == "string" and d.sourceMod ~= "" then
         return accountName("MOD:" .. d.sourceMod)
     end
@@ -945,7 +949,9 @@ function Page:showTxDetail(open)
     local c = self:txCard(id, state)
     if open == true then
         self.txDetailOpenPending = nil
-        return Detail.open(self, key, title, body, function() self:onTxDetailClosed() end, c) ~= nil
+        -- the shared window calls the previous record's close when it switches to this one: that
+        -- call names its own id and leaves the record just opened alone
+        return Detail.open(self, key, title, body, function() self:onTxDetailClosed(id) end, c) ~= nil
     end
     return Detail.update(self, key, title, body, c)
 end
@@ -973,9 +979,13 @@ function Page:txCard(id, state)
     local item = (type(src.item) == "string" and src.item ~= "") and src.item or nil
     if item ~= nil then out.item = item else out.iconKey = "transactions" end
     out.name = txHeadText(src)
-    local sub = getText(T .. "Admin_Tx_Source", txGroupText(src.group))
-    if kind == "exchange_deposit" or (type(src.sourceMod) == "string" and src.sourceMod ~= "") then
-        sub = sub .. sep .. txSourceName(src)
+    local sub
+    if kind == "exchange_deposit" then
+        -- the head already says external deposit: the line names only which source
+        sub = getText(T .. "Admin_Tx_Source", txSourceName(src))
+    else
+        sub = getText(T .. "Admin_Tx_Source", txGroupText(src.group))
+        if type(src.sourceMod) == "string" and src.sourceMod ~= "" then sub = sub .. sep .. txSourceName(src) end
     end
     if type(src.actor) == "string" and src.actor ~= "" then
         sub = sub .. sep .. getText(T .. "TxCard_Actor", U.actorText(src.actor))
@@ -1085,7 +1095,10 @@ function Page:txCardTech(src, id)
     if type(src.reasonCode) == "string" and src.reasonCode ~= "" then add(tr("TxCard_ReasonCode"), src.reasonCode) end
     if type(src.sku) == "string" and src.sku ~= "" then add(tr("Admin_Tx_Field_Sku"), src.sku) end
     if type(src.item) == "string" and src.item ~= "" then add(tr("Detail_ItemCode"), src.item) end
-    if type(src.sourceMod) == "string" and src.sourceMod ~= "" then add(tr("Admin_Tx_Field_Mod"), src.sourceMod) end
+    -- a deposit's sourceMod is its source's id, not an integration's (the card names the source)
+    if type(src.sourceMod) == "string" and src.sourceMod ~= "" then
+        add(tr(src.kind == "exchange_deposit" and "Admin_Tx_Field_Origin" or "Admin_Tx_Field_Mod"), src.sourceMod)
+    end
     return tech
 end
 
@@ -1107,7 +1120,8 @@ end
 -- The window closed (its own chip, Escape, the page hid, or another owner took it over). The
 -- pick is left exactly as it is: the row the admin was reading is still the row they were
 -- reading, and picking it again opens the record once more.
-function Page:onTxDetailClosed()
+function Page:onTxDetailClosed(id)
+    if id ~= self.txDetailTx then return end
     self.txDetailSummary = nil
     self.txDetailEntry = nil
 end
@@ -1496,7 +1510,7 @@ function Page:transactionRow(e, lh, width)
     end
     local fee = txFeeText(e, cur or self.txSnapCur)
     if fee ~= nil then meta = meta ~= nil and (meta .. sep .. fee) or fee end
-    if type(e.sourceMod) == "string" and e.sourceMod ~= "" then
+    if e.kind == "exchange_deposit" or (type(e.sourceMod) == "string" and e.sourceMod ~= "") then
         local src = getText(T .. "Admin_Tx_Source", txSourceName(e))
         meta = meta ~= nil and (meta .. sep .. src) or src
     end
@@ -1526,6 +1540,7 @@ end
 -- transactions inside the same second included. Source and date filters belong to the server;
 -- sorting an older snapshot while the next read is pending or failed must not filter it away.
 function Page:rebuildTransactions()
+    self.txSources = C.exchangeSources   -- deposit rows spell their source by name
     local f = self.txF
     local snap = self.transactions
     local src = (snap and type(snap.entries) == "table") and snap.entries or {}
@@ -1802,7 +1817,7 @@ function Page:txRecordText(d)
     end
     pair(tr("Admin_Tx_Field_Origin"), txSourceName(d))
     if type(d.actor) == "string" and d.actor ~= "" then pair(tr("Admin_Tx_Field_Actor"), U.actorText(d.actor)) end
-    if type(d.sourceMod) == "string" and d.sourceMod ~= "" then
+    if d.kind ~= "exchange_deposit" and type(d.sourceMod) == "string" and d.sourceMod ~= "" then
         pair(tr("Admin_Tx_Field_Mod"), d.sourceMod)
     end
     -- its own line: a request id has no space in it, so it is the one field word wrap cannot
@@ -2312,6 +2327,17 @@ end
 -- by write permission, and one transaction's record is painted by the detail window, not here.
 function Page:prerender()
     if self.txSheetBar:getIsVisible() then self.txSheetBar:updatePos() end
+    -- a deposit source was taken or renamed (config push): the rows, and an open record's card and
+    -- its copyable text, follow. Tracked apart: a layout may have rebuilt the rows already.
+    if self.txSources ~= C.exchangeSources then self:rebuildTransactions() end
+    if self.txDetailSources ~= C.exchangeSources then
+        self.txDetailSources = C.exchangeSources
+        if self.txDetailTx ~= nil then
+            self.txDetailSummary = self:txSummaryText(self.txDetailEntry)
+            if self.txDetail ~= nil then self.txDetailText = self:txRecordText(self.txDetail) end
+            self:showTxDetail(false)
+        end
+    end
     self:drawTxList()
 end
 

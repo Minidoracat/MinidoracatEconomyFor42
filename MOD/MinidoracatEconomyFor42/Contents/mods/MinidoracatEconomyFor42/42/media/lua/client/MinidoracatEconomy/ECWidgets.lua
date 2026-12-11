@@ -730,12 +730,11 @@ end
 -- ---------- account / reason labels ----------
 --
 -- The ledger's account namespace is flat and its internal accounts are raw keys (SYSTEM_MINT,
--- MOD:<modId>, EXTERNAL_DISCORD_<currency>). A player account is the username itself and is
+-- MOD:<modId>, EXTERNAL_<source>_<currency>). A player account is the username itself and is
 -- never translated; everything else reads as words and the raw key never reaches the screen
--- (an integration names itself by its mod ID, which is data).
+-- (an integration names itself by its mod ID, a deposit source by the name it sent: data).
 local ACCOUNT_KEY = { SYSTEM_MINT = "Account_mint", SYSTEM_BURN = "Account_burn", SYSTEM_ADJUST = "Account_adjust" }
 local MOD_PREFIX_LEN = #"MOD:"
-local DISCORD_PREFIX_LEN = #"EXTERNAL_DISCORD_"
 
 function U.accountName(account)
     if type(account) ~= "string" or account == "" then return "-" end
@@ -744,8 +743,9 @@ function U.accountName(account)
     local key = ACCOUNT_KEY[account]
     if key then return getText(T .. key) end
     if cls == "mod" then return getText(T .. "Account_mod", string.sub(account, MOD_PREFIX_LEN + 1)) end
-    if cls == "discord" then
-        return getText(T .. "Account_discord", C.currencyName(string.sub(account, DISCORD_PREFIX_LEN + 1)))
+    if cls == "external" then
+        local source, currency = EC.externalSource(account)
+        return getText(T .. "Account_external", C.exchangeSourceName(source), C.currencyName(currency))
     end
     -- an unmapped SYSTEM_/EXTERNAL_ account
     logUnknown("account", account)

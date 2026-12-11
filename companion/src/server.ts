@@ -11,6 +11,9 @@ import type { AccountRecord } from "./accounts.ts";
 import type { Orders } from "./orders.ts";
 
 const SKEW_SECONDS = 300;
+// An order is a few hundred bytes. The body is read before the signature can be checked, so an
+// unauthenticated caller must not be able to make the process buffer an arbitrary amount.
+export const BODY_MAX_BYTES = 64 * 1024;
 
 /** What the API reads from the event store (EventStore satisfies it structurally). */
 export interface LedgerSource {
@@ -128,7 +131,7 @@ export function createServer({ config, store, accounts, watermark, orders, log =
         json(res, 503, { error: "config_unavailable" });
         return;
       }
-      json(res, 200, { currencies, durable: store.durable, currentEpoch: store.currentEpoch });
+      json(res, 200, { currencies, sources: orders.sourcesSupported(), durable: store.durable, currentEpoch: store.currentEpoch });
       return;
     }
     if (orders !== undefined && req.method === "POST" && url.pathname === "/orders") {
@@ -185,10 +188,20 @@ export function createServer({ config, store, accounts, watermark, orders, log =
 
   return http.createServer((req, res) => {
     const chunks: Buffer[] = [];
-    req.on("data", (c: Buffer) => chunks.push(c));
+    let size = 0;
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      // past the cap the body is dropped, never held: the answer is 413 whatever it says
+      if (size <= BODY_MAX_BYTES) chunks.push(c);
+      else chunks.length = 0;
+    });
     req.on("end", () => {
       // Nothing thrown here may escape: an uncaught throw kills the whole process.
       try {
+        if (size > BODY_MAX_BYTES) {
+          json(res, 413, { error: "body_too_large", max: BODY_MAX_BYTES });
+          return;
+        }
         const body = Buffer.concat(chunks).toString("utf8");
         let url: URL;
         try {

@@ -12,6 +12,18 @@
 
 格式基於 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)，版本號遵循 `{PZ版本}-{主版本}.{次版本}.{修訂}` 格式。
 
+## [Unreleased]
+
+### 新增
+
+- **外部積分存入可以寫出來自哪裡**：除了 Discord，服主自己接的其他積分服務（例如群組機器人或網站）也能把積分換成遊戲貨幣，並帶上自己的名稱；存入通知、錢包紀錄與對帳單都寫出這個名稱。原本的 Discord 存入照舊顯示「Discord」
+  - 例如通知會寫「QQ 群機器人 存入：1,000 貓幣（1,000 積分）」
+  - 存入通知裡的積分數也加上千分位，和金額一樣好讀
+  - 管理台金流頁的「Discord」群組改叫「外部存入」，帳戶類別改叫「外部來源」，可用來源名稱搜尋只看一個來源；「系統」頁列出每個來源累計存入多少
+  - 存入比率、單筆範圍與每日上限仍是每個幣別一組，所有來源一起算
+
+> 技術要點：companion 的 `POST /orders` 多了選填的 `source`（來源代號）與 `sourceName`（顯示名稱），沒帶就是 Discord，Watchcord 不必改。非 Discord 來源的訂單編號要以「代號-」開頭；每個來源有自己的外部帳戶，伺服器最多登錄 16 個來源（含 Discord）；請求本文上限 64 KiB。MOD 與 companion 要一起更新：`GET /currencies` 回 `sources: true` 才收非 Discord 來源或帶 `sourceName` 的訂單，舊版 MOD 時回 `source_unsupported`；回應沒有 `sources` 欄位表示 companion 還是舊版，這時不要送自訂來源。接法見 `docs/deposit-orders-api.md`。
+
 ## [42.22.2-0.31.1] - 2026-12-09
 
 ### 修正

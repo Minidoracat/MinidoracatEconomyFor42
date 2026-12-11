@@ -519,6 +519,7 @@ local function unicodeChar(code)
     code = code - 65536
     return string.char(55296 + math.floor(code / 1024), 56320 + code % 1024)
 end
+EC.unicodeChar = unicodeChar
 
 -- A raw control character (below 32) anywhere in a string is malformed JSON. The plain run before
 -- the next quote or backslash is checked and copied whole: a character-at-a-time loop costs a
@@ -722,7 +723,28 @@ end
 -- account of unknown purpose and never counted as minting. An unmapped SYSTEM_/EXTERNAL_
 -- account lands in "system" instead of disappearing, the same way txGroup keeps unknown kinds.
 -- ACCOUNT_CLASSES is the wire vocabulary (ids only, never a translated name) in display order.
-EC.ACCOUNT_CLASSES = { "player", "mint", "burn", "adjust", "mod", "discord", "system" }
+EC.ACCOUNT_CLASSES = { "player", "mint", "burn", "adjust", "mod", "external", "system" }
+
+-- External deposit accounts (ECExchange): one per source and currency. Discord's predates
+-- sources and keeps its name; every other source id is lowercase letters and digits (no
+-- underscore), so the first "_" after it ends the id. The id is never case-folded: Kahlua's
+-- string.upper/lower follow the JVM locale (a Turkish host turns "i" into a dotted capital).
+EC.EXCHANGE_SOURCE_DEFAULT = "discord"
+local DISCORD_ACCOUNT = "EXTERNAL_DISCORD_"
+
+function EC.externalAccount(source, currency)
+    if source == EC.EXCHANGE_SOURCE_DEFAULT then return DISCORD_ACCOUNT .. currency end
+    return "EXTERNAL_" .. source .. "_" .. currency
+end
+
+-- source id, currency of an external deposit account; nil for any other account.
+function EC.externalSource(account)
+    if type(account) ~= "string" then return nil end
+    if string.sub(account, 1, #DISCORD_ACCOUNT) == DISCORD_ACCOUNT and #account > #DISCORD_ACCOUNT then
+        return EC.EXCHANGE_SOURCE_DEFAULT, string.sub(account, #DISCORD_ACCOUNT + 1)
+    end
+    return string.match(account, "^EXTERNAL_([a-z][a-z0-9]*)_(.+)$")
+end
 
 function EC.accountClass(account)
     if type(account) ~= "string" or account == "" then return nil end
@@ -730,7 +752,7 @@ function EC.accountClass(account)
     if account == "SYSTEM_BURN" then return "burn" end
     if account == "SYSTEM_ADJUST" then return "adjust" end
     if string.sub(account, 1, 4) == "MOD:" then return "mod" end
-    if string.sub(account, 1, 17) == "EXTERNAL_DISCORD_" then return "discord" end
+    if EC.externalSource(account) then return "external" end
     if string.sub(account, 1, 7) == "SYSTEM_" or string.sub(account, 1, 9) == "EXTERNAL_" then
         return "system"
     end

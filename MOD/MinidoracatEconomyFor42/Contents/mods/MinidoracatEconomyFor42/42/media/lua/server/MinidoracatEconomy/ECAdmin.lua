@@ -2863,6 +2863,13 @@ local function txKeyword(rec, out, query, exact, itemTypes)
         textOf(payload.orderId), W.itemNameLower(out.item),
     }
     for _, account in ipairs(out.accounts) do fields[#fields + 1] = account end
+    -- a deposit is found by its source's display name as well as by its id; one written before
+    -- sources existed has no id and is Discord's
+    if out.kind == "exchange_deposit" and S.Exchange then
+        local id = textOf(out.sourceMod) ~= "" and out.sourceMod or EC.EXCHANGE_SOURCE_DEFAULT
+        fields[#fields + 1] = id
+        fields[#fields + 1] = textOf(S.Exchange.sourceName(id))
+    end
     for i = 1, #fields do
         local v = string.lower(fields[i])
         if v ~= "" then

@@ -1274,6 +1274,8 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 6    -- +6: second review of the one
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 34   -- +34: the check-in dot on the toolbar entry (scenario RH-1..11: the reward state pushed at hello, then by the tick only when a claim opens or closes or an open claim's reward day moves on, never on a quiet tick and without building a state to find out; a freeze, a balance cap, a respawn and the option fan-out each told once; a refused push leaves the player untold; RH-12..25, review rounds 1 to 4: a claim that reopens before the next tick, two objects of one account, a record that stops reading, a clock set back and put right adds no time, a closed claim across a day flip, a push that throws, the snapshot number, another object's claim moves the index on, an object that left is forgotten, the error owed after a claim reply, an error push that throws, a claim reply followed by the truth when that equals the last push, the refusal notice numbered between the pushes before and after it, a new character of a refused name told at once; DK-9: the toolbar badge is -1 for an open check-in without mail and the one status line names both; DK-10: the fallback button paints the same 8 px dot and its tip says so; RC-1..7: the client drops its reward state and mail count on identity.unverified and keeps out what left before it, ignores a refusal older than the state shown, keeps the state shown on a respawn and asks for the new one's, keeps a state that lands ahead of hello.ack after a verified respawn, keeps the newest snapshot by its number, and lets a newer claim reply or error push replace it)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 22   -- +22: the login streak (scenario LS-1..13: a day counts at the first threshold unclaimed and the opening push says so, an older record starts at 1 whatever it was paid, the next day makes 2, a refused claim still counts and that alone is pushed once, a day the server was down or up too briefly breaks nothing, a frozen day counts nothing and breaks, a witnessed missed day breaks when read while the record is left alone (admin lookup too), check-in off pauses both, a day moved back neither grows nor resets (the tick runs on it), no first threshold counts at login, a merge keeps the longer run and never adds, the uptime record keeps UPTIME_DAYS days and a run older than its floor reads broken; LS-14..19, review round 1: a tick's gap across the reset gives the day before its part, uptime needs the daily reward on at both ticks, a day from a clock set back pushes no newer day out, two one-day runs join up in a merge, a merge counts no day of its own, with no first threshold a few seconds up witness nothing; LS-20..22, review round 2: a merge that moved the record on first keeps yesterday's part out of today, a stalled gap over the reset gives yesterday nothing, a day the daily reward was off stays uncounted when it is switched on before the next tick)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: single player has no role (scenario RL: the build entry and both manager checks say no and the ATM stays guarded without raising an error a pcall would catch; a non-player, false or nil manages nothing the same way)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 13   -- +13: deposit sources (scenario 34 SRC-1..11: no source is Discord's, a named source's own external account, the source table recorded, renamed and pushed, malformed ids and names and a missing id prefix refused, the length edges, one daily cap across sources, the source limit, hello.ack, admin.system per source, the transactions page by group, class and name; TX-10 the external account's name and generic words; RC-8 the notice names its source and formats its points)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: review of deposit sources (scenario 34 SRC-12: a ledger refusal records no source and renames none; SRC-13: a failed order naming no source is Discord's; SRC-14: the companion's name rule; SRC-15: a deposit without a source id follows Discord's name)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -5106,6 +5108,196 @@ nowMs = nowMs + 600
 fire("OnClientCommand", EC.COMMAND_MODULE, "admin.system", boss, { requestId = "sys34" })
 local sys = lastSent("admin.system").args
 check(type(sys.exchange) == "table" and sys.exchange.tombstones == Ex.stats().tombstones and sys.exchange.tombstoneMax == Ex.TOMBSTONE_MAX, "admin.system reports the exchange stats")
+-- deposit sources: an order may name the source it comes from and the name players see for it
+do
+    nowMs = nowMs + 86400000     -- next day: caps reset
+    local function reasonOf(id)
+        local found = nil
+        for _, e in ipairs(events("exchange.failed")) do if e.orderId == id then found = e end end
+        return found
+    end
+    local function sourceEvent(name)
+        for _, e in ipairs(events("exchange.source")) do if e.name == name then return e end end
+        return nil
+    end
+    -- a command and the reads it queued (admin.transactions answers from the tick)
+    local function ask(who, name, args, replyName)
+        nowMs = nowMs + 700
+        sentCommands = {}
+        args = args or {}
+        args.requestId = name .. nowMs
+        fire("OnClientCommand", EC.COMMAND_MODULE, name, who, args)
+        for _ = 1, 20 do fire("OnTickEvenPaused") end
+        local sent = lastSent(replyName or name)
+        return sent and sent.args or {}
+    end
+    local function deposit(fields)
+        fields.currency, fields.rateSnapshot, fields.rateVersion = "cat", 4, 2
+        fields.username = fields.username or "zed"
+        fields.amount = fields.amount or 20
+        fields.points = fields.amount * 4
+        order(fields)
+    end
+    local z0 = bal("zed")
+    sentCommands = {}
+    deposit({ orderId = "s0" })
+    tick()
+    local n0 = lastSent("exchange.notice")
+    rc = L.receipts("zed")
+    check(bal("zed") == z0 + 20 and rc[#rc].counterparty == "EXTERNAL_DISCORD_cat" and rc[#rc].sourceMod == "discord"
+        and n0 and n0.args.source == "discord" and n0.args.sourceName == "Discord"
+        and #events("exchange.source") == 0 and lastSent("config") == nil,
+        "SRC-1: an order naming no source is Discord's: its account, its id on the receipt, its name in the notice, no source change")
+    local discordPaid = L.getBalance("EXTERNAL_DISCORD_cat", "cat").available
+    sentCommands = {}
+    deposit({ orderId = "qq-1", source = "qq", sourceName = "QQ Bot" })
+    tick()
+    local n1, pushed, se = lastSent("exchange.notice"), lastSent("config"), sourceEvent("QQ Bot")
+    local dep = nil   -- event files are read in no particular order: find the line by its order
+    for _, e in ipairs(events("exchange.deposited")) do if e.orderId == "qq-1" then dep = e end end
+    rc = L.receipts("zed")
+    check(bal("zed") == z0 + 40 and L.getBalance("EXTERNAL_qq_cat", "cat").available == -20
+        and L.getBalance("EXTERNAL_DISCORD_cat", "cat").available == discordPaid and L.conservation("cat") == 0
+        and rc[#rc].counterparty == "EXTERNAL_qq_cat" and rc[#rc].sourceMod == "qq"
+        and dep and dep.source == "qq" and Ex.order("qq-1").source == "qq",
+        "SRC-2: a named source pays from its own EXTERNAL_<source>_<currency> account and its id rides the receipt and the events")
+    check(n1 and n1.args.source == "qq" and n1.args.sourceName == "QQ Bot" and Ex.sources().qq == "QQ Bot"
+        and se and se.source == "qq" and se.before == nil
+        and pushed and pushed.args.exchangeSources.qq == "QQ Bot" and pushed.args.exchangeSources.discord == "Discord",
+        "SRC-3: its first deposit records the source: the notice names it, exchange.source is emitted and every client gets the table")
+    sentCommands = {}
+    deposit({ orderId = "qq-2", source = "qq", sourceName = "QQ Robot" })
+    tick()
+    local renamed, n2, re = lastSent("config"), lastSent("exchange.notice"), sourceEvent("QQ Robot")
+    sentCommands = {}
+    deposit({ orderId = "qq-3", source = "qq" })
+    tick()
+    local n3 = lastSent("exchange.notice")
+    check(re and re.before == "QQ Bot" and renamed and renamed.args.exchangeSources.qq == "QQ Robot" and n2.args.sourceName == "QQ Robot"
+        and n3 and n3.args.sourceName == "QQ Robot" and lastSent("config") == nil and #events("exchange.source") == 2
+        and Ex.sources().qq == "QQ Robot" and bal("zed") == z0 + 80,
+        "SRC-4: a later order with a new name renames the source; one without a name keeps it and pushes nothing")
+    -- refusals: each is final for its order, moves nothing and records no source
+    local zBefore = bal("zed")
+    local refused = {
+        { "Qq-4", { source = "Qq" }, "invalid_source" },
+        { "q_q-4", { source = "q_q" }, "invalid_source" },
+        { "e-4", { source = "" }, "invalid_source" },
+        { "abcdefghijklmnopq-4", { source = "abcdefghijklmnopq" }, "invalid_source" },
+        { "1qq-4", { source = "1qq" }, "invalid_source" },
+        { "n-4", { source = 5 }, "invalid_source" },
+        { "b-4", { source = false }, "invalid_source" },
+        { "qq-n1", { source = "qq", sourceName = "QQ\nBot" }, "invalid_source" },
+        { "qq-n2", { source = "qq", sourceName = "" }, "invalid_source" },
+        { "qq-n3", { source = "qq", sourceName = string.rep("x", 33) }, "invalid_source" },
+        { "qq-n4", { source = "qq", sourceName = 7 }, "invalid_source" },
+        { "qq-n5", { source = "qq", sourceName = " QQ" }, "invalid_source" },
+        { "wx9", { source = "wx" }, "invalid_order" },
+        { "qq-9", { source = "wx" }, "invalid_order" },
+    }
+    for _, r in ipairs(refused) do
+        local fields = { orderId = r[1] }
+        for k, v in pairs(r[2]) do fields[k] = v end
+        deposit(fields)
+    end
+    tick()
+    local wrong = {}
+    for _, r in ipairs(refused) do
+        local ev = reasonOf(r[1])
+        if not ev or ev.reason ~= r[3] or Ex.order(r[1]).status ~= "failed" then wrong[#wrong + 1] = r[1] end
+    end
+    check(#wrong == 0 and bal("zed") == zBefore and Ex.sources().wx == nil and EC.countKeys(Ex.sources()) == 2 and Ex.sources().qq == "QQ Robot",
+        "SRC-5: a malformed source id or name, or an id without its source's prefix, fails the order and changes nothing: " .. table.concat(wrong, ","))
+    deposit({ orderId = "abcdefghijklmnop-1", source = "abcdefghijklmnop", sourceName = string.rep("n", 32) })
+    tick()
+    check(Ex.order("abcdefghijklmnop-1").status == "deposited" and Ex.sources().abcdefghijklmnop == string.rep("n", 32) and bal("zed") == zBefore + 20,
+        "SRC-6: a 16-character id and a 32-character name are taken")
+    -- the daily caps stay per currency: every source counts toward the same account and server totals
+    -- (the inbox is read in name order: qq-5 before s1)
+    deposit({ orderId = "qq-5", source = "qq", amount = 190 })
+    deposit({ orderId = "s1" })
+    tick()
+    local capped = reasonOf("s1")
+    check(Ex.order("qq-5").status == "deposited" and capped and capped.reason == "daily_cap" and capped.scope == "account" and capped.used == 290
+        and bal("zed") == zBefore + 210,
+        "SRC-7: deposits of two sources share one account's daily cap")
+    -- a full source table refuses a new source and still takes the ones it knows
+    local maxBefore, bobBefore = Ex.SOURCES_MAX, bal("bob")
+    Ex.SOURCES_MAX = 4
+    deposit({ orderId = "wx-1", source = "wx", sourceName = "WeChat", username = "bob" })
+    deposit({ orderId = "zz-1", source = "zz", sourceName = "Zed", username = "bob" })
+    deposit({ orderId = "qq-6", source = "qq", username = "bob" })
+    tick()
+    local full = reasonOf("zz-1")
+    check(full and full.reason == "source_limit" and full.max == 4 and Ex.sources().zz == nil and Ex.sources().wx == "WeChat"
+        and Ex.order("qq-6").status == "deposited" and bal("bob") == bobBefore + 40 and L.getBalance("EXTERNAL_zz_cat", "cat").available == 0,
+        "SRC-8: at the source limit a new source is refused before any money moves; known sources keep depositing")
+    Ex.SOURCES_MAX = maxBefore
+    -- what clients and administrators read
+    local ack = ask(zed, "hello", nil, "hello.ack")
+    check(ack.exchangeSources and ack.exchangeSources.wx == "WeChat" and ack.exchangeSources.qq == "QQ Robot" and ack.exchangeSources.discord == "Discord",
+        "SRC-9: hello.ack carries the source table")
+    local srcSys = ask(boss, "admin.system").exchange
+    local list = srcSys and srcSys.sources or {}
+    check(#list == 4 and list[1].id == "abcdefghijklmnop" and list[2].id == "discord" and list[3].id == "qq" and list[4].id == "wx"
+        and list[3].name == "QQ Robot" and list[3].paid.cat == 270 and list[3].paid.survivor == nil and list[4].paid.cat == 20
+        and list[2].paid.cat == -L.getBalance("EXTERNAL_DISCORD_cat", "cat").available,
+        "SRC-10: admin.system lists every source, by id, with what it has paid in per currency")
+    local grp = ask(boss, "admin.transactions", { group = "exchange" })
+    local cls = ask(boss, "admin.transactions", { accountClass = "external" })
+    local byName = ask(boss, "admin.transactions", { query = "robot" })
+    local kinds, qqRows = true, 0
+    for _, e in ipairs(grp.entries or {}) do if e.kind ~= "exchange_deposit" then kinds = false end end
+    for _, e in ipairs(byName.entries or {}) do if e.sourceMod == "qq" then qqRows = qqRows + 1 end end
+    check(kinds and (grp.total or 0) > 0 and cls.total == grp.total and cls.accountClass == "external"
+        and qqRows == 5 and byName.total == 5,
+        "SRC-11: the transactions page finds every source's deposits by group and class, and a source's by its name")
+    -- an order the ledger refuses after its source checked out records nothing about the source:
+    -- not a new one, not a rename
+    nowMs = nowMs + 86400000
+    local srcEvents, frozen = #events("exchange.source"), S.modData().frozen
+    sentCommands = {}
+    frozen.zed = { by = "admin", at = nowMs }
+    deposit({ orderId = "fz-1", source = "fz", sourceName = "Frozen" })
+    deposit({ orderId = "qq-7", source = "qq", sourceName = "QQ Frozen" })
+    tick()
+    frozen.zed = nil
+    local fz, q7 = reasonOf("fz-1"), reasonOf("qq-7")
+    check(fz and fz.reason == "account_frozen" and fz.source == "fz" and q7 and q7.reason == "account_frozen"
+        and Ex.sources().fz == nil and Ex.sources().qq == "QQ Robot" and #events("exchange.source") == srcEvents
+        and lastSent("config") == nil and L.getBalance("EXTERNAL_fz_cat", "cat").available == 0,
+        "SRC-12: a deposit the ledger refuses neither records its source nor renames a known one")
+    local boolSrc = reasonOf("b-4")
+    check(capped.source == "discord" and Ex.order("s1").source == "discord" and boolSrc and boolSrc.source == nil and Ex.order("b-4").source == nil,
+        "SRC-13: a failed order naming no source is Discord's on its event and its record; a malformed one is nobody's")
+    -- the companion's name rule: no C1 control or line separator, no space of any kind at either end
+    local u = EC.unicodeChar
+    local badNames = {
+        { "qq-u1", "QQ" .. u(0x85) .. "Bot" }, { "qq-u2", "QQ" .. u(0x2028) .. "Bot" }, { "qq-u3", u(0xA0) .. "QQ" },
+        { "qq-u4", "QQ" .. u(0x3000) }, { "qq-u5", u(0xFEFF) .. "QQ" }, { "qq-u6", "QQ" .. u(0x2009) },
+    }
+    for _, b in ipairs(badNames) do deposit({ orderId = b[1], source = "qq", sourceName = b[2], username = "bob" }) end
+    local inner = u(0x7A4D) .. u(0x5206) .. u(0x3000) .. u(0x5546) .. u(0x5E97)
+    deposit({ orderId = "cn-1", source = "cn", sourceName = inner, username = "bob" })
+    tick()
+    local wrongNames = {}
+    for _, b in ipairs(badNames) do
+        local ev = reasonOf(b[1])
+        if not ev or ev.reason ~= "invalid_source" then wrongNames[#wrongNames + 1] = b[1] end
+    end
+    check(#wrongNames == 0 and Ex.sources().qq == "QQ Robot" and Ex.order("cn-1").status == "deposited" and Ex.sources().cn == inner,
+        "SRC-14: a name with a C1 control, a line separator or an outer space is refused; an inner one is kept: " .. table.concat(wrongNames, ","))
+    -- a deposit booked before sources existed carries no source id: it is Discord's and follows its renames
+    local legacy = L.credit("bob", "cat", 1, "EXTERNAL_DISCORD_cat", { kind = "exchange_deposit", requestId = "legacy:1",
+        reasonCode = "exchange_deposit", payload = { orderId = "legacy1" } })
+    deposit({ orderId = "s-w1", source = "discord", sourceName = "Watchcord", username = "bob" })
+    tick()
+    local renamedRows = ask(boss, "admin.transactions", { query = "watchcord" })
+    local legacyFound = false
+    for _, e in ipairs(renamedRows.entries or {}) do if e.txId == legacy.txId then legacyFound = true end end
+    check(legacy.ok and Ex.sources().discord == "Watchcord" and legacyFound,
+        "SRC-15: a deposit without a source id is found under Discord's current name")
+end
 SandboxVars.MinidoracatEconomy.CatRatePointsPerCoin = nil
 SandboxVars.MinidoracatEconomy.CatPerOrderMin = nil
 SandboxVars.MinidoracatEconomy.CatPerOrderMax = nil
@@ -5493,8 +5685,10 @@ io.write("scenario 36: administrator transaction ledger\n")
     -- 帳戶分類篩選（accountClass）：分類由帳戶名推導，與來源 group 正交
     check(EC.accountClass(nil) == nil and EC.accountClass("") == nil and EC.accountClass(12) == nil
         and EC.accountClass("MOD:") == "mod" and EC.accountClass("MOD") == "player"
-        and EC.accountClass("EXTERNAL_DISCORD_") == "discord" and EC.accountClass("EXTERNAL_STEAM_1") == "system",
-        "missing account names stay unknown and only complete reserved prefixes are classified")
+        and EC.accountClass("EXTERNAL_DISCORD_cat") == "external" and EC.accountClass("EXTERNAL_qq_cat") == "external"
+        and EC.accountClass("EXTERNAL_DISCORD_") == "system" and EC.accountClass("EXTERNAL_QQ_cat") == "system"
+        and EC.accountClass("EXTERNAL_STEAM_1") == "system" and EC.accountClass("EXTERNAL_q_") == "system",
+        "missing account names stay unknown, only complete reserved prefixes are classified, and an external source id is lowercase")
     local escrow = L.post({
         kind = "other_escrow", requestId = "ledger-escrow", reasonCode = "escrow_hold", actor = "ledger-buyer",
         postings = {
@@ -5533,11 +5727,11 @@ io.write("scenario 36: administrator transaction ledger\n")
         and burnRows.entries[1].txId == purchase.txId and burnRows.entries[3].txId == sweep.txId,
         "the class filter runs before the 200-row bound: the oldest burn survives 221 newer unrelated mints")
     local adjustRows = cmd(reader, "admin.transactions", { accountClass = "adjust" })
-    local discordRows = cmd(reader, "admin.transactions", { accountClass = "discord" })
+    local discordRows = cmd(reader, "admin.transactions", { accountClass = "external" })
     check(adjustRows and adjustRows.total == 1 and adjustRows.entries[1].txId == adjustment.txId
         and adjustRows.accountClass == "adjust"
         and discordRows and discordRows.total == 1 and discordRows.entries[1].txId == deposit.txId
-        and discordRows.accountClass == "discord",
+        and discordRows.accountClass == "external",
         "SYSTEM_ADJUST and EXTERNAL_DISCORD_<currency> are separate classes and each reply echoes the one asked for")
     local modRows = cmd(reader, "admin.transactions", { accountClass = "mod" })
     check(modRows and modRows.total == 1 and modRows.entries[1].txId == integration.txId
@@ -5557,7 +5751,7 @@ io.write("scenario 36: administrator transaction ledger\n")
         "classes are case-sensitive: a player who named himself system_mint is not the faucet")
     local narrowed = cmd(reader, "admin.transactions", { accountClass = "mint", group = "rewards", currency = "survivor" })
     local wrongCurrency = cmd(reader, "admin.transactions", { accountClass = "mint", group = "rewards", currency = "cat" })
-    local wrongGroup = cmd(reader, "admin.transactions", { accountClass = "discord", group = "rewards" })
+    local wrongGroup = cmd(reader, "admin.transactions", { accountClass = "external", group = "rewards" })
     check(narrowed and narrowed.total == 1 and narrowed.entries[1].amounts.survivor == 30
         and wrongCurrency and not wrongCurrency.error and #wrongCurrency.entries == 0
         and wrongGroup and not wrongGroup.error and #wrongGroup.entries == 0,
@@ -24818,6 +25012,14 @@ check(call(W.titledName, "\233\155\156\232\170\140", { title = "Fishing Weekly #
     and call(W.titledName, "\233\155\156\232\170\140", nil) == "\233\155\156\232\170\140"
     and dicts.EN[T .. "Market_Titled"] == "%1 (%2)",
     "VN-11: the item type's name with the original title in brackets (CH full-width, EN plain), unchanged without one")
+-- TX-10: an external deposit account reads as its source's name and the currency; the class and
+-- the posting kind have their generic words
+EC.Client.exchangeSourceName = function(id) return ({ qq = "QQ Robot", discord = "Discord" })[id] or id end
+EC.Client.currencyName = function(id) return "<" .. id .. ">" end
+check(call(U.accountName, "EXTERNAL_qq_cat") == "QQ Robot <cat>" and call(U.accountName, "EXTERNAL_DISCORD_survivor") == "Discord <survivor>"
+    and call(U.accountClassName, "external") == say("Admin_Tx_Class_external") and dict[T .. "Account_discord"] == nil
+    and call(U.postingKindText, "exchange_deposit") == say("Kind_exchange_deposit") and not string.find(say("Kind_exchange_deposit"), "Discord", 1, true),
+    "TX-10: an external account is named by its source and currency; the external class and the deposit kind read generically")
 require, getText, getTextOrNull, EC.Client, EC.log = saved.require, saved.getText, saved.getTextOrNull, saved.client, saved.log
 ISButton, ISPanel = saved.ISButton, saved.ISPanel
 end)()
@@ -25792,6 +25994,26 @@ local took = C.rewards ~= nil and C.rewards.canClaim == false and C.rewards.clai
 server("rewards.state", { ok = false, error = "data_unreadable", seq = 14 })
 check(took and C.rewards == nil and C.rewardsError == "data_unreadable",
     "RC-6: a newer claim reply replaces the snapshot shown, and a newer error push drops it")
+-- RC-8: a deposit notice names the source the server sent, else the client's table, and its
+-- points go through the same number format as the amount
+do
+    local toastText, savedUI = nil, C.UI
+    C.toast = function(msg) toastText = msg end
+    C.UI = { amountText = function(n) return "#" .. tostring(n) end }
+    getText = function(key, ...) return key .. "|" .. table.concat({ ... }, "|") end
+    server("config", { exchangeSources = { discord = "Discord", qq = "QQ Robot" } })
+    server("exchange.notice", { source = "qq", currency = "cat", amount = 1200, points = 4800 })
+    local fromTable = toastText
+    server("exchange.notice", { source = "qq", sourceName = "QQ Bot", currency = "cat", amount = 5, points = 20 })
+    local fromServer = toastText
+    server("exchange.notice", { currency = "cat", amount = 5, points = 20 })
+    local noSource = toastText
+    C.UI = savedUI
+    local key = "IGUI_MinidoracatEconomy_Exchange_Notice_deposited|"
+    check(fromTable == key .. "QQ Robot|#1200|" .. C.currencyName("cat") .. "|#4800"
+        and string.find(fromServer, key .. "QQ Bot|", 1, true) == 1 and string.find(noSource, key .. "Discord|", 1, true) == 1,
+        "RC-8: the deposit notice names its source and formats its points like the amount (" .. tostring(fromTable) .. ")")
+end
 require, EC.Client, Events, isClient = saved.require, saved.client, saved.events, saved.isClient
 sendClientCommand, getPlayer, getText = saved.send, saved.getPlayer, saved.getText
 if EC.v1 then EC.v1.Client = saved.v1client end

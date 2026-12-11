@@ -2992,7 +2992,12 @@ function Admin:receiptCard(e)
         P.cardRow(rows, tr("Wallet_Reserved"), P.fromTo(e.reservedBefore, e.reservedAfter))
     end
     P.cardRow(rows, tr("Admin_Audit_Col_Reason"), e.reasonText)
-    P.cardRow(rows, tr("ACard_SourceMod"), e.sourceMod)
+    if e.kind == "exchange_deposit" then
+        -- a deposit's sourceMod is its deposit source's id, named by the name the source sent
+        P.cardRow(rows, tr("Admin_Tx_Field_Origin"), C.exchangeSourceName(e.sourceMod or EC.EXCHANGE_SOURCE_DEFAULT), nil, nil)
+    else
+        P.cardRow(rows, tr("ACard_SourceMod"), e.sourceMod)
+    end
     P.cardRow(tech, tr("Admin_Col_Tx"), e.txId)
     if hasItem then P.cardRow(tech, tr("Detail_ItemCode"), e.item) end
     local user = tostring(self.lookupUser or "-")
@@ -3211,7 +3216,9 @@ function Admin:receiptDetailText(e)
             qty ~= nil and tostring(math.floor(qty)) or "-")
     end
     if e.reasonText then body = body .. "\n" .. getText(T .. "Admin_Rcpt_Reason", e.reasonText) end
-    if e.sourceMod then
+    if e.kind == "exchange_deposit" then
+        body = body .. "\n" .. getText(T .. "Admin_Tx_Source", C.exchangeSourceName(e.sourceMod or EC.EXCHANGE_SOURCE_DEFAULT))
+    elseif e.sourceMod then
         body = body .. "\n" .. getText(T .. "Admin_Rcpt_Source", tostring(e.sourceMod))
     end
     if e.before ~= nil or e.after ~= nil then
@@ -3928,6 +3935,17 @@ function Admin:refreshSystemReader()
         local today = 0
         for _, value in pairs(type(exchange.depositedToday) == "table" and exchange.depositedToday or {}) do today = today + (tonumber(value) or 0) end
         addReaderLine(rows, tr("Admin_Sys_Exchange"), getText(T .. "Admin_Sys_ExchangeValue", amountText(today), amountText(exchange.tombstones or 0), amountText(exchange.tombstoneMax or 0), tostring(math.floor(tonumber(exchange.inboxFiles) or 0))))
+        -- one line per deposit source: what it has paid in so far, per currency (ECExchange.stats)
+        local sep = tr("Admin_Set_ListSep")
+        for _, src in ipairs(type(exchange.sources) == "table" and exchange.sources or {}) do
+            local parts = {}
+            for _, id in ipairs(EC.CURRENCY_ORDER) do
+                local value = type(src.paid) == "table" and tonumber(src.paid[id]) or nil
+                if value ~= nil then parts[#parts + 1] = amountText(value) .. " " .. currencyName(id) end
+            end
+            local name = type(src.name) == "string" and src.name or C.exchangeSourceName(src.id)
+            addReaderLine(rows, getText(T .. "Admin_Sys_ExchangeSource", name), #parts > 0 and table.concat(parts, sep) or amountText(0), nil, nil)
+        end
     end
     -- files: the catalog and the whitelist name their failure with a code plus what the file got
     -- wrong (U.fileErrorText words both)
@@ -3983,7 +4001,7 @@ function Admin:onToggleClick()
     })
 end
 
--- Player-to-player transfer of the selected currency. A currency players can buy with Discord
+-- Player-to-player transfer of the selected currency. A currency players can buy with external
 -- points (it has an exchange rate) gets the laundering warning on top: opening it lets points
 -- change hands directly between players (design player-transfer.md 2.1).
 function Admin:onCurrencyTransferClick()
@@ -6307,6 +6325,7 @@ function Admin:reselect(list, rows, previous, apply)
 end
 
 function Admin:rebuildReceipts()
+    self.receiptSources = C.exchangeSources   -- deposit lines spell their source by name
     local rows = {}
     -- receipt file lines (delta / availableAfter) once they arrived, else the ring (amount / after);
     -- the reserved bucket's mirror lines are left out, as on the player's own statement
@@ -8342,7 +8361,7 @@ end
 -- Data: admin.system's `issuedDaily` (the last seven reward days, oldest first, per currency:
 -- checkin, milestone, buyback, mint, burn, unknown). The bars stack check-ins, milestones,
 -- buyback and the rest of the system's issue (mint minus the three) above zero and the total
--- removed below it; the line is the net. Integrations, Discord deposits and admin adjustments
+-- removed below it; the line is the net. Integrations, external deposits and admin adjustments
 -- are not in these figures, and the card says so. No read of its own.
 
 -- legend order = the stack order of the bars: { label key, palette, index }
@@ -9130,6 +9149,8 @@ function Admin:prerender()
     if self.width ~= self.layoutW or self.height ~= self.layoutH then
         self:layout()
     end
+    -- a deposit source was taken or renamed (config push): the receipt rows and an open card follow
+    if self.lookup and self.receiptSources ~= C.exchangeSources then self:rebuildReceipts() end
 
     local now = EC.now()
     -- permission collapse: re-read the role at most twice a second

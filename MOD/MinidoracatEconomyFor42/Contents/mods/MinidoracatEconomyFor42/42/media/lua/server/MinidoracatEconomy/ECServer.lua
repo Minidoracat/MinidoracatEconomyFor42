@@ -1130,6 +1130,7 @@ handlers.hello = function(player, args)
         atms = S.AtmMap and S.AtmMap.flat() or nil,   -- map ATMs seen so far, flat x, y, z (ECAtmMap)
         unclaimed = S.Mailbox and S.Mailbox.unclaimed(account) or 0,   -- the float button badge
         radio = S.Radio and S.Radio.clientInfo() or nil,   -- channel name registration on the client
+        exchangeSources = S.Exchange and S.Exchange.sources() or nil,   -- deposit source id -> display name
     })
 end
 

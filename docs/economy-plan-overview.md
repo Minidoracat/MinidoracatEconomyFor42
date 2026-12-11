@@ -28,7 +28,7 @@
 | 名詞 | 說明 |
 |---|---|
 | 倖存幣（`survivor`） | 遊戲內主要貨幣，**市場唯一報價單位**。來源：每日簽到、生存里程碑、售出物品；用途：市場買賣、刊登費、稅。可透過市場交易在玩家之間流動。名稱是出貨預設，管理員可改。 |
-| 貓幣（`cat`） | 由 Discord 積分存入而來的第二貨幣。只能在社群目錄消費，**不可轉讓、不進市場**，與倖存幣不互換（政策上可開一條「貓幣→倖存幣」單向且有上限的兌換，預設關）。名稱是出貨預設，管理員可改。 |
+| 貓幣（`cat`） | 由外部積分存入而來的第二貨幣（Discord 積分，或服主接上的其他存入來源）。只能在社群目錄消費，**不可轉讓、不進市場**，與倖存幣不互換（政策上可開一條「貓幣→倖存幣」單向且有上限的兌換，預設關）。名稱是出貨預設，管理員可改。 |
 | 贊助幣（未來） | 若日後 Discord 有斗內貨幣，會對應到第三種獨立遊戲內貨幣與專屬目錄；預設永不提領。新增只是在貨幣註冊表加一列。 |
 | 貨幣註冊表 | MOD 內宣告所有貨幣的表：id、預設名（四語翻譯）、預設圖示、是否為市場單位、是否啟用、上限。所有指令／API／設定都以「幣別」為參數，程式不寫死任何一種幣。 |
 | 名稱覆寫／圖示覆寫 | 管理員在面板改顯示名（單一字串，不分語言）；把 64x64 PNG 放進伺服器 `icons/<幣別>.png` 覆寫圖示，玩家端自動同步下載。都不改就用預設。 |
@@ -64,7 +64,7 @@
 | server Lua | 跑在伺服器上的 MOD 程式；所有錢與物品的判定都在這裡。玩家端只送「意圖」，不持有餘額。 |
 | 帳本／posting | 每筆交易由多條 posting 組成（誰的哪種幣加減多少），**每種幣加總為零**。餘額是 posting 的累計結果，沒有「設定餘額」這個操作。 |
 | mint／burn | 發行／銷毀。發行來自簽到、里程碑、系統商店收購；銷毀來自費稅、系統商店售出。兩者都透過系統帳戶記帳，所以可以稽核。 |
-| `EXTERNAL_DISCORD_<幣別>` | 代表「Discord 那一側」的系統帳戶。存入＝它付給玩家；管理員補償＝玩家付回它。它的餘額就是「目前有多少幣是 Discord 積分換來的」。 |
+| `EXTERNAL_DISCORD_<幣別>`／`EXTERNAL_<來源>_<幣別>` | 代表「外部存入來源那一側」的系統帳戶，每個來源一個（Discord 沿用舊名，其他來源用自己的代號）。存入＝它付給玩家；管理員補償走一般調帳（`SYSTEM_ADJUST`），不回到它身上。它的餘額負值就是「這個來源累計換進多少幣」。 |
 | Global ModData | PZ 提供給 MOD 的伺服器端資料表，**隨世界存檔一起落盤**。本 MOD 的權威狀態放在這裡。注意：任何已登入的玩家 client 都能請求讀取它（見 §6.2）。 |
 | 世界存檔 | 伺服器依 `SaveWorldEveryMinutes` 定期把世界、玩家與 Global ModData 寫到磁碟，期間會**凍結全服**幾百毫秒到數秒。崩潰時一切回到上次存檔。 |
 | 存檔水位（durable） | 「哪些事件已經寫進存檔、崩潰也不會消失」的分界。companion 解析 `global_mod_data.bin` 讀出 `meta.seq` 得知。 |
@@ -75,18 +75,18 @@
 | 冪等（idempotent） | 同一個請求重送多次，效果只發生一次。所有會動錢的請求都帶唯一 ID。 |
 | `OnTickEvenPaused` | 唯一在「空服暫停」時仍會觸發的事件；到期、日切、inbox 輪詢都掛在它上面並節流。 |
 | 三方對帳 | 物品存檔（背景佇列）與 Global ModData（同輪存檔）不保證同時落盤，所以崩潰後要比對「容器／玩家資料／經濟義務」三方，標記可疑而不自動補發。 |
-| 管理員補償 | v1 唯一的「錢從遊戲流回 Discord」路徑：管理員在遊戲內做反向 posting，再在 Watchcord 後台退回積分；兩邊都留稽核。 |
+| 管理員補償 | v1 唯一的「錢從遊戲流回 Discord」路徑：管理員在遊戲內做反向調帳（`玩家 → SYSTEM_ADJUST`，帶原存入的 `txId`），再在 Watchcord 後台退回積分；兩邊都留稽核。 |
 
 ### 2.3 外部整合
 
 | 名詞 | 說明 |
 |---|---|
-| Watchcord | 社群的 Discord 積分 bot（Node＋PostgreSQL）。擁有積分、比率、上限；是 companion API 的**唯一呼叫方**。 |
+| Watchcord | 社群的 Discord 積分 bot（Node＋PostgreSQL）。擁有積分；是 companion API 的主要呼叫方。其他持有 companion 密鑰的服務也能以自己的來源代號下存入訂單（[`deposit-orders-api.md`](deposit-orders-api.md)）。 |
 | companion（economy-companion） | 跑在 PZ 主機上的 Node 程式：讀事件檔、解析存檔水位、對應 username↔SteamID、提供內網 HTTP API、寫 inbox。**不寫任何資料庫**。 |
 | `GET /ledger` | Watchcord 輪詢用的端點：拉取所有事件（帶 `durable` 旗標），寫進自己的 PostgreSQL 作為完整帳本副本（＝異地備份）。 |
-| `POST /orders` | Watchcord 建立「存入訂單」的端點。v1 只有存入。 |
+| `POST /orders` | 建立「存入訂單」的端點。v1 只有存入；訂單可帶選填的來源代號與顯示名稱，沒帶就是 Discord。 |
 | username／SteamID64 | PZ 帳號名（伺服器指派、帳本的鍵）與 Steam 身分。Lua 拿不到無損的 SteamID64，對應由 companion 讀伺服器的 whitelist 與 `players.db` 快取完成。 |
-| HMAC | API 請求簽章，確保只有 Watchcord 能呼叫 companion。 |
+| HMAC | API 請求簽章，確保只有持有共享密鑰的服務（Watchcord 或服主自己接的存入來源）能呼叫 companion。 |
 | rateIn／rateVersion | 存入比率：`貓幣 = floor(積分 / rateIn)`。**由遊戲端 config 擁有**（沙盒選項是啟動預設，管理面板可隨時改，每改一次 `rateVersion` +1）；companion 以 `GET /currencies` 給 Watchcord，Watchcord 建單時釘進訂單；Lua 入帳時驗證比率仍有效，不合就退回積分。 |
 | v1 提領／v2 提領 | **提領＝把遊戲內貓幣換回 Discord 積分**（遊戲→Discord 方向）。v1 不做；v2 若開放，要等世界存檔後才在 Discord 端入帳（因為崩潰會回滾遊戲內扣款，但 Discord 端加分不會）。 |
 | RCON | 伺服器遠端指令通道。到不了 Lua；本設計**不用**它觸發存檔（會凍結全服、且不重置引擎排程）。 |

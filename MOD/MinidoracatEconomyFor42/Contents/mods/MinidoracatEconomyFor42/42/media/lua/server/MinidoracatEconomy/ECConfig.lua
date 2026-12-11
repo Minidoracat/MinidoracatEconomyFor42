@@ -2,9 +2,9 @@
 --
 -- Static half: EC.CURRENCIES (ECCore). Runtime half lives in Global ModData
 -- `config.currencies[id] = { nameOverride, enabled, directTransfer, iconHash, balanceMax, exchange = {...} }`.
--- Exchange numbers (Discord points -> coins) are owned in-game: sandbox gives the boot default,
--- admins override at runtime, every change bumps `rateVersion` and emits `admin.config` so the
--- companion can project `GET /currencies` for Watchcord (persistence spec 5.4).
+-- Exchange numbers (external points -> coins, every deposit source alike) are owned in-game:
+-- sandbox gives the boot default, admins override at runtime, every change bumps `rateVersion`
+-- and emits `admin.config` so the companion can project `GET /currencies` (persistence spec 5.4).
 
 if not MinidoracatEconomy or not MinidoracatEconomy.Export then
     require "MinidoracatEconomy/ECExport"
@@ -64,7 +64,9 @@ function C.exchangeSnapshot()
 end
 
 function C.emitExchangeConfig()
-    X.emit("exchange.config", { currencies = C.exchangeSnapshot() })
+    -- `sources`: this build books an order's own source (ECExchange); the companion refuses a
+    -- named source while the newest projection lacks it, so an older server never books one as Discord
+    X.emit("exchange.config", { currencies = C.exchangeSnapshot(), sources = true })
 end
 
 -- Every runtime change: event + audit line + config push to everyone online.

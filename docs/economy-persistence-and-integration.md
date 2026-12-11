@@ -189,7 +189,7 @@ companion **不主動觸發存檔**：`ServerMap.checkClientPause`（`:365-371`�
 - 事件檔：`{cachedir}/Lua/MinidoracatEconomy/events-YYYYMMDD.json`（副檔名必須是 `.json`，內容為 NDJSON：每行一個 JSON 物件，UTF-8；**行尾是 `LuaFileWriter.writeln` 的 `System.lineSeparator()`——Linux `\n`、Windows `\r\n`（`LuaManager.java:12762-12765`，A1 實測），companion 與 Lua 讀取端都要容忍兩者**）；Lua 端自寫最小 JSON encoder（只需 string／number／boolean／table，字串逸出 `"\\/\b\f\n\r\t` 與控制字元）。所有 ID 以字串輸出，金額以整數輸出。companion 只消費以 `\n` 結尾的完整行，最後一行未完整時等待下一輪。
 - inbox：`{cachedir}/Lua/MinidoracatEconomy/inbox/<orderId>.json`，**單一寫者是 companion**；Lua 只讀不寫（Lua 可用 `getFileWriter(name, true, false)` 截斷覆寫檔案，但沒有刪檔／rename API；設計上仍不讓 Lua 動 inbox，避免雙寫者）。companion 先寫 `<orderId>.json.tmp` 再 rename 成 `.json`，Lua 只列舉 `.json`；Lua 處理結果只透過 outbox 的 `exchange.deposited`／`exchange.failed`／`exchange.settled` 事件回報，companion 看到對應事件 durable 後刪除 inbox 檔。Lua 每輪只列舉有上限數量的檔案，並以 tombstone 略過已處理的 `orderId`。
 - 大小控制：單行事件 ≤ 4 KB；60–90 人規模估每日數千筆、數 MB；Lua 不讀回 `events-*`（那是給 companion 的）。**Lua 不需要刪任何檔**：事件檔以日期命名自然輪替，舊檔由 companion（Node，有完整檔案權限）在 Watchcord 消費後歸檔或刪除，不需要 index 檔；同一 tick 內多筆事件合併成一次 `open → writeln × n → close`，避免逐筆開關檔。
-- **收據檔（2026-09-06 決策：歷史用檔案、ModData 只留最少）**：`{cachedir}/Lua/MinidoracatEconomy/receipts/<username>/<YYYYMM>.json`，每帳號每月一檔、append-only、每行一筆該帳號的收據（`epoch, seq, ts, type, currency, delta, availableBefore, availableAfter, reservedBefore, reservedAfter, counterparty, txId, sourceMod?, ref?`）——前／後餘額讓收據檔本身就是一條可驗證的餘額鏈（主規格 §11.1、§19.5），與全域事件在同一 tick 一併寫出。ModData 的收據環縮到 **10 筆**只供即時顯示；面板「更多歷史」由 server Lua 以 `getFileReader` 分批讀該帳號的當月與前月檔（每 tick 讀行數有上限、同時只跑一個讀取工作、結果快取 60 秒），回傳給發起的 client。讀出的每行以 `(epoch, seq)` 對照 `meta.rolledBack`（啟動時記下「舊 epoch 且 seq > loadedSeq」的範圍，最多保留 16 段）標成 **「已回滾」**，玩家與管理員看得到哪些交易因崩潰不算。
+- **收據檔（2026-09-06 決策：歷史用檔案、ModData 只留最少）**：`{cachedir}/Lua/MinidoracatEconomy/receipts/<username>/<YYYYMM>.json`，每帳號每月一檔、append-only、每行一筆該帳號的收據（`epoch, seq, ts, type, currency, delta, availableBefore, availableAfter, reservedBefore, reservedAfter, counterparty, txId, sourceMod?, ref?`）——前／後餘額讓收據檔本身就是一條可驗證的餘額鏈（主規格 §11.1、§19.5），與全域事件在同一 tick 一併寫出。ModData 的收據環縮到 **5 筆**只供即時顯示；面板「更多歷史」由 server Lua 以 `getFileReader` 分批讀該帳號的當月與前月檔（每 tick 讀行數有上限、同時只跑一個讀取工作、結果快取 60 秒），回傳給發起的 client。讀出的每行以 `(epoch, seq)` 對照 `meta.rolledBack`（啟動時記下「舊 epoch 且 seq > loadedSeq」的範圍，最多保留 16 段）標成 **「已回滾」**，玩家與管理員看得到哪些交易因崩潰不算。
 - **稽核檔**：`audit/<YYYYMM>.json`，每筆管理員操作一行（含完整 reason）；ModData 稽核環縮到 **100 筆**。事件檔、收據檔、稽核檔三者都是 append-only、按月／日分檔，天然可追溯。
 - **保留與清理**：Lua 不刪檔，但（a）目錄內放四語 `00_README.txt`（NoticeBoard 慣例）說明各目錄用途與「哪些檔可以安全刪除」；（b）server 以「已寫入筆數 × 常數」估算各目錄大小記在 `meta.diskEstimate`，管理面板「系統」顯示各目錄的**伺服器端絕對路徑**（server 以 `getMyDocumentFolder()` 組出、隨管理 snapshot 送給 admin client）、估計大小、最舊檔月份，以及每個目錄一顆「複製路徑」按鈕（client 端 `Clipboard.setClipboard`，`Clipboard.java:52-59`，家族 MiniMap 已用）；超過提醒門檻（預設 events 500 MB／receipts 200 MB）在面板與 log 提醒服主自行清理；（c）companion 若啟用，依保留期自動歸檔（預設 `events-*` 在 Watchcord durable 後保留 90 天、receipts 12 個月、audit 永久），服主不必手動處理。
 - **崩潰後不做「用事件檔自動補寫回 ModData」**：事件檔比 ModData 早落盤，理論上可重放，但世界（背包、託管快照）已回滾到上次存檔，只把錢重放回去會造成「錢扣了、物品沒到」或反向。既有機制已覆蓋：Discord 存入靠 inbox 重放自癒；獎勵領取與管理員調整回滾後可直接重做（面板顯示該筆「已回滾」）；購買類回滾等於沒發生（買家有錢、賣家有刊登，帳仍一致）；companion 對 rolled_back 事件標記並開案供對帳。
@@ -200,11 +200,12 @@ companion **不主動觸發存檔**：`ServerMap.checkClientPause`（`:365-371`�
 | type | payload 要點 | 關聯鍵（`tx.committed` 寫在 `requestId` 欄） |
 |---|---|---|
 | `server.started` | `epoch`, `loadedSeq`, `schemaVersion`, `recovery` | — |
-| `tx.committed` | `txId`, `kind`, `postings[]`（account, currency, amount, reasonCode, **availableBefore／After, reservedBefore／After**）, `payload` | 依來源（`checkin:`、`survival:`、`purchase:`、`bid:`、`settle:`、`discord:`、`admin:`） |
+| `tx.committed` | `txId`, `kind`, `postings[]`（account, currency, amount, reasonCode, **availableBefore／After, reservedBefore／After**）, `payload` | 依來源（`checkin:`、`survival:`、`purchase:`、`bid:`、`settle:`、外部存入的 `<來源代號>:`（Discord 是 `discord:`）、`admin:`） |
 | `listing.created` / `listing.sold` / `listing.cancelled` | listingId, seller, buyer, price, itemType, qty, custody | `purchase:<listingId>:<rev>` |
 | `auction.bid` / `auction.settled` / `auction.expired` | auctionId, bidder, amount, reservationId | `bid:` / `settle:` |
 | （無獨立獎勵事件） | 每日簽到與生存里程碑只寫 `tx.committed`：簽到 `kind="checkin"`、`reasonCode="daily_checkin"`、`payload{day, rewardIndex}`；里程碑 `kind="milestone"`、`reasonCode="survival_milestone"`。連續登入天數只是紀錄，不寫事件 | `checkin:<user>:<day>:<n>` / `survival:<user>:<season>:<n>` |
-| `exchange.deposited` / `exchange.failed` | orderId, username, currency, amount, reason, `creditSeq` | `discord:<orderId>` |
+| `exchange.deposited` / `exchange.failed` | orderId, username, currency, amount, reason, `creditSeq`, `source`（存入來源代號；failed 只在代號合法時帶） | `<source>:<orderId>`（Discord 是 `discord:<orderId>`） |
+| `exchange.source` | source, name, before（第一次登錄時沒有）：來源第一次成功入帳時登錄，或之後的成功訂單帶了新顯示名稱 | — |
 | `exchange.withdraw` | withdrawId（`epoch:seq`）, username, `steamId64`（companion 於 `GET /ledger` 附上）, currency, amount | `withdraw:<epoch>:<seq>` |
 | `exchange.settled` | orderIds[]（tombstone 已 compact） | — |
 | `admin.adjust` / `admin.reconcile` | actor, target, postings, reason, `reversalOfTxId`；reconcile 另帶 `anomalyId, expected, actual, lastGoodTxId` | `admin:<actor>:<requestId>` |
@@ -222,15 +223,15 @@ companion **不主動觸發存檔**：`ServerMap.checkClientPause`（`:365-371`�
 - `daily_checkins`：Discord 端已有每日簽到與 streak（Asia/Taipei 日界）。
 - Web 後台八頁皆走 `auditedWrite`；PM2 單實例；PostgreSQL 直連，排程用 session-level advisory lock。
 
-### 5.2 companion HTTP API（內網、HMAC 共享密鑰、只綁內網 IP、防火牆只放 Watchcord 主機）
+### 5.2 companion HTTP API（內網、HMAC 共享密鑰、只綁內網 IP、防火牆只放下單的服務）
 
-Lua 不可能提供 HTTP；API 由 companion 提供，Watchcord 是唯一呼叫方（pull 模式，companion 不需持有 Watchcord 憑證，防火牆只開一個方向）。所有 ID 字串、金額整數；每個 mutating 請求帶 `orderId`（冪等鍵）與 `payloadHash`。
+Lua 不可能提供 HTTP；API 由 companion 提供，主要呼叫方是 Watchcord，服主也可以接其他存入來源（[`deposit-orders-api.md`](deposit-orders-api.md)）；都是 pull 模式，companion 不需持有呼叫方的憑證，防火牆只開一個方向，只放行持有密鑰的那幾台。所有 ID 字串、金額整數；每個 mutating 請求帶 `orderId`（冪等鍵）與 `payloadHash`。
 
 | 端點 | 用途 | 語意 |
 |---|---|---|
 | `GET /currencies` | 已註冊貨幣清單：`id`、顯示名（覆寫或預設）、`enabled`、`exchange = {rateIn, perOrderMin, perOrderMax, perAccountDaily, serverDaily}`、`rateVersion`、`iconHash` | 來源：companion 從事件流的 `admin.config`／`server.started` 投影出最新 config（啟動時可解析 `.bin` 的 `config` 表校正）；Watchcord 建單前必讀並釘進訂單 |
 | `GET /accounts?steamId64=` | 該 Steam 綁定的 PZ 帳號清單：`username`、角色名、`isDead`、`lastConnection`、各貨幣 available／reserved | 來源 `whitelist` + `players.db` 的**記憶體快取**（只選 `username, steamid, name, isDead, playerIndex`，絕不讀 40 MB 的 `data` BLOB；每 60 秒或 mtime 變化時刷新；查不到的 SteamID 才做一次限流的即時刷新）＋ projection；附 `durableSeq`。**開檔方式是零鎖**（見 §7 驗證表「鎖競爭」列）：先把 `players.db` 複製到暫存檔再開（或 `?mode=ro&immutable=1`，讀到 malformed 就重試），**絕不**對正式檔持有交易——PZ 的玩家存檔寫入失敗無重試（`ServerPlayerDB.java:187-190`），任何外部鎖都會讓玩家背包靜默回滾 |
-| `POST /orders` | 建立**存入**訂單 `{orderId, steamId64, username, currency, points, amount, rateSnapshot, rateVersion, reason}` | companion 驗證 `username` 屬於該 `steamId64`、`currency` 已註冊且啟用、`amount` 在 `perOrderMin..perOrderMax`、`rateSnapshot`／`rateVersion` 與目前投影一致（不一致回 409 `rate_changed`，Watchcord 重讀 `GET /currencies` 後重試）→ 寫 inbox → 202；重送同 `orderId` 同 hash 回原結果，不同 hash → 409 |
+| `POST /orders` | 建立**存入**訂單 `{orderId, steamId64, username, currency, points, amount, rateSnapshot, rateVersion, reason, source?, sourceName?}` | companion 先驗請求本身的格式：`source`／`sourceName`（不合回 400 `invalid_source`）、非 Discord 來源的 `orderId` 以 `<source>-` 開頭（不合回 400 `invalid_orderId`＋`expectedPrefix`）、`username`（不合回 400 `invalid_username`），這張 `orderId` 已受理過時這些都改回 409 `order_conflict`；再看重送：同 `orderId` 同 hash 回原結果，不同 hash → 409；索引沒有這張單、但 inbox 檔或結果事件還在（無法比對內容）→ 409；新單再驗 `username` 屬於該 `steamId64`、`currency` 已註冊且啟用、伺服器支援來源（帶非 Discord 來源或 `sourceName` 而最新 `exchange.config` 沒有 `sources: true` 回 409 `source_unsupported`）、`rateSnapshot`／`rateVersion` 與目前投影一致（不一致回 409 `rate_changed`，Watchcord 重讀 `GET /currencies` 後重試）、`amount` 在 `perOrderMin..perOrderMax` → 寫 inbox → 202；請求本文超過 64 KiB 回 413 `body_too_large`。完整契約見 [`deposit-orders-api.md`](deposit-orders-api.md) |
 | `GET /orders/{orderId}` | 查存入訂單狀態 | `pending → deposited（live）→ durable`；`failed`／`conflict` |
 | `GET /ledger?after=<cursor>&limit=` | 拉取**所有**事件（不只兌換），每筆帶 `cursor`（companion 的到達序 `idx:<n>`，跨 companion 重啟穩定；`after` 也接受 `<epoch>:<seq>` 定位到該事件之後）、`durable: bool`、`rolledBack: bool`；回應另帶 `next`、`durable{epoch,seq}`、`currentEpoch`、`loadedSeq`、`realmId`。`(epoch, seq)` 不是唯一鍵（`server.started`／`ledger.anomaly` 與同 seq 的 `tx.committed` 共用），所以游標不用它 | Watchcord 寫入自己的 PG；只對 `durable=true` 的事件執行不可逆動作 |
 | `GET /health` | companion 存活、事件 lag、`durableSeq`、inbox backlog、上次存檔時間 | 供 Watchcord 排程器判斷 |
@@ -240,7 +241,8 @@ API 沒有 set-balance、沒有玩家對玩家轉帳、沒有任意 debit；提�
 ### 5.3 貨幣對應規則
 
 - **一種 Discord 貨幣 ↔ 一種遊戲內貨幣**：Discord 積分 → 社群幣；日後的斗內貨幣 → 另一種獨立遊戲內貨幣（例如「贊助幣」），各有自己的 catalog。帳本本來就是多幣別（posting 帶 `currency`），`EconomyConfig.currencies` 是資料驅動註冊表，新增貨幣是設定＋catalog，不改協定。
-- **v1 只進不出**（2026-09-06 決策）：兩種貨幣都只能從 Discord 存入遊戲。這拿掉了提領流程、對 Discord 的 durable 等待、`refund` 語意、來回價差與「最多等一個存檔週期」的 UX 問題。誤存走人工：管理員在遊戲內做補償 posting（`玩家 → EXTERNAL_DISCORD_<currency>`，帶 reason 與原 `txId`），Watchcord 端 `admin_grant` 退回並附 note，兩邊皆有稽核（§5.6a）。
+- **v1 只進不出**（2026-09-06 決策）：兩種貨幣都只能從 Discord 存入遊戲。這拿掉了提領流程、對 Discord 的 durable 等待、`refund` 語意、來回價差與「最多等一個存檔週期」的 UX 問題。誤存走人工：管理員在遊戲內做一般管理調帳（`玩家 → SYSTEM_ADJUST`，帶 reason 與原 `txId` 作 `reversalOfTxId`），Watchcord 端 `admin_grant` 退回並附 note，兩邊皆有稽核（§5.6a）。
+- **其他存入來源**（2026-12-11 決策）：訂單可帶選填的 `source`（代號）與 `sourceName`（顯示名稱），沒帶就是 Discord。比率、單筆範圍與每日上限仍是幣別層級，各來源合計共用；每個來源有自己的外部帳戶（下節）；遊戲最多登錄 16 個來源，滿了新來源的訂單以 `source_limit` 失敗。契約見 [`deposit-orders-api.md`](deposit-orders-api.md)。
 - **若日後開放提領**：只回原來源（社群幣只換回積分、贊助幣只換回斗內幣），兩種遊戲內貨幣互不兌換，避免免費積分洗成付費貨幣；且該貨幣在遊戲內**不得有其他 mint 來源**，否則提領變成 Discord 積分的水龍頭。斗內幣即使 v2 也預設不提領（金流／政策）。
 - 這些貨幣不可 P2P、不進玩家市場（既有規則不變）；社群幣 → 交易幣的單向受限兌換是另一條遊戲內政策，不受本節影響。
 
@@ -252,7 +254,7 @@ API 沒有 set-balance、沒有玩家對玩家轉帳、沒有任意 debit；提�
 - **退款只在 `failed` durable 之後**：Watchcord 看到 `exchange.failed` 先標 `failed_pending`，等該事件 `durable=true` 才 `refund`；companion 也在 failed durable 後才刪 inbox。理由：若在 live 階段就退款，伺服器崩潰回滾後 inbox 重放，而管理員又剛好把比率改回舊值，同一單會「已退款又入帳」。失敗終態逾時未 durable（例如伺服器長停）就繼續等，不自動退款——寧可慢，不可雙付。
 - 每人每日／全服每日存入上限由 Lua 在入帳時以 `rewardDayKey` 計數強制（`exchange.failed{reason="daily_cap"}` 同樣等 durable 後退回）；**改設定不重置已用量**；companion 的 `perOrderMin..perOrderMax` 檢查只是前置擋錯，權威在 Lua。遊戲端另有貨幣餘額 cap（只擋 mint 來源，不擋管理員補償）。
 - 入帳後的幣**可立即使用於遊戲內效果**（消費 catalog 內的遊戲內物品／服務會與入帳一起回滾，帳仍平）；任何**外部**效果（例如透過 Watchcord 兌現的 Discord 身分組）一律只對 durable 事件執行——這是既有原則，不需要「存入 durable 前不可花」的全域限制。
-- 遊戲端帳本科目：兌換 postings 走專用系統帳戶 `EXTERNAL_DISCORD_<currency>`（不是 `SYSTEM_MINT`／`SYSTEM_BURN`）。存入＝`EXTERNAL → 玩家`，管理員補償與 v2 提領＝`玩家 → EXTERNAL`；該帳戶餘額即「目前有多少幣是 Discord 側負債」，與 Watchcord 端 `spend`／`admin_grant`／`refund` 總額一行 SQL 對帳。
+- 遊戲端帳本科目：兌換 postings 走專用系統帳戶，每個存入來源一個：Discord 是 `EXTERNAL_DISCORD_<currency>`，其他來源是 `EXTERNAL_<source>_<currency>`（不是 `SYSTEM_MINT`／`SYSTEM_BURN`）。存入＝`EXTERNAL → 玩家`；管理員補償走 `SYSTEM_ADJUST`（§5.6a），不回寫外部帳戶，所以外部帳戶餘額的負值是「該來源累計存入多少幣」。對帳逐單核對 durable 的 `exchange.deposited`：來源那側核每張單扣掉的 `points`（Watchcord 是 `spend`），遊戲那側核各單 `amount` 的總和等於外部帳戶餘額的負值；`points` 與 `amount` 依比率換算、單位不同，不直接相減。補償另外以 `reversalOfTxId` 對到原存入、另列。v2 提領若實作，才是 `玩家 → EXTERNAL_<source>_<currency>`。
 - Watchcord 端：存入用 `spend`（積分離開）；管理員補償退回用 `admin_grant`、v2 提領回帳用 `refund`（兩者 `lifetime_delta = 0`），**不得用 `earn`**，否則可用「積分→遊戲→積分」洗等級。
 
 ### 5.5 存入流程（Discord → 遊戲；不需等存檔）
@@ -261,8 +263,8 @@ API 沒有 set-balance、沒有玩家對玩家轉帳、沒有任意 debit；提�
 |---|---|---|
 | 1 | 玩家 | 在 Discord `/deposit`，Watchcord 呼叫 `GET /currencies` 取得目前比率與上限、`GET /accounts` 顯示該 Steam 的 username／角色名／是否死亡（`MaxAccountsPerUser` 現值 2，最多兩個），玩家選一個並看到「1,000 積分 → 1,000 貓幣（比率 1:1）」的預估 |
 | 2 | Watchcord | 同一 tx：`spend` 扣積分、建立訂單（`pending`，釘住 `username`、`points`、`amount`、`rateSnapshot`、`rateVersion`）；`POST /orders`；若回 409 `rate_changed` → 同一 tx 回滾、提示玩家比率已更新並重新顯示預估 |
-| 3 | companion | 重驗 `username ∈ whitelist[steamId64]`；寫 `inbox/<orderId>.json.tmp` → rename；回 202。驗證失敗回 4xx，Watchcord 立即 `failed` 並 `refund` |
-| 4 | server Lua | `OnTickEvenPaused` 節流讀 inbox；以 `discord:<orderId>` tombstone 冪等；驗證幣別啟用、`rateSnapshot`／`rateVersion`（§5.4）、每日上限；通過則**直接 credit 該 `username` 的錢包**（錢包不存在則建立）；事件 `exchange.deposited{orderId, username, currency, points, amount, rateSnapshot, creditSeq}`；不通過則 `exchange.failed{orderId, reason}`；玩家在線就即時通知，離線則下次登入顯示 |
+| 3 | companion | 重驗 `username ∈ whitelist[steamId64]`；寫 `inbox/<orderId>.json.tmp` → rename；回 202。驗證失敗回 4xx；什麼時候可以退積分照 [`deposit-orders-api.md`](deposit-orders-api.md)「流程」第 4 點，不在這裡另訂規則（例如曾經逾時的單、409 `order_conflict` 都不能直接退） |
+| 4 | server Lua | `OnTickEvenPaused` 節流讀 inbox；以 `orderId` tombstone 冪等（帳本 `requestId` 是 `<source>:<orderId>`，Discord 為 `discord:<orderId>`）；驗證來源、幣別啟用、`rateSnapshot`／`rateVersion`（§5.4）、每日上限；通過則**直接 credit 該 `username` 的錢包**（錢包不存在則建立）；事件 `exchange.deposited{orderId, username, currency, points, amount, rateSnapshot, creditSeq, source}`；不通過則 `exchange.failed{orderId, reason}`；玩家在線就即時通知（通知寫出來源名稱），離線則下次登入顯示 |
 | 5 | Watchcord | 輪詢 `GET /ledger` 看到 `deposited` → 訂單 `deposited`；`durable=true` 後 → `fulfilled`；看到 `failed` → `failed_pending`，該事件 `durable=true` 後才 `refund` 積分並標 `failed` |
 | 6 | companion | `deposited` 或 `failed` durable 後刪 inbox 檔 |
 
@@ -286,7 +288,7 @@ companion 在 `GET /ledger` 回傳的 withdraw 事件中附上 `steamId64`（由
 | 步驟 | 執行者 | 內容 |
 |---|---|---|
 | 1 | 玩家 | 在 Discord 開票或私訊管理員：訂單 `orderId`、金額、原因（誤存、選錯帳號） |
-| 2 | 管理員（遊戲內） | 以管理 command 對該 `username` 做補償 posting `玩家 → EXTERNAL_DISCORD_<currency>`，必填 reason 與 `reversalOfTxId`；餘額不足則拒絕（玩家已花掉的不退）；事件 `admin.adjust` |
+| 2 | 管理員（遊戲內） | 以管理調帳對該 `username` 扣回（`玩家 → SYSTEM_ADJUST`），必填 reason 與 `reversalOfTxId`；餘額不足則拒絕（玩家已花掉的不退）；事件 `admin.adjust`。外部帳戶不動，仍記著原存入 |
 | 3 | Watchcord | 輪詢看到該 `admin.adjust` 且 durable → 管理員在 Watchcord 後台 `admin_grant` 退回等值積分並附 note（`lifetime_delta = 0`），冪等鍵 `pz_reverse:<txId>` |
 
 全程兩邊都有稽核；不提供玩家自助路徑。

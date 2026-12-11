@@ -1154,7 +1154,7 @@ local function normalize(e, offsetMin)
         elseif kind == "transfer" and type(e.reasonText) == "string" and e.reasonText ~= "" then
             desc = desc .. " - " .. e.reasonText
         end
-    elseif cpClass == "discord" then
+    elseif cpClass == "external" then
         desc = accountName(cp)
     elseif e.sourceMod then
         -- integration postings (spec 21.3): the mod's own account plus its own wording when it gave
@@ -1168,7 +1168,7 @@ local function normalize(e, offsetMin)
         -- create / raise / release name the order as a group when it takes several types
         desc = C.wantedName(e.item, e.kinds) .. " x" .. tostring(qty)
     elseif cpClass ~= nil then
-        -- the faucet, the burn drain, a Discord deposit: name what moved the money, not a dash
+        -- the faucet, the burn drain, an external deposit: name what moved the money, not a dash
         desc = accountName(cp)
     end
     local valueText = signedText(amount)
@@ -1245,6 +1245,7 @@ function Panel:rebuildBalances()
 end
 
 function Panel:rebuildList()
+    self.listSources = C.exchangeSources   -- rows spell deposit sources by name (U.accountName)
     self.recentRows = newestFirst(C.wallet and C.wallet.receipts or {}, self.offsetMin)
     if self.period == "Recent" then
         if self.history then
@@ -4260,6 +4261,8 @@ function Panel:prerender()
         self.leaderboard:fillCurrencies()
         self:rebuildList()
     end
+    -- a deposit source was taken or renamed (config push): the statement rows carry its name
+    if self.listSources ~= C.exchangeSources then self:rebuildList() end
     -- the English item index loads in slices, started by the first row that asked for an English
     -- name (W.itemBaseName), so the rows built before it landed have none: once it moves, every
     -- page whose rows carry an English name is built once more, as the admin pages do. A rebuild

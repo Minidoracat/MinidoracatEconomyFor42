@@ -1,6 +1,8 @@
-// Discord deposit orders (persistence spec 5.2, 5.4, 5.5): the companion is the only writer of
-// {economyDir}/inbox/<orderId>.json. Watchcord POSTs an order pinned to the rate it showed the
-// player; the companion re-checks the account binding and the pinned rate against the latest
+// External deposit orders (persistence spec 5.2, 5.4, 5.5; third-party contract in
+// docs/deposit-orders-api.md): the companion is the only writer of
+// {economyDir}/inbox/<orderId>.json. A caller (Watchcord, or any other holder of the shared key)
+// POSTs an order pinned to the rate it showed the player, optionally naming its source; the
+// companion re-checks the account binding and the pinned rate against the latest
 // exchange.config projection, writes the file (tmp + rename) and answers 202. ECExchange.lua
 // reads the file and reports exchange.deposited / exchange.failed on the event stream; once
 // that event is durable the file is deleted here. A rolled-back outcome is never durable, so
@@ -45,6 +47,10 @@ export interface OrderRequest {
   rateSnapshot: number;
   rateVersion: number;
   reason?: string;
+  /** Source id (`SOURCE_ID`); absent = "discord". Present but not a valid id is refused. */
+  source?: string;
+  /** Display name of the source; absent keeps the name the server already has. */
+  sourceName?: string;
 }
 
 export type OrderStatus = "pending" | "deposited" | "failed" | "unknown";
@@ -88,6 +94,21 @@ const ORDER_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const STEAM_ID = /^\d{1,20}$/;
 export const INDEX_KEEP_MS = 30 * 24 * 3600 * 1000;
 const REASON_MAX = 200;
+// Mirrors ECExchange.lua: the id goes into a ledger account name (EXTERNAL_<id>_<currency>), so
+// lowercase letters and digits only, no underscore. The name is data shown in game; its length is
+// counted in UTF-16 units on both sides (JS length, Kahlua #).
+const SOURCE_ID = /^[a-z][a-z0-9]{0,15}$/;
+const SOURCE_DEFAULT = "discord";
+const SOURCE_NAME_MAX = 32;
+const SOURCE_NAME_BAD = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+// Half of a surrogate pair is written to the inbox as a \uD83D escape that the Lua JSON reader
+// refuses: the file would stay unread and the order would never settle.
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+function wellFormed(s: string): boolean {
+  LONE_SURROGATE.lastIndex = 0;
+  return !LONE_SURROGATE.test(s);
+}
 
 function isInt(v: unknown, lo: number, hi: number): v is number {
   return typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
@@ -138,13 +159,22 @@ function parseOrderRequest(raw: unknown): OrderRequest | null {
     points: num("points"), amount: num("amount"), rateSnapshot: num("rateSnapshot"), rateVersion: num("rateVersion"),
   };
   const reason = str("reason");
-  if (reason !== "") req.reason = reason.slice(0, REASON_MAX);
+  // the cut may land inside a surrogate pair; the reason is only logged, so a broken half is replaced
+  if (reason !== "") req.reason = reason.slice(0, REASON_MAX).replace(LONE_SURROGATE, "\uFFFD");
+  // present but not a string (null, a number) becomes "" so it is refused, never read as absent:
+  // an absent source books the order on the Discord account
+  const source = field(raw, "source");
+  if (source !== undefined) req.source = typeof source === "string" ? source : "";
+  const sourceName = field(raw, "sourceName");
+  if (sourceName !== undefined) req.sourceName = typeof sourceName === "string" ? sourceName : "";
   return req;
 }
 
 export function payloadHash(o: OrderRequest): string {
-  const canonical = [o.orderId, o.steamId64, o.username, o.currency, o.points, o.amount, o.rateSnapshot, o.rateVersion].join("\n");
-  return crypto.createHash("sha256").update(canonical).digest("hex");
+  const parts: (string | number)[] = [o.orderId, o.steamId64, o.username, o.currency, o.points, o.amount, o.rateSnapshot, o.rateVersion];
+  // an order without the source fields hashes exactly as before they existed (resends stay equal)
+  if (o.source !== undefined || o.sourceName !== undefined) parts.push(o.source ?? "", o.sourceName ?? "");
+  return crypto.createHash("sha256").update(parts.join("\n")).digest("hex");
 }
 
 export class Orders {
@@ -190,29 +220,39 @@ export class Orders {
   // ---------- projections ----------
 
   /** The newest exchange.config the server emitted (start and every change); null before the first. */
-  currencies(): ExchangeCurrency[] | null {
+  private latestConfig(): { currencies: unknown[]; sources: boolean } | null {
     const events = this.store.events;
     for (let i = events.length - 1; i >= 0; i--) {
       const ev = events[i];
       if (ev === undefined || ev.type !== "exchange.config" || ev.rolledBack) continue;
       const list = ev.currencies;
       if (!Array.isArray(list)) continue;
-      const out: ExchangeCurrency[] = [];
-      for (const c of list) {
-        const id = field(c, "id");
-        if (typeof id !== "string") continue;
-        const cur: ExchangeCurrency = { id, enabled: field(c, "enabled") !== false, exchange: parseExchange(field(c, "exchange")) };
-        const nameOverride = field(c, "nameOverride");
-        const marketUnit = field(c, "marketUnit");
-        const balanceMax = field(c, "balanceMax");
-        if (typeof nameOverride === "string") cur.nameOverride = nameOverride;
-        if (typeof marketUnit === "boolean") cur.marketUnit = marketUnit;
-        if (typeof balanceMax === "number") cur.balanceMax = balanceMax;
-        out.push(cur);
-      }
-      return out;
+      return { currencies: list, sources: ev.sources === true };
     }
     return null;
+  }
+
+  currencies(config = this.latestConfig()): ExchangeCurrency[] | null {
+    if (config === null) return null;
+    const out: ExchangeCurrency[] = [];
+    for (const c of config.currencies) {
+      const id = field(c, "id");
+      if (typeof id !== "string") continue;
+      const cur: ExchangeCurrency = { id, enabled: field(c, "enabled") !== false, exchange: parseExchange(field(c, "exchange")) };
+      const nameOverride = field(c, "nameOverride");
+      const marketUnit = field(c, "marketUnit");
+      const balanceMax = field(c, "balanceMax");
+      if (typeof nameOverride === "string") cur.nameOverride = nameOverride;
+      if (typeof marketUnit === "boolean") cur.marketUnit = marketUnit;
+      if (typeof balanceMax === "number") cur.balanceMax = balanceMax;
+      out.push(cur);
+    }
+    return out;
+  }
+
+  /** Whether the server books an order's own source; an older one books every order as Discord's. */
+  sourcesSupported(config = this.latestConfig()): boolean {
+    return config?.sources === true;
   }
 
   /** Latest non-rolled-back outcome event for an order, if any. */
@@ -257,11 +297,45 @@ export class Orders {
 
   // ---------- create ----------
 
+  /**
+   * The request's own shape that the idempotency hash cannot see: the source fields (normalised
+   * before hashing) and the login name (hashed as UTF-8, where a lone surrogate and U+FFFD look
+   * alike). Checked before the index so a malformed resend never matches the order it resembles.
+   */
+  private requestShapeError(req: OrderRequest): Reply | null {
+    const orderId = req.orderId;
+    if (req.source !== undefined && !SOURCE_ID.test(req.source)) return { status: 400, body: { error: "invalid_source", orderId } };
+    const name = req.sourceName;
+    if (name !== undefined && (name === "" || name.length > SOURCE_NAME_MAX || SOURCE_NAME_BAD.test(name) || name.trim() !== name || !wellFormed(name))) {
+      return { status: 400, body: { error: "invalid_source", orderId } };
+    }
+    // two external systems numbering their orders independently must not collide on one inbox file
+    const source = req.source ?? SOURCE_DEFAULT;
+    if (source !== SOURCE_DEFAULT && !orderId.startsWith(`${source}-`)) {
+      return { status: 400, body: { error: "invalid_orderId", orderId, expectedPrefix: `${source}-` } };
+    }
+    if (req.username === "" || req.username.length > 64 || /[\u0000-\u001f]/.test(req.username) || !wellFormed(req.username)) {
+      return { status: 400, body: { error: "invalid_username" } };
+    }
+    return null;
+  }
+
   create(raw: unknown): Reply {
     const req = parseOrderRequest(raw);
     if (req === null) return { status: 400, body: { error: "invalid_body" } };
     const orderId = req.orderId;
     if (!ORDER_ID.test(orderId)) return { status: 400, body: { error: "invalid_orderId" } };
+    const shapeError = this.requestShapeError(req);
+    if (shapeError !== null) {
+      // a known order resent in another shape is the conflict, never a plain refusal: a caller
+      // could read a 400 as "never accepted" and refund an order that is already in the inbox.
+      // Known as GET /orders knows it: the index, the inbox file (a crash before the index was
+      // saved) or an outcome event.
+      if (this.status(orderId).status !== "unknown") return { status: 409, body: { error: "order_conflict", orderId } };
+      return shapeError;
+    }
+    const source = req.source ?? SOURCE_DEFAULT;
+    const name = req.sourceName;
     const hash = payloadHash(req);
 
     // a resend: same payload -> the same answer; another payload under the same id -> conflict
@@ -271,17 +345,27 @@ export class Orders {
       const view = this.status(orderId);
       return { status: view.status === "pending" ? 202 : 200, body: { ...view, duplicate: true } };
     }
+    // the index lost this order (a crash between the inbox rename and the index save, an unreadable
+    // index) while its file or its outcome is still here: its payload cannot be compared, so it is
+    // never written over and never answered as new
+    if (this.status(orderId).status !== "unknown") return { status: 409, body: { error: "order_conflict", orderId } };
 
     if (!STEAM_ID.test(req.steamId64)) return { status: 400, body: { error: "invalid_steamId64" } };
-    if (req.username === "" || req.username.length > 64 || /[\u0000-\u001f]/.test(req.username)) return { status: 400, body: { error: "invalid_username" } };
     if (!isInt(req.points, 1, Number.MAX_SAFE_INTEGER) || !isInt(req.amount, 1, Number.MAX_SAFE_INTEGER)) return { status: 400, body: { error: "invalid_amount" } };
     if (!isInt(req.rateSnapshot, 1, Number.MAX_SAFE_INTEGER) || !isInt(req.rateVersion, 1, Number.MAX_SAFE_INTEGER)) return { status: 400, body: { error: "invalid_rate" } };
 
     const bound = this.accounts.forSteam(req.steamId64).some((a) => a.username === req.username);
     if (!bound) return { status: 403, body: { error: "account_not_bound", orderId } };
 
-    const currencies = this.currencies();
+    // one scan of the event tail answers both: the rates and whether sources are understood
+    const config = this.latestConfig();
+    const currencies = this.currencies(config);
     if (currencies === null) return { status: 503, body: { error: "config_unavailable" } };
+    // a server older than sources would book a named source on Discord's account, and would drop a
+    // display name without a word
+    if ((source !== SOURCE_DEFAULT || name !== undefined) && !this.sourcesSupported(config)) {
+      return { status: 409, body: { error: "source_unsupported", orderId } };
+    }
     const cur = currencies.find((c) => c.id === req.currency);
     if (cur === undefined || cur.exchange === null) return { status: 400, body: { error: "unknown_currency", orderId } };
     if (!cur.enabled) return { status: 409, body: { error: "currency_disabled", orderId } };
@@ -309,7 +393,7 @@ export class Orders {
     this.index.set(orderId, { hash, at: record.createdAt });
     this.indexDirty = true;
     this.saveIndex();
-    this.log.info(`order ${orderId}: ${req.username} +${req.amount} ${req.currency} (${req.points} points @${req.rateSnapshot}) queued`);
+    this.log.info(`order ${orderId} [${source}]: ${req.username} +${req.amount} ${req.currency} (${req.points} points @${req.rateSnapshot}) queued`);
     return { status: 202, body: { orderId, status: "pending", durable: false, inbox: true } };
   }
 
