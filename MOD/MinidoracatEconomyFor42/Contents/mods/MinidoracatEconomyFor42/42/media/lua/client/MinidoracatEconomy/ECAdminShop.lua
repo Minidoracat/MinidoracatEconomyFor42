@@ -2909,7 +2909,7 @@ function Page:placeHead(head, x, top, colW, tip)
     if tip then
         self:placeTip(tip, x + textWidth(shown) + 6, top + math.floor((headH - th) / 2))
     end
-    return top + headH + 4
+    return top + headH + 2
 end
 
 -- The columns of one currency's row, left to right. The order is the order the keyboard walks
@@ -3018,8 +3018,9 @@ end
 
 -- One group in its own card (a frame painted by Form:prerender) at content x/top, `cw` wide.
 -- Returns the card's bottom; the card entry is returned too, so two cards side by side can be
--- given the same height.
-local CARD_PAD = 8
+-- given the same height. The paddings are what lets a listed SKU's whole editor stand unscrolled
+-- in the default admin window at 1920x1080 with the engine's automatic font size (size 2 there)
+local CARD_PAD = 6
 function Page:placeCard(group, x, top, cw, labelW, valueW, single)
     local cards = self.form.paint.cards
     local e = { x = x, y = top, w = cw }
@@ -3063,9 +3064,9 @@ function Page:placeGroup(group, x, top, colW, labelW, valueW, single)
                 y = self:placeNote(b.note, b.token, x + half + PAD, y, colW - half - PAD)
             else
                 y = self:placeNote(row.note, row.token, x, y, colW)
-                if b ~= nil then y = self:placeNote(b.note, b.token, x, y + 4, colW) end
+                if b ~= nil then y = self:placeNote(b.note, b.token, x, y + 2, colW) end
             end
-            y = y + 4
+            y = y + 2
         elseif stacked then
             local control = row.control
             local labelH = fontH.small + 4
