@@ -1130,8 +1130,13 @@ function Page:layoutCols(cw, y)
     wc:setWidth(g.wlW - PAD * 2); wc:setHeight(chartH)
     g.wlFoot = U.wrapText(self.wealthFoot or "", g.wlW - PAD * 2)
     g.colsFootY = y + g.titleH + chartH + 4
-    g.supSub = fitText(tr("Report_SupplySub"), math.max(0, lw - PAD * 3 - textWidth(tr("Report_SupplyTitle"), UIFont.Medium)
-        - (self.supplyPill and U.pillWidth(self.supplyPill.label, self.supplyPill.value) or 0) - 12))
+    -- each title leaves room for the pill drawn at its card's right edge (long titles on a narrow window)
+    local supPillW = self.supplyPill and U.pillWidth(self.supplyPill.label, self.supplyPill.value) or 0
+    local wlPillW = self.wealthPill and U.pillWidth(self.wealthPill.label, self.wealthPill.value) or 0
+    g.supTitle = fitText(tr("Report_SupplyTitle"), math.max(0, lw - PAD * 3 - supPillW), UIFont.Medium)
+    g.wlTitle = fitText(tr("Report_WealthTitle"), math.max(0, g.wlW - PAD * 3 - wlPillW), UIFont.Medium)
+    g.supSub = fitText(tr("Report_SupplySub"), math.max(0, lw - PAD * 3 - textWidth(g.supTitle, UIFont.Medium)
+        - supPillW - 12))
     g.colsH = g.titleH + chartH + 4 + math.max(1, #g.wlFoot) * lh + 8
     return y + g.colsH + GAP
 end
@@ -1419,12 +1424,12 @@ function Page:drawColsCards(el, x0, y)
     local th = math.floor((g.titleH - U.CHIP_H) / 2)
     -- money supply
     cardFrame(el, x0 + g.supX, y, g.supW, g.colsH)
-    self:drawCardHead(el, x0 + g.supX, y, g.supW, tr("Report_SupplyTitle"), g.supSub)
+    self:drawCardHead(el, x0 + g.supX, y, g.supW, g.supTitle, g.supSub)
     pillRight(el, x0 + g.supX + g.supW - PAD, y + th, self.supplyPill)
     -- wealth
     local wx = x0 + g.wlX
     cardFrame(el, wx, y, g.wlW, g.colsH)
-    self:drawCardHead(el, wx, y, g.wlW, tr("Report_WealthTitle"), nil)
+    self:drawCardHead(el, wx, y, g.wlW, g.wlTitle, nil)
     pillRight(el, wx + g.wlW - PAD, y + th, self.wealthPill)
     local fy = g.colsFootY - g.colsY + y
     for i, line in ipairs(g.wlFoot) do text(el, line, wx + PAD, fy + (i - 1) * lh, "textFaint") end
