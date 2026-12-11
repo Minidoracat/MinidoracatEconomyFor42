@@ -273,7 +273,7 @@ A server option.
 [h3]Last 7 days and currencies[/h3]
 [list]
 [*] [b]Last 7 days[/b]: charts daily issuance (check-ins, milestones, buyback, other) and removal with a net line, with 7-day issuance, removal and net change on the right.
-[*] [b]Scope[/b]: system issuance only (not integrations, Discord deposits or admin adjustments).
+[*] [b]Scope[/b]: system issuance only (not integrations, external point deposits or admin adjustments).
 [*] [b]Click a day[/b] for that day's transactions, or Full report for Reports.
 [*] [b]Currencies at a glance[/b]: each currency's player holdings, reserves, today's issuance, conservation gap and holders; the Full supply table has the rest.
 [*] [b]Help[/b]: each page's long explanations are tucked under Help.
@@ -392,7 +392,7 @@ A server option.
 [*] per-transfer minimum and maximum, and a daily sending limit per player
 [*] the wait before new accounts can send (default 3 days; accounts that existed before the update are exempt)
 [/list]
-[*] [b]Currencies[/b]: besides the master switch, enable each transferable currency on the Currencies page; currencies that Discord points can be exchanged into show a reminder.
+[*] [b]Currencies[/b]: besides the master switch, enable each transferable currency on the Currencies page; currencies that external points (Discord, for example) can be exchanged into show a reminder.
 [*] [b]Other mods[/b]: other mods can transfer for players too, but each one must be allowed separately on the Integration sources page.
 [/list]
 === ⚙️ Terminal and market radio settings
@@ -533,10 +533,12 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [*] [b]Read-only[/b]: it calls no AI and changes no accounts.
 [*] [b]Access[/b]: the report contains player accounts and admin reasons, so restrict access to the file.
 [/list]
-=== ⚙️ Discord point deposits
+=== ⚙️ External point deposits
 [list]
 [*] [b]Not subscribe-and-go[/b]: the game and companion provide the interface and order flow, but you need your own external points system, linking to Steam accounts, and your own bridge deployed.
-[*] [b]Not needed for trading[/b]: basic in-game trading needs no Discord.
+[*] [b]Not only Discord[/b]: other points services (a group bot or a website, for example) can deposit too and carry their own name; deposit notices, wallet history, statements and the admin cash flow all show that name. See docs/deposit-orders-api.md on GitHub for how to connect.
+[*] [b]Shared settings[/b]: deposit rate, per-order range and daily caps are set per currency and shared by every source. The System page lists how much each source has deposited.
+[*] [b]Not needed for trading[/b]: basic in-game trading needs no Discord or other outside service.
 [/list]
 === ⚙️ Asset reconciliation
 [list]
