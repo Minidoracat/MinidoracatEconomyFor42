@@ -1089,6 +1089,9 @@ function Panel:onWalletDetails()
     self.walletFiltersOpen = false
     closeCalendar(self)
     self:unfocusEntries()
+    -- the balance reader has no pane: a statement record docked beside the list closes with it
+    -- instead of jumping out into a floating window that takes the focus
+    if Detail.docked(self) then Detail.close(self) end
     self.walletDetails = not self.walletDetails
     self:layout()
     Keys.invalidate(self)

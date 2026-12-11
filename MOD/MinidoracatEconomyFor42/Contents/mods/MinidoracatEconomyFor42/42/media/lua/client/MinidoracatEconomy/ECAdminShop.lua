@@ -675,13 +675,16 @@ function Form:prerender()
     self.vscroll:updatePos()
     local c = U.color("border")
     local a, scroll, h = c.a * U.alpha, self.scrollOffset or 0, self.height
+    local s = U.color("surfaceTitle")
     -- each section's frame (content rows, placeForm), cut at the viewport's edges: a card under
     -- the fold has no bottom edge on screen yet, and nothing is drawn past the field area
     for _, e in ipairs(paint.cards) do
         local top, bottom = e.y - scroll, e.y + e.h - scroll
         local y0, y1 = math.max(0, top), math.min(h, bottom)
         if y1 > y0 then
-            fill(self, e.x, y0, e.w, y1 - y0, "surfaceTitle")
+            -- not U.fill: its 9-slice adds this element's getYScroll(), which Form overrides to
+            -- -scrollOffset for the native scroll bar, so the fill would scroll twice
+            self:drawRect(e.x, y0, e.w, y1 - y0, s.a * U.alpha, s.r, s.g, s.b)
             self:drawRect(e.x, y0, 1, y1 - y0, a, c.r, c.g, c.b)
             self:drawRect(e.x + e.w - 1, y0, 1, y1 - y0, a, c.r, c.g, c.b)
             if top >= 0 then self:drawRect(e.x, top, e.w, 1, a, c.r, c.g, c.b) end

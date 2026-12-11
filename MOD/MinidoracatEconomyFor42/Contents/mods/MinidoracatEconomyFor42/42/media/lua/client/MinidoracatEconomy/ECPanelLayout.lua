@@ -675,8 +675,8 @@ function L.layoutWallet(self, open, watch)
     local filtersBottom = placeWalletFilters(self, g, bx, chromeTop, cardR, walletFiltersVisible)
 
     -- ----- the balance reader -----
-    -- No page keeps a preview band any more: a picked row opens the floating record window
-    -- (ECDetailWindow), so every table keeps its full height, its filters, its page and its
+    -- No page keeps a preview band any more: a picked row opens its record card (ECDetailWindow,
+    -- in the pane right of the list or in the floating window), so every table keeps its full height, its filters, its page and its
     -- scroll whatever the player is reading. The one page that *is* a reading surface -- the
     -- wallet's balance view -- places the box over its own card with the copy chip under it.
     g.detailH = (open and balances) and chipRow or 0
@@ -795,8 +795,8 @@ end
 --
 -- Every page is laid out against the workspace the navigation left over (g.bodyX / g.bodyW), never
 -- against the window: a rail that folds from its expanded width to 56 px moves every table with
--- it. There is no second permanent side panel any more — the filters of the shop and the market
--- sit above their table, and the tables themselves span the whole workspace.
+-- it. The filters of the shop and the market sit in their table's card; the one other column is
+-- the record pane (W.dockList), which a list page gives up its right edge to when there is room.
 function L.layout(self)
     local w, h = self.width, self.height
     local th = self:titleBarHeight()

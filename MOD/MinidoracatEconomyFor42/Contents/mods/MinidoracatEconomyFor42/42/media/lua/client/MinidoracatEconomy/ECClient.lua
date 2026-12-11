@@ -1243,7 +1243,8 @@ end
 -- truncates), held for the player's ToastSeconds option.
 -- While the Economy Center is on screen the stack moves below the window's top band (rev 12
 -- toastAvoid): title bar, the location row with the balances, and the page's first row of actions
--- (market / auction / buy orders: the tab row and the card title). The whole window cannot be avoided - at its
+-- (market / auction / buy orders: the card title and the toolbar under it, down to its bottom
+-- edge - the tabs and the gold list / create button live there). The whole window cannot be avoided - at its
 -- default size nothing fits below or beside it - and a toast over the right end of a table for a
 -- few seconds is better than one over the balances or the claim-all button. Registered once; the
 -- window is only looked up, never created, and nothing is allocated per frame.
@@ -1255,9 +1256,9 @@ local function economyWindowRect()
     local band = w.height
     if g ~= nil and g.contentY ~= nil then
         band = g.contentY + titleH
-        if w.tab == "Market" and g.marketCardY then band = g.marketCardY + titleH
-        elseif w.tab == "Auction" and g.auctionCardY then band = g.auctionCardY + titleH
-        elseif w.tab == "Wanted" and w.wanted and w.wanted.g then band = w.wanted.g.cardY + titleH end
+        if w.tab == "Market" and g.marketNoteY then band = g.marketNoteY
+        elseif w.tab == "Auction" and g.auctionNoteY then band = g.auctionNoteY
+        elseif w.tab == "Wanted" and w.wanted and w.wanted.g and w.wanted.g.noteY then band = w.wanted.g.noteY end
     end
     return w:getAbsoluteX(), w:getAbsoluteY(), w.width, math.min(w.height, band)
 end

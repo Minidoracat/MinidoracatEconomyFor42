@@ -1352,7 +1352,9 @@ local function dockedPane(el)
         el = el.parent
     end
     local pane = type(el) == "table" and el.detailPane or nil
-    if pane ~= nil and pane.docked == true then return pane end
+    -- a folded window clips its children: a record opened then (radio info from the world menu)
+    -- goes to the floating window rather than into a pane nobody can see
+    if pane ~= nil and pane.docked == true and not el.isCollapsed then return pane end
     return nil
 end
 
