@@ -1153,7 +1153,9 @@ local function normalize(e, offsetMin)
     local amount = tonumber(e.amount or e.delta) or 0
     local cp = W.otherParty(e.counterparty)
     local cpClass = type(cp) == "string" and EC.accountClass(cp) or nil
-    local desc = "-"
+    -- desc: the one-line note (the record card and the keyword read it); party and note: the
+    -- statement's two columns, who the money moved with and what for ("-" where nothing says)
+    local desc, party, note = "-", "-", "-"
     local kind = e.kind or e.type
     local qty = math.floor(tonumber(e.qty) or 1)
     -- an entitlement payment / renewal / refund names its product in the note (its label, like any
@@ -1162,28 +1164,38 @@ local function normalize(e, offsetMin)
     if cpClass == "player" then
         -- a transfer names the other player and, when there is one, the memo both sides wrote;
         -- a market or auction deal names what changed hands and with whom
-        desc = cp
+        desc, party = cp, cp
         if type(e.item) == "string" then
             desc = getText(T .. "Card_DescItem", itemName(e.item), tostring(qty), cp)
+            note = itemName(e.item) .. " x" .. tostring(qty)
         elseif kind == "transfer" and type(e.reasonText) == "string" and e.reasonText ~= "" then
-            desc = desc .. " - " .. e.reasonText
+            desc, note = desc .. " - " .. e.reasonText, e.reasonText
         end
     elseif cpClass == "external" then
         desc = accountName(cp)
+        party = desc
     elseif e.sourceMod then
         -- integration postings (spec 21.3): the mod's own account plus its own wording when it gave
         -- one; an entitlement payment or refund names the product instead, when this client has
         -- the source's translation of it
         local product = entitlement and type(e.nameKey) == "string" and getTextOrNull(e.nameKey) or nil
-        desc = product or accountName("MOD:" .. tostring(e.sourceMod))
-        if type(e.reasonText) == "string" and e.reasonText ~= "" then desc = desc .. " - " .. e.reasonText end
+        party = accountName("MOD:" .. tostring(e.sourceMod))
+        desc = product or party
+        note = product or "-"
+        if type(e.reasonText) == "string" and e.reasonText ~= "" then
+            desc = desc .. " - " .. e.reasonText
+            note = product and (product .. " - " .. e.reasonText) or e.reasonText
+        end
     elseif type(e.item) == "string" then
         -- shop purchases carry the item and count (ring and receipt files alike); a buy order's
         -- create / raise / release name the order as a group when it takes several types
         desc = C.wantedName(e.item, e.kinds) .. " x" .. tostring(qty)
+        note = desc
+        if cpClass ~= nil then party = accountName(cp) end
     elseif cpClass ~= nil then
         -- the faucet, the burn drain, an external deposit: name what moved the money, not a dash
         desc = accountName(cp)
+        party = desc
     end
     local valueText = signedText(amount)
     local label = U.statementKindText(kind, amount, e.reasonCode)
@@ -1199,7 +1211,7 @@ local function normalize(e, offsetMin)
         ts = e.ts, txId = e.txId, kind = kind, currency = e.currency, amount = amount,
         item = item, qty = qty, kinds = tonumber(e.kinds), counterparty = cp, cpClass = cpClass,
         after = e.after or e.availableAfter, rolledBack = e.rolledBack == true,
-        time = stampText(e.ts, offsetMin), kindText = label, desc = desc,
+        time = stampText(e.ts, offsetMin), kindText = label, desc = desc, party = party, note = note,
         reasonText = type(e.reasonText) == "string" and e.reasonText or nil,
         valueText = valueText, amountText = valueText .. " " .. C.currencyName(e.currency),
         fee = fee, feeText = fee and amountText(fee) or "", feeNote = feeNote,
@@ -1284,10 +1296,14 @@ function Panel:rebuildList()
     self.statementRolledBack = false
     self.statementValueW = 0
     self.statementKindW = 0
+    self.statementPartyW = 0
+    self.statementTimeW = 0
     for _, row in ipairs(rows) do
         self.statementAmountW = math.max(self.statementAmountW, textWidth(row.amountText) + PAD * 2)
         self.statementValueW = math.max(self.statementValueW, textWidth(row.valueText))
         self.statementKindW = math.max(self.statementKindW, textWidth(row.kindText))
+        self.statementPartyW = math.max(self.statementPartyW, textWidth(row.party))
+        self.statementTimeW = math.max(self.statementTimeW, textWidth(row.time))
         if row.rolledBack then self.statementRolledBack = true end
     end
     self.list:setItems(rows)
@@ -2673,8 +2689,9 @@ function Panel:detailText(kind, e)
     if kind == "statement" then
         out[1] = detailLine("Wallet_Col_Time", e.time)
         out[2] = detailLine("Wallet_Col_Kind", e.kindText)
-        out[3] = detailLine("Wallet_Col_Desc", e.desc)
-        out[4] = detailLine("Wallet_Col_Amount", e.amountText)
+        out[3] = detailLine("Wallet_Col_Party", e.party)
+        out[4] = detailLine("Wallet_Col_Note", e.note)
+        out[5] = detailLine("Wallet_Col_Amount", e.amountText)
         if e.fee then
             out[#out + 1] = detailLine(U.FEE_KEY[e.kind] or "Wallet_Col_Fee", e.feeText .. " " .. C.currencyName(e.currency))
         end

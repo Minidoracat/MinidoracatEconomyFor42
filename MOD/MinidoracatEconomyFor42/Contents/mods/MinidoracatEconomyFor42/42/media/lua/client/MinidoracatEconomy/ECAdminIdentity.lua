@@ -172,8 +172,10 @@ function Page:createChildren()
     self.nextButton = chip(tr("Market_Next"), Page.onPage, "chip", 1)
     self.list = U.newTable(U.framework.Table.TextCell, lineH() + 8)
     -- a row only reads: setSelectedIndex does not fire onSelect, so the arrows walk the rows for
-    -- free, and the click and Enter (Focus listActivate) open the record
+    -- free, and the click and Enter (Focus listActivate) open the record -- in pane mode the
+    -- record walks with the arrows too (D.follow)
     self.list.onSelect = function(_, item) self:onRow(item) end
+    D.follow(self.list)
     self:addChild(self.list)
     self:layout()
 end

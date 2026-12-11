@@ -97,6 +97,7 @@ local Page = ISPanel:derive("MinidoracatEconomyAdminSeasons")
 function Page:createChildren()
     self.list = U.newTable(U.framework.Table.TextCell, lineH() + 8)
     self.list.onSelect = function(_, item) self:onRow(item) end
+    D.follow(self.list)   -- in pane mode the record walks with the arrow keys
     self:addChild(self.list)
 
     -- Season length is a draft until Apply or Enter; a half-typed number is never sent.

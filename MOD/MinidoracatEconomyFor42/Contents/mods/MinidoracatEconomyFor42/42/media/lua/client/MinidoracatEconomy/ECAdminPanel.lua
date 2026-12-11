@@ -2508,6 +2508,12 @@ function Admin:setPlayerMode(mode)
     self:refresh()
 end
 
+-- Whether the record pane docks right of the current page (ECAdminWindow). The player page's
+-- account list opens no record: a row switches to the operate mode instead.
+function Admin:docksRecords()
+    return P.DOCK_TABS[self.tab] == true and not (self.tab == "Player" and self.playerMode == "list")
+end
+
 function Admin:onPlayerMode(button)
     if self:isModal() then return end
     self.message = nil

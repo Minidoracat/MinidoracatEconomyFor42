@@ -85,8 +85,9 @@ end
 
 -- The size the window may never be dragged under, and the purely visual bands of its chrome.
 local MIN_WIDTH, MIN_HEIGHT = 1000, 560
-local HEAD_H = 34                -- the compact header: location row + exact available amounts
-local COIN_HEAD = 48             -- header currency icon (the header is measured from it)
+local HEAD_H = 34                -- the compact header: location row + one capsule per currency
+local COIN_HEAD = 22             -- header currency icon (inside the capsule)
+local CAP_PAD, CAP_GAP, CAP_SEP = 10, 6, 8   -- capsule inset, gap between capsules, around the bar
 
 -- Every table whose row carries a record opens the same floating window now (ECDetailWindow):
 -- the wallet statement, the two rings, the mailbox, the catalog and the two trade tables. A row
@@ -122,18 +123,34 @@ local function headAmount(id)
     return bal and amountText(bal.available or 0) or "-"
 end
 
--- The width the header's right block needs: every currency's exact available amount with its
--- coin. Measured in one place, so the layout can hand the left side the room that is really
--- left over (the page title on one row, the login account on the row under it) and the paint
--- can start the amounts at the very same x. Money is the one thing on this row that never
--- gives way, so it is measured first and everything else is fitted into the remainder.
-local function headMoneyWidth(self)
-    local total = 0
-    for _, id in ipairs(self:currencies()) do
-        total = total + textWidth(headAmount(id), UIFont.Medium)
-            + COIN_HEAD + 6 + PAD
+local function headCapH() return math.max(CHIP_H, COIN_HEAD + 6, fontH.small + 8) end
+
+-- The header's capsules, one per currency: coin, name, available | reserved N. Measured every
+-- frame (the amounts move with every reply) into one reused table per currency, before the
+-- location row is painted: L.drawLocation decides what gives way and L.drawHeader paints it.
+-- Returns the width of the bare capsules (coin + available) and what the names and the reserved
+-- parts would add.
+local function measureCaps(self)
+    local ids = self:currencies()
+    local caps = self.headCaps or {}
+    for i = #caps, #ids + 1, -1 do caps[i] = nil end
+    local bare, names, reserves = 0, 0, 0
+    local resLabel = getText(T .. "Wallet_Reserved")
+    for i, id in ipairs(ids) do
+        local c = caps[i]
+        if not c then c = {}; caps[i] = c end
+        local bal = C.wallet and C.wallet.balances and C.wallet.balances[id]
+        local reserved = bal and tonumber(bal.reserved) or 0
+        c.id, c.avail, c.name = id, headAmount(id), C.currencyName(id)
+        -- a zero reservation says nothing: the capsule leaves it out (design wallet-a)
+        c.res = reserved > 0 and (resLabel .. " " .. amountText(reserved)) or nil
+        c.availW, c.nameW = textWidth(c.avail), textWidth(c.name) + 6
+        c.resW = c.res and (CAP_SEP * 2 + 1 + textWidth(c.res)) or 0
+        bare = bare + CAP_PAD * 2 + COIN_HEAD + 6 + c.availW + CAP_GAP
+        names, reserves = names + c.nameW, reserves + c.resW
     end
-    return total
+    self.headCaps = caps
+    return bare, names, reserves
 end
 
 -- ---------- the shop's note band ----------
@@ -435,6 +452,193 @@ function L.layoutMarket(self, workBottom, chipBand, toolBand, capH, watch)
     end
 end
 
+-- The wallet's one filter row at y: the period chips first, the bar (keyword, kind, custom dates)
+-- right after them; a bar that would not get a usable width beside them starts on the row below.
+-- Returns the row's bottom.
+local function placeWalletFilters(self, g, x, y, right, visible)
+    local firstP, lastP = self.periodButtons[1], self.periodButtons[#self.periodButtons]
+    local periodBottom = placeRow(self.periodButtons, x + PAD, y, right, self.walletBar.height, 6) + 6
+    g.walletBarX, g.walletBarY = lastP.x + lastP.width + 12, y
+    if lastP.y ~= firstP.y or right - g.walletBarX < 240 then g.walletBarX, g.walletBarY = x + PAD, periodBottom end
+    -- a measuring pass at the visibility the bar already has: hiding it would blur a box the
+    -- player is typing in (UI.FilterBar:layout with visible=false blurs)
+    return self.walletBar:layout(g.walletBarX, g.walletBarY, right, visible) + 6
+end
+
+-- The wallet's four summary cards (available, reserved, this month in and out), four across the
+-- workspace with one line per currency (at most three). Returns their height, or 0 when four do
+-- not fit: every card has to hold its title and the widest figure a balance reads as.
+local SUM_KEYS = { "Wallet_AvailableBalance", "Wallet_ReservedTitle", "Wallet_MonthIn", "Wallet_MonthOut" }
+local function summaryLineH() return math.max(COIN_SMALL, fontH.medium) + 6 end
+local function layoutSummary(self, g)
+    local n = math.min(#self:currencies(), 3)
+    if n == 0 then return 0 end
+    local cw = math.floor((g.bodyW - PAD * 3) / 4)
+    local figure = COIN_SMALL + 6 + textWidth("-999,999,999", UIFont.Medium)
+    local titles = {}
+    for i, key in ipairs(SUM_KEYS) do
+        titles[i] = getText(T .. key)
+        if PAD * 2 + math.max(textWidth(titles[i]), figure) > cw then return 0 end
+    end
+    g.sumTitles, g.sumW, g.sumN = titles, cw, n
+    return 8 + fontH.small + 4 + n * summaryLineH() + 4
+end
+
+-- The wallet's share of L.layout (moved out whole, as L.layoutMarket: the debug compiler's local
+-- table), and the work area every page reads (g.workH). The statement and the slots: a bare mode
+-- row, the summary cards, then the list's own card with the record pane right of it; the balance
+-- view keeps one titled card from the top. Returns the work area's bottom, whether the compact
+-- filter sheet is up, and the balance reader's box (L.layout places it once the record is synced).
+function L.layoutWallet(self, open, watch)
+    local g = self.g
+    local walletFiltersVisible = self.walletBar:isShown()
+    local bx, bw = g.bodyX, g.bodyW
+    local right = bx + bw - PAD
+    local isWallet = self.tab == "Wallet"
+    local isRewards = self.tab == "Rewards"
+    -- the wallet's slots mode (ECPanelEntitlements) replaces the statement; the balance view is
+    -- the statement's own and is left when the mode switches (Panel:onWalletMode)
+    local entMode = isWallet and self.walletMode == "ent"
+    local balances = isWallet and self.walletDetails
+    local listPage = isWallet and not balances
+    local walletLineH = self.list.rowHeight
+    g.walletHeaderH = math.max(CARD_TITLE_H, fontH.medium + 8)
+    -- (the filter bar's own chips take their height from the bar: UI.FilterBar height)
+    for _, buttons in ipairs({ self.periodButtons,
+        { self.walletDetailsButton, self.walletFilterButton, self.transferButton, self.detailCopyButton,
+            self.historyRetryButton, self.mailClaimAllButton } }) do
+        for _, button in ipairs(buttons) do
+            local height = math.max(CHIP_H, fontH.small + 8)
+            if button.height ~= height then button:setHeight(height) end
+        end
+    end
+    local chipRow = math.max(CHIP_H, fontH.small + 8)
+    -- the list card's width: the record pane takes the workspace's right (its rows are set once
+    -- the card's top is known, below)
+    local cardW = listPage and W.dockList(g, bx, bw, g.contentY, g.contentY + g.contentH) or bw
+    local listX, listW = bx + 1, cardW - 2
+    local inner = listW - 12
+    local cardR = bx + cardW - PAD
+    g.walletRight, g.walletCardW = cardR, cardW
+    local chromeTop = g.contentY + g.walletHeaderH + (listPage and 8 or 0)
+    local filtersBottom = placeWalletFilters(self, g, bx, chromeTop, cardR, walletFiltersVisible)
+
+    -- ----- the balance reader -----
+    -- No page keeps a preview band any more: a picked row opens the floating record window
+    -- (ECDetailWindow), so every table keeps its full height, its filters, its page and its
+    -- scroll whatever the player is reading. The one page that *is* a reading surface -- the
+    -- wallet's balance view -- places the box over its own card with the copy chip under it.
+    g.detailH = (open and balances) and chipRow or 0
+    g.detailY = g.contentY + g.contentH - g.detailH
+    local resultsBottom = g.detailY - 6
+    -- the summary sits on both tabs (switching them never moves the list); the filter row moves
+    -- down under it.
+    -- shortcut: a row that does not fit four across, or would leave the statement under five
+    --   rows, is left out whole (the balance view still reads every figure); no 2x2 fallback
+    --   until a narrow window asks for one.
+    local sumH = listPage and open and layoutSummary(self, g) or 0
+    if sumH > 0 and resultsBottom - (filtersBottom + sumH + PAD) - walletLineH * 3 - 2 < walletLineH * 5 then sumH = 0 end
+    g.walletSum = sumH > 0
+    if g.walletSum then
+        g.sumY, g.sumH = g.contentY + g.walletHeaderH + 2, sumH
+        chromeTop = chromeTop + sumH + PAD
+        filtersBottom = placeWalletFilters(self, g, bx, chromeTop, cardR, walletFiltersVisible)
+    end
+    g.walletCardY = chromeTop - 6
+    if g.paneOn then g.paneY, g.paneH = g.walletCardY, g.contentY + g.contentH - g.walletCardY end
+    self.walletCompact = resultsBottom - filtersBottom - walletLineH * 3 - 2 < walletLineH * 3
+    local sheet = isWallet and not balances and not entMode and self.walletCompact and self.walletFiltersOpen
+    local showFilters = isWallet and not balances and not entMode and (not self.walletCompact or sheet)
+    local showList = isWallet and not balances and not entMode and not sheet
+    if sheet then g.detailH, g.detailY = 0, g.contentY + g.contentH end
+    local hasTable = not isRewards and not balances and not sheet
+    g.workH = hasTable and math.max(ROW * 3, g.contentH - g.detailH - 6) or g.contentH
+    local workBottom = g.contentY + g.workH
+    local copy, box = self.detailCopyButton, self.detailBox
+    local detailVisible = open and not sheet and balances
+    copy:setVisible(detailVisible)
+    copy:setX(g.bodyX + g.bodyW - copy.width)
+    copy:setY(g.detailY + math.floor((g.detailH - copy.height) / 2))
+    box:setVisible(detailVisible)
+    local boxX, boxY = g.bodyX, g.detailY
+    local boxW = math.max(80, copy.x - 6 - g.bodyX)
+    local boxH = math.max(1, g.detailH)
+    if balances then
+        -- inset from the card's edge like every other card body; "this month" takes the room under it
+        boxX, boxY, boxW, boxH = listX + PAD, chromeTop + 4, listW - PAD * 2, math.max(1, copy.y - 10 - chromeTop)
+        boxH = L.layoutBalances(self, boxX, boxY, boxW, boxH)
+    end
+
+    -- Full filters, a compact filter sheet, or the full balance reader; never stacked into zero room.
+    local fold, filt = self.walletDetailsButton, self.walletFilterButton
+    fold.active = balances
+    fold:setVisible(isWallet and not entMode)
+    self.walletEmptyButton:setVisible(false)      -- the paint shows it over an empty statement
+    fold:setX(right - fold.width)
+    fold:setY(g.contentY + math.floor((g.walletHeaderH - fold.height) / 2))
+    filt.active = sheet
+    filt:setVisible(isWallet and not balances and not entMode and self.walletCompact)
+    filt:setX(fold.x - 6 - filt.width); filt:setY(fold.y)
+    -- the gold transfer button sits left of the header chips; its visibility is the server's
+    -- (per frame, Panel:syncTransfer), so the title keeps only the room left of it
+    local xfer = self.transferButton
+    xfer:setX((filt:getIsVisible() and filt.x or fold.x) - 6 - xfer.width); xfer:setY(fold.y)
+    g.walletTitleW = xfer.x - bx - PAD * 2
+    g.walletFilters, g.walletList, g.walletBalances = showFilters, showList, balances
+    -- (the period chips lead the filter row; Wallet_Period names them for the keyboard only)
+    for _, b in ipairs(self.periodButtons) do b:setVisible(showFilters) end
+    self.walletBar:layout(g.walletBarX, g.walletBarY, cardR, showFilters)
+    g.tableHeaderY = self.walletCompact and chromeTop or filtersBottom
+    local listY = g.tableHeaderY + walletLineH
+    local listH = math.max(walletLineH, workBottom - listY - walletLineH * 2 - 2)
+    self.list:setVisible(showList)
+    self.list:setX(listX); self.list:setY(listY)
+    -- what this page needs above the first row, plus the pager and the note line under the last
+    self.list.ecChromeH = listY - g.contentY + walletLineH * 2
+    -- When the measured columns cannot fit, keep timestamp and exact amount on the row. Picking
+    -- one still spells every field, currency name and rollback status out in its record window.
+    local cols = self.list.cols
+    local function colW(header, sample) return math.max(textWidth(getText(T .. header)), textWidth(sample)) + PAD * 2 end
+    cols.time = PAD
+    -- the widest stamp the rows carry (CJK digits are not all one width), never under the sample
+    cols.kind = cols.time + math.max(colW("Wallet_Col_Time", U.STAMP_SAMPLE), (self.statementTimeW or 0) + PAD * 2)
+    -- the status column only exists while a listed row was rolled back; the fee rides on the
+    -- note (StatementCell), so amount and balance are the two figures on the right
+    cols.status = self.statementRolledBack and (inner - colW("Wallet_Col_Status", getText(T .. "Wallet_RolledBack")) + PAD) or nil
+    cols.balanceR = cols.status and (cols.status - PAD) or (inner - PAD)
+    cols.amountR = cols.balanceR - colW("Wallet_Col_Balance", "999,999,999")
+    -- Kind, counterparty and note share the band left of the amount. The kind is as wide as the
+    -- widest kind the listed rows carry but never more than a third of the band, the counterparty
+    -- likewise never more than half of what is left, so the note keeps its room; a longer value is
+    -- cut with "..." on the row and spelled out in full in the row's record. A band whose third
+    -- cannot even hold the kind header goes compact.
+    local band = cols.amountR - (self.statementAmountW or 0) - cols.kind
+    local kindCap = math.floor(band / 3) - PAD * 2
+    local headW = textWidth(getText(T .. "Wallet_Col_Kind"))
+    cols.compact = kindCap < headW
+    cols.kindW = math.min(kindCap, math.max(headW, self.statementKindW or 0))
+    cols.party = cols.kind + cols.kindW + PAD * 2
+    local rest = band - cols.kindW - PAD * 2
+    cols.partyW = math.max(0, math.min(math.floor(rest / 2) - PAD * 2,
+        math.max(textWidth(getText(T .. "Wallet_Col_Party")), self.statementPartyW or 0)))
+    cols.desc = cols.party + cols.partyW + PAD * 2
+    cols.descW = cols.compact and 0 or (rest - cols.partyW - PAD * 2)
+    if cols.compact then
+        cols.amountR = inner - PAD
+        cols.timeW = math.max(0, cols.amountR - cols.time - (self.statementValueW or 0) - COIN_SMALL - PAD * 2)
+    else
+        cols.timeW = nil
+    end
+    if self.list.width ~= listW or self.list.height ~= listH then self.list:resize(listW, listH) end
+    L.layoutWalletHeader(self, listX, listW, showList)
+    g.listBottom = listY + listH
+    self.walletBar:layoutPager(listX + PAD, g.listBottom + 2, listX + listW - PAD, showList, walletLineH)
+    g.walletNoteY = g.listBottom + 2 + walletLineH
+    if showList then watch[#watch + 1] = { kind = "statement", list = self.list } end
+    C.PanelEntitlements.layout(self, isWallet, entMode, balances, listX, listW, chromeTop + 4, workBottom, open, watch)
+    return workBottom, sheet, boxX, boxY, boxW, boxH
+end
+
 -- All child positions derive from the current width/height; called when the size changes, the page
 -- changes, the navigation is folded, the location row changes state or the currency list arrives.
 --
@@ -444,18 +648,15 @@ end
 -- sit above their table, and the tables themselves span the whole workspace.
 function L.layout(self)
     local w, h = self.width, self.height
-    local walletFiltersVisible = self.walletBar:isShown()
     local th = self:titleBarHeight()
     local rh = self.resizable and self:resizeWidgetHeight() or 0
     local open = not self.isCollapsed
     local band = self:statusBand()
     local g = {}
     g.headY = th
-    -- One header row: the location row on the left (Panel:statusBand), the exact available
-    -- balances on the right. The page names itself in the rail and on its card, never here.
-    g.headH = math.max(HEAD_H, fontH.medium + 8, COIN_HEAD + 8)
-    g.titleY = g.headY + math.floor((g.headH - fontH.medium) / 2)
-    g.locW = math.max(0, w - PAD * 5 - headMoneyWidth(self))
+    -- One header row: the location row on the left (Panel:statusBand), one currency capsule each
+    -- on the right. The page names itself in the rail and on its card, never here.
+    g.headH = math.max(HEAD_H, headCapH() + 8)
     g.contentY = g.headY + g.headH + 4
     local st = C.rewards
     g.footerH = (self.tab == "Rewards" and st and (tonumber(st.serverCap) or 0) > 0) and ROW or 0
@@ -533,134 +734,14 @@ function L.layout(self)
 
     local bx, bw = g.bodyX, g.bodyW
     local right = bx + bw - PAD
-    local listX, listW = bx + 1, bw - 2
-    local inner = listW - 12
     local chipBand = math.max(CHIP_H, fontH.small + 10)
     local toolBand = math.max(CHIP_H, self.shopEntry.height)
     local capH = fontH.small + 4
     local watch = {}
     local x, y
-    local isWallet = self.tab == "Wallet"
     local isRewards = self.tab == "Rewards"
-    -- the wallet's slots mode (ECPanelEntitlements) replaces the statement; the balance view is
-    -- the statement's own and is left when the mode switches (Panel:onWalletMode)
-    local entMode = isWallet and self.walletMode == "ent"
-    local balances = isWallet and self.walletDetails
-    local walletLineH = self.list.rowHeight
-    g.walletHeaderH = math.max(CARD_TITLE_H, fontH.medium + 8)
-    -- (the filter bar's own chips take their height from the bar: UI.FilterBar height)
-    for _, buttons in ipairs({ self.periodButtons,
-        { self.walletDetailsButton, self.walletFilterButton, self.transferButton, self.detailCopyButton,
-            self.historyRetryButton, self.mailClaimAllButton } }) do
-        for _, button in ipairs(buttons) do
-            local height = math.max(CHIP_H, fontH.small + 8)
-            if button.height ~= height then button:setHeight(height) end
-        end
-    end
-    local chromeTop = g.contentY + g.walletHeaderH
-    local chipRow = math.max(CHIP_H, fontH.small + 8)
-    -- one filter row: the period chips first, the bar (keyword, kind, custom dates) right after
-    -- them; a bar that would not get a usable width beside them starts on the row below
-    local firstP, lastP = self.periodButtons[1], self.periodButtons[#self.periodButtons]
-    local periodBottom = placeRow(self.periodButtons, bx + PAD, chromeTop, right, self.walletBar.height, 6) + 6
-    g.walletBarX, g.walletBarY = lastP.x + lastP.width + 12, chromeTop
-    if lastP.y ~= firstP.y or right - g.walletBarX < 240 then g.walletBarX, g.walletBarY = bx + PAD, periodBottom end
-    -- a measuring pass at the visibility the bar already has: hiding it would blur a box the
-    -- player is typing in (UI.FilterBar:layout with visible=false blurs)
-    local filtersBottom = self.walletBar:layout(g.walletBarX, g.walletBarY, right, walletFiltersVisible) + 6
-
-    -- ----- the balance reader -----
-    -- No page keeps a preview band any more: a picked row opens the floating record window
-    -- (ECDetailWindow), so every table keeps its full height, its filters, its page and its
-    -- scroll whatever the player is reading. The one page that *is* a reading surface -- the
-    -- wallet's balance view -- places the box over its own card with the copy chip under it.
-    g.detailH = (open and balances) and chipRow or 0
-    g.detailY = g.contentY + g.contentH - g.detailH
-    local resultsBottom = g.detailY - 6
-    self.walletCompact = resultsBottom - filtersBottom - walletLineH * 3 - 2 < walletLineH * 3
-    local sheet = isWallet and not balances and not entMode and self.walletCompact and self.walletFiltersOpen
-    local showFilters = isWallet and not balances and not entMode and (not self.walletCompact or sheet)
-    local showList = isWallet and not balances and not entMode and not sheet
-    if sheet then g.detailH, g.detailY = 0, g.contentY + g.contentH end
-    local hasTable = not isRewards and not balances and not sheet
-    g.workH = hasTable and math.max(ROW * 3, g.contentH - g.detailH - 6) or g.contentH
-    local workBottom = g.contentY + g.workH
-    local copy, box = self.detailCopyButton, self.detailBox
-    local detailVisible = open and not sheet and balances
-    copy:setVisible(detailVisible)
-    copy:setX(g.bodyX + g.bodyW - copy.width)
-    copy:setY(g.detailY + math.floor((g.detailH - copy.height) / 2))
-    box:setVisible(detailVisible)
-    local boxX, boxY = g.bodyX, g.detailY
-    local boxW = math.max(80, copy.x - 6 - g.bodyX)
-    local boxH = math.max(1, g.detailH)
-    if balances then
-        -- inset from the card's edge like every other card body; "this month" takes the room under it
-        boxX, boxY, boxW, boxH = listX + PAD, chromeTop + 4, listW - PAD * 2, math.max(1, copy.y - 10 - chromeTop)
-        boxH = L.layoutBalances(self, boxX, boxY, boxW, boxH)
-    end
-
-    -- Full filters, a compact filter sheet, or the full balance reader; never stacked into zero room.
-    local fold, filt = self.walletDetailsButton, self.walletFilterButton
-    fold.active = balances
-    fold:setVisible(isWallet and not entMode)
-    self.walletEmptyButton:setVisible(false)      -- the paint shows it over an empty statement
-    fold:setX(right - fold.width)
-    fold:setY(g.contentY + math.floor((g.walletHeaderH - fold.height) / 2))
-    filt.active = sheet
-    filt:setVisible(isWallet and not balances and not entMode and self.walletCompact)
-    filt:setX(fold.x - 6 - filt.width); filt:setY(fold.y)
-    -- the gold transfer button sits left of the header chips; its visibility is the server's
-    -- (per frame, Panel:syncTransfer), so the title keeps only the room left of it
-    local xfer = self.transferButton
-    xfer:setX((filt:getIsVisible() and filt.x or fold.x) - 6 - xfer.width); xfer:setY(fold.y)
-    g.walletTitleW = xfer.x - bx - PAD * 2
-    g.walletFilters, g.walletList, g.walletBalances = showFilters, showList, balances
-    -- (the period chips lead the filter row; Wallet_Period names them for the keyboard only)
-    for _, b in ipairs(self.periodButtons) do b:setVisible(showFilters) end
-    self.walletBar:layout(g.walletBarX, g.walletBarY, right, showFilters)
-    g.tableHeaderY = self.walletCompact and chromeTop or filtersBottom
-    local listY = g.tableHeaderY + walletLineH
-    local listH = math.max(walletLineH, workBottom - listY - walletLineH * 2 - 2)
-    self.list:setVisible(showList)
-    self.list:setX(listX); self.list:setY(listY)
-    -- what this page needs above the first row, plus the pager and the note line under the last
-    self.list.ecChromeH = listY - g.contentY + walletLineH * 2
-    -- When the measured columns cannot fit, keep timestamp and exact amount on the row. Picking
-    -- one still spells every field, currency name and rollback status out in its record window.
-    local cols = self.list.cols
-    local function colW(header, sample) return math.max(textWidth(getText(T .. header)), textWidth(sample)) + PAD * 2 end
-    cols.time = PAD
-    cols.kind = cols.time + colW("Wallet_Col_Time", U.STAMP_SAMPLE)
-    -- the status column only exists while a listed row was rolled back; the fee rides on the
-    -- note (StatementCell), so amount and balance are the two figures on the right
-    cols.status = self.statementRolledBack and (inner - colW("Wallet_Col_Status", getText(T .. "Wallet_RolledBack")) + PAD) or nil
-    cols.balanceR = cols.status and (cols.status - PAD) or (inner - PAD)
-    cols.amountR = cols.balanceR - colW("Wallet_Col_Balance", "999,999,999")
-    -- The kind column is as wide as the widest kind the listed rows carry, but never more than
-    -- half of the band it shares with the note, so the note keeps its room; a longer kind is cut
-    -- with "..." on the row and spelled out in full in the row's record window. A band whose half
-    -- cannot even hold the kind header goes compact.
-    local band = cols.amountR - (self.statementAmountW or 0) - cols.kind
-    local kindCap = math.floor(band / 2) - PAD * 2
-    local headW = textWidth(getText(T .. "Wallet_Col_Kind"))
-    cols.compact = kindCap < headW
-    cols.kindW = math.min(kindCap, math.max(headW, self.statementKindW or 0))
-    cols.desc = cols.kind + cols.kindW + PAD * 2
-    cols.descW = cols.compact and 0 or (band - cols.kindW - PAD * 2)
-    if cols.compact then
-        cols.amountR = inner - PAD
-        cols.timeW = math.max(0, cols.amountR - cols.time - (self.statementValueW or 0) - COIN_SMALL - PAD * 2)
-    else
-        cols.timeW = nil
-    end
-    if self.list.width ~= listW or self.list.height ~= listH then self.list:resize(listW, listH) end
-    L.layoutWalletHeader(self, listX, listW, showList)
-    g.listBottom = listY + listH
-    self.walletBar:layoutPager(listX + PAD, g.listBottom + 2, listX + listW - PAD, showList, walletLineH)
-    g.walletNoteY = g.listBottom + 2 + walletLineH
-    if showList then watch[#watch + 1] = { kind = "statement", list = self.list } end
-    C.PanelEntitlements.layout(self, isWallet, entMode, balances, listX, listW, chromeTop + 4, workBottom, open, watch)
+    -- ----- the wallet, and the work area every page reads: L.layoutWallet -----
+    local workBottom, sheet, boxX, boxY, boxW, boxH = L.layoutWallet(self, open, watch)
 
     -- ----- rewards: the daily card and the milestone card (L.layoutRewards) -----
     L.layoutRewards(self, isRewards and open)
@@ -893,12 +974,13 @@ function L.layout(self)
     local retryB = self.historyRetryButton
     retryB:setVisible(self:historyFault() ~= nil and open and not sheet)
     if retryB:getIsVisible() then
-        local ry, rh = g.walletNoteY, walletLineH
+        local ry, rh = g.walletNoteY, self.list.rowHeight
         if self.tab == "Shop" then ry, rh = g.shopNoteY, ROW
         elseif self.tab == "Market" and self.marketMode == "mine" then ry, rh = g.marketMineNoteY, ROW
         elseif self.tab == "Market" then ry, rh = g.marketCardY + CARD_TITLE_H, ROW
         elseif self.tab == "Auction" then ry, rh = g.auctionCardY + CARD_TITLE_H, ROW end
-        retryB:setX(right - retryB.width)
+        -- (the wallet's list card stops left of the record pane)
+        retryB:setX((self.tab == "Wallet" and g.walletRight or right) - retryB.width)
         retryB:setY(ry + math.floor((rh - retryB.height) / 2))
     end
     -- The tables this pass really placed, with what each of them had picked last time carried
@@ -916,6 +998,7 @@ function L.layout(self)
     -- window keeps it as it was, so folding the window does not pop the record out
     if open then C.DetailWindow.place(self.detailPane, g.paneX, g.paneY, g.paneOn and g.paneW or nil, g.paneH) end
     self:syncDetail()
+    local box = self.detailBox
     box:setX(boxX); box:setY(boxY)
     if box.width ~= boxW then box:setWidth(boxW) end
     if box.height ~= boxH then box:setHeight(boxH) end
@@ -970,8 +1053,21 @@ local function noteTipText(self)
     return tip.text
 end
 
+-- The two month cards of the wallet summary say why their figures are a dash or in the warning
+-- colour (ECPanelCards.monthView reads the same two states): nothing while the month is whole.
+local function summaryTipText(self)
+    local g = self.g
+    if g == nil or not g.walletSum or (self.monthTotals ~= nil and self.monthComplete == true) then return nil end
+    if not self.shown or self.isCollapsed or not self:isMouseOver() then return nil end
+    local mx, my = self:getMouseX(), self:getMouseY()
+    if my < g.sumY or my >= g.sumY + g.sumH or mx < g.bodyX + 2 * (g.sumW + PAD) or mx >= g.bodyX + g.bodyW then
+        return nil
+    end
+    return getText(T .. (self.monthTotals == nil and "Card_MonthNone" or "Card_MonthPartial"))
+end
+
 function L.updateHeaderTip(self)
-    local name = not self:isModal() and (self:headerTipName() or noteTipText(self)) or nil
+    local name = not self:isModal() and (self:headerTipName() or noteTipText(self) or summaryTipText(self)) or nil
     local tip = self.headerTip
     if name == nil then
         if tip ~= nil and tip:getIsVisible() then
@@ -1033,7 +1129,14 @@ function L.drawLocation(self, band, token)
     end
     local b = self.locationButton:getIsVisible() and self.locationButton or nil
     local x0 = PAD * 2
-    local right = x0 + g.locW - (b and (b.width + PAD) or 0)
+    -- What gives way on this row, in order: the row's sentence (cut with "..."), every currency
+    -- name, then the reserved parts; the available amounts never do (L.drawHeader paints them).
+    local bare, names, reserves = measureCaps(self)
+    local room = self.width - PAD * 5 - (14 + textWidth(label) + (b and (b.width + PAD) or 0))
+    self.headNames = bare + names + reserves <= room
+    self.headReserves = self.headNames or bare + reserves <= room
+    local moneyW = bare + (self.headNames and names or 0) + (self.headReserves and reserves or 0)
+    local right = x0 + math.max(0, self.width - PAD * 5 - moneyW) - (b and (b.width + PAD) or 0)
     local cy = g.headY + math.floor(g.headH / 2)
     local ty = cy - math.floor(fontH.small / 2)
     U.Skin.dot(self, x0, cy - 4, 8, U.color(token))
@@ -1051,11 +1154,7 @@ function L.drawLocation(self, band, token)
     end
     self.locTip, self.locTipR = cut and self.locFull or nil, x
     self.locationButton.tooltip, self.locationButton.autoTooltip = self.locFull, nil
-    if b then
-        b:setX(x + PAD)
-        x = b.x + b.width
-    end
-    self.locUsedW = x - x0
+    if b then b:setX(x + PAD) end
 end
 
 -- The pin glyph left of "take me there" (the layout widened the chip for it); "stop" has none.
@@ -1083,48 +1182,44 @@ function L.drawRewardsHint(self)
     textRight(self, hint, x + b.width - PAD, y + math.floor((b.height - fontH.small) / 2), "coin")
 end
 
--- The location row (L.drawLocation, painted first) keeps the left; exact available balances keep
--- the right edge. Optional reserved values may use only space left after that content fits.
+-- The location row (L.drawLocation, painted first, measured the capsules and chose what shows)
+-- keeps the left; one capsule per currency keeps the right edge, the last currency outermost:
+-- coin, name, available, then a bar and the reserved amount while anything is reserved.
 function L.drawHeader(self)
     local g = self.g
-    local y = g.headY
-    local ty = g.titleY
-    local cy = y + math.floor((g.headH - COIN_HEAD) / 2)
-    local ids = self:currencies()
+    local caps = self.headCaps or {}
+    local capH = headCapH()
+    local cy = g.headY + math.floor((g.headH - capH) / 2)
+    local ty = g.headY + math.floor((g.headH - fontH.small) / 2)
+    local sep = U.color("border")
     local x = self.width - PAD
-    local reservedLabel = getText(T .. "Wallet_Reserved")
-    local spare = self.width - PAD * 4 - (self.locUsedW or 0)
-    for _, id in ipairs(ids) do
-        spare = spare - textWidth(headAmount(id), UIFont.Medium) - COIN_HEAD - 6 - PAD
-    end
-    -- the blocks the tooltip is hit-tested against, rebuilt in place (one table per window)
+    -- the capsules the tooltip is hit-tested against, rebuilt in place (one table per window)
     local hits = self.headerHits or {}
-    for i = #hits, #ids + 1, -1 do hits[i] = nil end
-    for i = #ids, 1, -1 do
-        local id = ids[i]
-        local bal = C.wallet and C.wallet.balances and C.wallet.balances[id]
-        local avail = headAmount(id)
-        local blockR = x
-        x = x - textWidth(avail, UIFont.Medium)
-        text(self, avail, x, ty, "accent", UIFont.Medium)
-        x = x - 6 - COIN_HEAD
-        drawCoin(self, id, x, cy, COIN_HEAD)
-        local reserved = bal and tonumber(bal.reserved) or 0
-        if reserved > 0 then
-            -- Optional reserved values may use only space left after every available balance.
-            local r = reservedLabel .. " " .. amountText(reserved)
-            local rw = textWidth(r, UIFont.Medium)
-            if rw + PAD <= spare then
-                spare = spare - rw - PAD
-                x = x - PAD - rw
-                text(self, r, x, ty, "textMuted", UIFont.Medium)
-            end
+    for i = #hits, #caps + 1, -1 do hits[i] = nil end
+    for i = #caps, 1, -1 do
+        local c = caps[i]
+        local res = self.headReserves and c.res
+        local w = CAP_PAD * 2 + COIN_HEAD + 6 + c.availW + (self.headNames and c.nameW or 0) + (res and c.resW or 0)
+        x = x - w
+        fill(self, x, cy, w, capH, "selected", "pill")
+        local cx = x + CAP_PAD
+        drawCoin(self, c.id, cx, cy + math.floor((capH - COIN_HEAD) / 2), COIN_HEAD)
+        cx = cx + COIN_HEAD + 6
+        if self.headNames then
+            text(self, c.name, cx, ty, "textMuted")
+            cx = cx + c.nameW
         end
-        local index = #ids - i + 1
+        text(self, c.avail, cx, ty, "text")
+        if res then
+            cx = cx + c.availW + CAP_SEP
+            self:drawRect(cx, cy + 6, 1, capH - 12, sep.a, sep.r, sep.g, sep.b)
+            text(self, res, cx + 1 + CAP_SEP, ty, "warn")
+        end
+        local index = #caps - i + 1
         local hit = hits[index]
         if not hit then hit = {}; hits[index] = hit end
-        hit.x, hit.w, hit.name = x, math.max(0, blockR - x), C.currencyName(id)
-        x = x - PAD
+        hit.x, hit.w, hit.name = x, w, c.name
+        x = x - CAP_GAP
     end
     self.headerHits = hits
 end
@@ -1148,11 +1243,12 @@ function L.layoutWalletHeader(self, listX, listW, shown)
     }
     if not cols.compact then
         specs[3] = { key = "kind", sortable = false, title = getText(T .. "Wallet_Col_Kind"), x = cols.kind, w = cols.kindW + PAD }
-        specs[4] = { key = "desc", sortable = false, title = getText(T .. "Wallet_Col_Desc"), x = cols.desc, w = cols.descW }
-        specs[5] = { key = "balance", sortable = false, right = true, title = getText(T .. "Wallet_Col_Balance"),
+        specs[4] = { key = "party", sortable = false, title = getText(T .. "Wallet_Col_Party"), x = cols.party, w = cols.partyW + PAD }
+        specs[5] = { key = "desc", sortable = false, title = getText(T .. "Wallet_Col_Note"), x = cols.desc, w = cols.descW }
+        specs[6] = { key = "balance", sortable = false, right = true, title = getText(T .. "Wallet_Col_Balance"),
             x = cols.amountR + 10, w = cols.balanceR - cols.amountR - 10, textR = cols.balanceR }
         if cols.status then
-            specs[6] = { key = "status", sortable = false, title = getText(T .. "Wallet_Col_Status"),
+            specs[7] = { key = "status", sortable = false, title = getText(T .. "Wallet_Col_Status"),
                 x = cols.status, w = math.max(0, listW - 12 - cols.status) }
         end
     end
@@ -1240,13 +1336,63 @@ function L.drawBalances(self)
     end
 end
 
+-- The wallet's four summary cards (layoutSummary): per currency its coin, figure and name (the
+-- name only where it fits). The month's two come from the loaded statement
+-- (Panel:updateMonthTotals): a dash before it is read, the warning colour while it is only part
+-- of the month (hovering says which, summaryTipText).
+function L.drawSummary(self)
+    local g = self.g
+    local ids = self:currencies()
+    local bals = C.wallet and C.wallet.balances
+    local totals = self.monthTotals
+    local partial = totals ~= nil and self.monthComplete ~= true
+    local lh = summaryLineH()
+    for k = 1, 4 do
+        local x = g.bodyX + (k - 1) * (g.sumW + PAD)
+        card(self, x, g.sumY, g.sumW, g.sumH)
+        text(self, g.sumTitles[k], x + PAD, g.sumY + 8, "textMuted")
+        local y = g.sumY + 8 + fontH.small + 4
+        for i = 1, g.sumN do
+            local id = ids[i]
+            if id == nil then break end
+            local bal = bals and bals[id]
+            local value, token = "-", "textMuted"
+            if k == 1 then
+                if bal then value, token = amountText(tonumber(bal.available) or 0), "text" end
+            elseif k == 2 then
+                local r = bal and tonumber(bal.reserved) or 0
+                if bal then value, token = amountText(r), r > 0 and "warn" or "text" end
+            elseif totals ~= nil then
+                local t = totals[id]
+                local v = t and (k == 3 and t.inn or t.out) or 0
+                value = v > 0 and ((k == 3 and "+" or "-") .. amountText(v)) or "0"
+                token = partial and "warn" or (v > 0 and (k == 3 and "positive" or "negative")) or "text"
+            end
+            drawCoin(self, id, x + PAD, y + math.floor((lh - COIN_SMALL) / 2), COIN_SMALL)
+            local vx = x + PAD + COIN_SMALL + 6
+            text(self, value, vx, y + math.floor((lh - fontH.medium) / 2), token, UIFont.Medium)
+            local nx = vx + textWidth(value, UIFont.Medium) + 6
+            local name = C.currencyName(id)
+            if nx + textWidth(name) <= x + g.sumW - PAD then
+                text(self, name, nx, y + math.floor((lh - fontH.small) / 2), "textMuted")
+            end
+            y = y + lh
+        end
+    end
+end
+
 function L.drawWallet(self)
     local g = self.g
     local bx, bw = g.bodyX, g.bodyW
-    -- the mode tabs name the card (statement | slots); the balance view keeps its own title
-    local title = g.walletBalances and fitText(getText(T .. "Wallet_Balances"), math.max(0, g.walletTitleW), UIFont.Medium) or ""
-    card(self, bx, g.contentY, bw, g.workH, title, g.walletHeaderH)
-    if g.walletBalances then return L.drawBalances(self) end
+    if g.walletBalances then
+        -- the balance view keeps its titled card; the statement and the slots sit on a bare mode
+        -- row, the summary and a list card left of the record pane (L.layoutWallet)
+        card(self, bx, g.contentY, bw, g.workH,
+            fitText(getText(T .. "Wallet_Balances"), math.max(0, g.walletTitleW), UIFont.Medium), g.walletHeaderH)
+        return L.drawBalances(self)
+    end
+    if g.walletSum then L.drawSummary(self) end
+    card(self, bx, g.walletCardY, g.walletCardW, g.contentY + g.workH - g.walletCardY)
     if g.walletEnt then return C.PanelEntitlements.draw(self) end
     if g.walletFilters then self.walletBar:draw(self) end
     if not g.walletList then return end
@@ -1262,7 +1408,8 @@ function L.drawWallet(self)
         text(self, getText(T .. "Wallet_Col_Time"), hx + cols.time, ty, "textMuted")
         if not cols.compact then
             text(self, getText(T .. "Wallet_Col_Kind"), hx + cols.kind, ty, "textMuted")
-            text(self, fitText(getText(T .. "Wallet_Col_Desc"), cols.descW), hx + cols.desc, ty, "textMuted")
+            text(self, fitText(getText(T .. "Wallet_Col_Party"), cols.partyW), hx + cols.party, ty, "textMuted")
+            text(self, fitText(getText(T .. "Wallet_Col_Note"), cols.descW), hx + cols.desc, ty, "textMuted")
         else
             textCentre(self, getText(T .. "Filter_Count", tostring(self.walletBar.total)),
                 hx + self.list.width / 2, ty, "textMuted")

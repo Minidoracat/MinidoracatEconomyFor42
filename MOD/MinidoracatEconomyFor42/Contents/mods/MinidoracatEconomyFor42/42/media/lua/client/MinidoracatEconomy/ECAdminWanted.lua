@@ -235,6 +235,7 @@ function Page:createChildren()
     self:addChild(self.nextButton)
     self.list = U.newTable(Cell, lineH() * 3 + 12)
     self.list.onSelect = function(_, item) self:openDetail(item) end
+    C.DetailWindow.follow(self.list)   -- in pane mode the record walks with the arrow keys
     self.list.onRowAction = function(_, item, id) self:onRowAction(item, id) end
     self:addChild(self.list)
     self:layout()
@@ -508,7 +509,12 @@ function Page:openDetail(row)
     if row == nil then return end
     self.detailId = row.id
     local title, body, card = self:detailOf(row)
-    C.DetailWindow.open(self, "wanted:" .. tostring(row.id), title, body, function() self.detailId = nil end, card)
+    -- the record this replaces is told it closed after detailId already names the new one: only
+    -- its own id is cleared, or a fresh read would no longer refresh the open card
+    local id = row.id
+    C.DetailWindow.open(self, "wanted:" .. tostring(id), title, body, function()
+        if self.detailId == id then self.detailId = nil end
+    end, card)
 end
 
 -- a fresh read keeps the open card current; a row that is gone takes its card with it

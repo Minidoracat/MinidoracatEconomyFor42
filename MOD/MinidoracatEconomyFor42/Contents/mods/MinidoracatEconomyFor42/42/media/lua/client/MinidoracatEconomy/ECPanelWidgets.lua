@@ -994,10 +994,10 @@ function MailCell:render()
     R.finish(self)
 end
 
--- Statement row (the wallet ledger): time, kind, note, amount, balance and -- only while a listed
--- row was rolled back -- the status column, plus the selection band every table in this window
--- carries. A fee or tax rides on the note as a muted "(incl. fee N)" instead of a column of its
--- own; the row's record still names it on a line of its own. The kind and note columns truncate,
+-- Statement row (the wallet ledger): time, kind, counterparty, note, amount, balance and -- only
+-- while a listed row was rolled back -- the status column, plus the selection band every table in
+-- this window carries. A fee or tax rides on the note as a muted "(incl. fee N)" instead of a
+-- column of its own; the row's record still names it on a line of its own. The text columns truncate,
 -- so their fitted text is cached per row and per column width instead of measured again on every
 -- frame of every visible row.
 local StatementCell = ISPanel:derive("MinidoracatEconomyPlayerStatementCell")
@@ -1008,18 +1008,20 @@ function StatementCell:render()
     local cols = self.list.cols
     local h = self.height
     if self.descEntry ~= e or self.descBudget ~= cols.descW or self.timeBudget ~= cols.timeW
-        or self.kindBudget ~= cols.kindW then
+        or self.kindBudget ~= cols.kindW or self.partyBudget ~= cols.partyW then
         self.descEntry, self.descBudget, self.timeBudget, self.kindBudget = e, cols.descW, cols.timeW, cols.kindW
+        self.partyBudget = cols.partyW
         -- the fee note keeps its own fainter token only while the whole of it fits after the
         -- note; otherwise the two are cut as one line (the record window spells both out)
         local budget = cols.descW or 0
-        if e.feeNote ~= "" and textWidth(e.desc .. e.feeNote) <= budget then
-            self.descText, self.feeX = e.desc, textWidth(e.desc)
+        if e.feeNote ~= "" and textWidth(e.note .. e.feeNote) <= budget then
+            self.descText, self.feeX = e.note, textWidth(e.note)
         else
-            self.descText, self.feeX = fitText(e.desc .. e.feeNote, budget), nil
+            self.descText, self.feeX = fitText(e.note .. e.feeNote, budget), nil
         end
         self.timeText = cols.compact and fitText(e.time, cols.timeW) or e.time
         self.kindText = fitText(e.kindText, cols.kindW or 0)
+        self.partyText = fitText(e.party, cols.partyW or 0)
     end
     local lit = rowBackground(self)
     local ty = math.floor((h - fontH.small) / 2)
@@ -1042,6 +1044,7 @@ function StatementCell:render()
     end
     text(self, e.time, cols.time, ty, tokenMuted)
     text(self, self.kindText, cols.kind, ty, tokenText)
+    text(self, self.partyText, cols.party, ty, tokenText)
     text(self, self.descText, cols.desc, ty, tokenMuted)
     if self.feeX then text(self, e.feeNote, cols.desc + self.feeX, ty, lit and "textMuted" or "textFaint") end
     textRight(self, e.amountText, cols.amountR, ty, amountToken)

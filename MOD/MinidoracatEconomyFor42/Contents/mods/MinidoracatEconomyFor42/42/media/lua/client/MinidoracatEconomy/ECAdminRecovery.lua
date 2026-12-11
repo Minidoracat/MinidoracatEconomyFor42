@@ -461,6 +461,12 @@ function Page:createChildren()
     self.list = U.newTable(RecoveryCell, lineH() * 2 + 12)
     -- Plain activation reads; Ctrl toggles a pick and Shift adds the visible range.
     self.list.onSelect = function(_, item, index) self:onRow(item, index) end
+    -- in pane mode the record walks with the arrow keys (D.follow), but a held Ctrl / Shift never
+    -- picks rows on the way: picking stays a click
+    self.list.onHighlight = function(l, item, index)
+        local ctrl, shift = C.Keyboard.modifiers()
+        if not ctrl and not shift and D.docked(l) then self:onRow(item, index) end
+    end
     self.list.onRowAction = function(_, item, id) self:onRowAction(item, id) end
     self.list.ecPicked = self.picked
     self:addChild(self.list)

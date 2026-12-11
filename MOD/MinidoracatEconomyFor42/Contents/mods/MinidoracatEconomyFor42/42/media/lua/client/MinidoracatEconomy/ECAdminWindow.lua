@@ -213,7 +213,7 @@ function Win:layout()
     -- layout from resize(), and the sub tabs are ours to place once it has.
     local admin = self.adminPanel
     -- a page that lists records gives the right of the body to the record pane when there is room
-    local pw = (open and admin and C.AdminPanel.DOCK_TABS[admin.tab]) and D.paneWidth(g.bodyW, g.contentH, true) or 0
+    local pw = (open and admin and admin:docksRecords()) and D.paneWidth(g.bodyW, g.contentH, true) or 0
     if admin then
         admin:setX(g.bodyX); admin:setY(g.contentY)
         admin:resize(g.bodyW - (pw > 0 and pw + PAD or 0), g.contentH)
@@ -223,7 +223,7 @@ function Win:layout()
     if open then D.place(self.detailPane, g.bodyX + g.bodyW - pw, g.contentY, pw > 0 and pw or nil, g.contentH) end
     nav:layout(g.navW, g.contentH)
     self.layoutW, self.layoutH, self.layoutCollapsed = w, h, self.isCollapsed
-    self.layoutTab = admin and admin.tab
+    self.layoutDock = admin and admin:docksRecords()
 end
 
 -- Title-bar chip, shown only while the size differs from the default. One setWidth/setHeight per
@@ -328,7 +328,7 @@ function Win:prerender()
         return
     end
     if self.width ~= self.layoutW or self.height ~= self.layoutH
-        or self.layoutCollapsed ~= self.isCollapsed or self.layoutTab ~= self.adminPanel.tab then
+        or self.layoutCollapsed ~= self.isCollapsed or self.layoutDock ~= self.adminPanel:docksRecords() then
         self:layout()
     end
     local modal = self.adminPanel:isModal()
