@@ -3896,10 +3896,10 @@ function Admin:refreshSystemReader()
     addReaderLine(rows, tr("Admin_Sys_Mailbox"), amountText(sys.mailboxUnclaimed or 0))
     addReaderLine(rows, tr("Admin_Sys_Listings"), amountText(market.listings or 0) .. " / " .. tostring(market.max or "?"))
     addReaderLine(rows, tr("Admin_Sys_ListingsByCurrency"), boardByCurrencyText(market.byCurrency))
-    addReaderLine(rows, tr("Admin_Sys_Held"), numText(market.held), marketHeld > 0 and "warn" or nil)
+    addReaderLine(rows, tr("Admin_Sys_HeldListings"), numText(market.held), marketHeld > 0 and "warn" or nil)
     addReaderLine(rows, tr("Admin_Sys_Auctions"), amountText(auctions.auctions or 0) .. " / " .. tostring(auctions.max or "?"))
     addReaderLine(rows, tr("Admin_Sys_AuctionsByCurrency"), boardByCurrencyText(auctions.byCurrency))
-    addReaderLine(rows, tr("Admin_Sys_Held"), numText(auctions.held), auctionHeld > 0 and "warn" or nil)
+    addReaderLine(rows, tr("Admin_Sys_HeldAuctions"), numText(auctions.held), auctionHeld > 0 and "warn" or nil)
     -- Buyback is per currency: the switch is server-wide, the counter and both caps belong to
     -- one currency. A cap at or below zero stops that currency, so it is said in words.
     local buyback = sys.buyback
