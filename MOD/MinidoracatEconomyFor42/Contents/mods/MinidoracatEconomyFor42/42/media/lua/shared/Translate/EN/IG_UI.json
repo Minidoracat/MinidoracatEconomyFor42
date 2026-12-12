@@ -106,7 +106,7 @@
   "IGUI_MinidoracatEconomy_Kb_Copied": "Full text copied to the clipboard",
   "IGUI_MinidoracatEconomy_Kb_CopyFailed": "Copy failed: the clipboard is unavailable",
   "IGUI_MinidoracatEconomy_Title": "Economy Center",
-  "IGUI_MinidoracatEconomy_WhatsNew": "The Rewards page now shows a login streak: a day counts once you reach the first check-in time, claimed or not.",
+  "IGUI_MinidoracatEconomy_WhatsNew": "New layout: wide windows show details in a side column. Sell, History and similar buttons moved into the details.",
   "IGUI_MinidoracatEconomy_Currency_survivor": "Survivor Coin",
   "IGUI_MinidoracatEconomy_Currency_cat": "Cat Coin",
   "IGUI_MinidoracatEconomy_Tab_Wallet": "Wallet",

@@ -106,7 +106,7 @@
   "IGUI_MinidoracatEconomy_Kb_Copied": "전체 텍스트를 클립보드에 복사했습니다",
   "IGUI_MinidoracatEconomy_Kb_CopyFailed": "복사 실패: 클립보드를 사용할 수 없습니다",
   "IGUI_MinidoracatEconomy_Title": "경제 센터",
-  "IGUI_MinidoracatEconomy_WhatsNew": "보상 페이지에 '연속 접속' 일수가 표시됩니다. 첫 출석 체크 시간을 채운 날은 보상을 받지 않아도 셉니다.",
+  "IGUI_MinidoracatEconomy_WhatsNew": "새 레이아웃: 창이 넓으면 상세 정보가 오른쪽 칸에 표시되고, 판매, 기록 등의 버튼은 상세 카드로 옮겨졌습니다.",
   "IGUI_MinidoracatEconomy_Currency_survivor": "생존자 코인",
   "IGUI_MinidoracatEconomy_Currency_cat": "고양이 코인",
   "IGUI_MinidoracatEconomy_Tab_Wallet": "지갑",
