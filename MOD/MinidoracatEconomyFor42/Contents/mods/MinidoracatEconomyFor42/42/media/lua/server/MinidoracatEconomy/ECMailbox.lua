@@ -575,6 +575,19 @@ local function heldOf(player, items)
     return held
 end
 
+-- An older copy of a transferred item is taken back with the parts its transfer moved inside it
+-- (R.travelledParts) and gives its holder any other. A receipt that names none: a listing, an
+-- auction or an order had left every part with the seller, and a sale to the system took them
+-- with the item. One handed back without its parts (R.travelledParts `whole`) goes with them all.
+-- false: a part of the holder's did not come off, so the copy must stay.
+local function partsBack(item, inv, receipt)
+    local stays, whole = R.travelledParts(receipt)
+    if whole then return true end
+    if stays == nil and type(receipt) == "table" and receipt.kind == "buyback" then return true end
+    local _, failed = S.Codec.detachBack(item, inv, stays or {})
+    return failed == 0
+end
+
 -- Empty the hands holding any of `items` and tell the client once, before they are removed
 -- (ItemContainer.Remove empties them on the server only, ItemContainer.java:2036-2039). Returns
 -- what was held, for restoreHands when the removal does not happen. `early`: the client hears it
@@ -1081,6 +1094,25 @@ local function reconcileMissingLetters(username, scan, blockedLetters)
     return changed
 end
 
+-- A part row (R.scanUnits `fitted`) off the weapon it is on, the weapon staying; the owner's client
+-- hears the weapon's new part list (syncHandWeaponFields, the packet ISRemoveWeaponUpgrade's server
+-- side sends; SyncHandWeaponFieldsPacket.java:101,216-219).
+local function takeOffPart(player, row, early)
+    local host, part = row.host, row.item
+    local ok = pcall(function() host:detachWeaponPart(part) end)
+    for _, p in ipairs(S.Codec.fittedParts(host)) do
+        if p == part then ok = false end
+    end
+    if not ok then return false end
+    row.gone = true
+    local function sync()
+        pcall(syncHandWeaponFields, player, host)
+        if #heldOf(player, { host }) > 0 then sendHands(player) end
+    end
+    if early then S.afterPlaced(player, sync) else sync() end
+    return true
+end
+
 -- A world save newer than the player save leaves the older backpack holding objects the world
 -- already moved out (listed, put up for auction or sold to the system). The copy carries no
 -- stamp - the stamp is written at hand-over, after that player save - but it carries the type
@@ -1097,59 +1129,92 @@ end
 -- A copy the server cannot tie to that transfer (R.sameCopy: another account made it) follows the
 -- owner's option (R.copyPolicy): left alone as the ordinary item it is, held
 -- (unit_spent_by_other), or taken back as well.
+-- A transferred part can also stand fitted on another weapon of the older backpack (R.scanUnits
+-- `fitted`): it is taken off that weapon the same way, and the weapon stays. One that came off a
+-- taken-back copy (partsBack) is a loose object in the backpack by then and is judged as one.
 local function reclaimStaleCopies(player, username, scan, early)
     local notices, noticeOf = {}, {}
+    local inv = player:getInventory()
     local function later(fn) if early then S.afterPlaced(player, fn) else fn() end end
+    local function judge(row, id, rows)
+        local opId, receipt, proof = nil, nil, nil
+        if not row.gone and row.stamp == nil then
+            opId, receipt, proof = R.consumer({ src = "native", nativeId = id, item = row.fullType })
+        end
+        if opId and receipt and proof == "locator" and R.passesCopy(receipt, username, { nativeId = id }) then
+            R.resolveHold(username, "unit:" .. opId .. ":" .. tostring(id), "released")
+        elseif opId and receipt and proof == "locator" then
+            local key, same = "unit:" .. opId .. ":" .. tostring(id), 0
+            for _, other in ipairs(rows) do
+                if not other.gone and other.fullType == row.fullType then same = same + 1 end
+            end
+            local blocked = (same > 1 and "duplicate_unit")
+                or (R.receiptVerdict(receipt) ~= "survived" and "stale_copy_unsaved")
+                or (R.sameCopy(receipt, username, nil, id) ~= true and R.copyPolicy() ~= R.COPY_TAKE and "unit_spent_by_other")
+                or (row.host == nil and R.removalBlock(row, player))
+            if not blocked then
+                local removed, held, snapshot = false, nil, nil
+                if row.host ~= nil then
+                    snapshot = S.Codec.snapshot(row.item)
+                    removed = takeOffPart(player, row, early)
+                elseif partsBack(row.item, inv, receipt) then
+                    snapshot = S.Codec.snapshot(row.item)
+                    held = releaseHands(player, { row.item }, early)
+                    removed = R.dropRow(row, early and player or nil)
+                end
+                if removed then
+                    local foreign = receipt.owner ~= username and receipt.owner or nil
+                    local reclaimId = R.noteReclaim({ username = username, owner = receipt.owner, opId = opId,
+                        opKind = receipt.kind, item = row.fullType, unit = id, snapshot = snapshot })
+                    R.resolveHold(username, key, "reclaimed")
+                    X.emit("ledger.anomaly", { kind = "recovery", username = username, resolution = "stale-copy-reclaimed",
+                        key = key, opId = opId, opKind = receipt.kind, owner = foreign, item = row.fullType, unit = id,
+                        reclaimId = reclaimId })
+                    X.audit({ action = "recovery", admin = "SYSTEM", target = username, field = opId, after = "reclaimed",
+                        item = row.fullType, qty = 1, reclaimId = reclaimId, owner = foreign })
+                    X.market(S.accountOf(username), { kind = "reclaimed", listingId = opId, item = row.fullType, qty = 1, other = foreign })
+                    EC.log("recovery reclaimed stale " .. row.fullType .. " " .. tostring(id) .. " of " .. opId .. " from " .. username)
+                    local notice = noticeOf[row.fullType]
+                    if not notice then
+                        notice = { item = row.fullType, qty = 0 }
+                        noticeOf[row.fullType], notices[#notices + 1] = notice, notice
+                    end
+                    notice.qty = notice.qty + 1
+                else
+                    if held then restoreHands(player, held, early) end
+                    blocked = "remove_unconfirmed"
+                end
+            end
+            -- (the receipt this record stands on is kept while it is open, R.reclaimClosed)
+            if blocked then
+                R.holdUpdate(username, key, blocked, { opId = opId, unit = id, item = row.fullType, qty = 1 })
+            end
+        end
+    end
+    local taken = {}
     for id, rows in pairs(scan.byId) do
         for _, row in ipairs(rows) do
-            local opId, receipt, proof = nil, nil, nil
-            if not row.gone and row.stamp == nil then
-                opId, receipt, proof = R.consumer({ src = "native", nativeId = id, item = row.fullType })
-            end
-            if opId and receipt and proof == "locator" and R.passesCopy(receipt, username, { nativeId = id }) then
-                R.resolveHold(username, "unit:" .. opId .. ":" .. tostring(id), "released")
-            elseif opId and receipt and proof == "locator" then
-                local key, same = "unit:" .. opId .. ":" .. tostring(id), 0
-                for _, other in ipairs(rows) do
-                    if not other.gone and other.fullType == row.fullType then same = same + 1 end
+            judge(row, id, rows)
+            if row.gone then taken[row.item] = true end
+        end
+    end
+    for id, rows in pairs(scan.fitted or {}) do
+        local all = {}
+        for _, other in ipairs(scan.byId[id] or {}) do all[#all + 1] = other end
+        for _, row in ipairs(rows) do all[#all + 1] = row end
+        for _, row in ipairs(rows) do
+            if taken[row.host] then
+                -- went with its weapon, or came off it into the backpack (partsBack): judged loose there
+                local still = false
+                for _, p in ipairs(S.Codec.fittedParts(row.host)) do
+                    if p == row.item then still = true end
                 end
-                local blocked = (same > 1 and "duplicate_unit")
-                    or (R.receiptVerdict(receipt) ~= "survived" and "stale_copy_unsaved")
-                    or (R.sameCopy(receipt, username, nil, id) ~= true and R.copyPolicy() ~= R.COPY_TAKE and "unit_spent_by_other")
-                    or R.removalBlock(row, player)
-                if not blocked then
-                    -- a listing or an auction detached the parts before its snapshot and left
-                    -- them with the seller; a sale to the system took them with the item
-                    if receipt.kind ~= "buyback" then S.Codec.detachParts(row.item, player:getInventory()) end
-                    local snapshot = S.Codec.snapshot(row.item)
-                    local held = releaseHands(player, { row.item }, early)
-                    if R.dropRow(row, early and player or nil) then
-                        local foreign = receipt.owner ~= username and receipt.owner or nil
-                        local reclaimId = R.noteReclaim({ username = username, owner = receipt.owner, opId = opId,
-                            opKind = receipt.kind, item = row.fullType, unit = id, snapshot = snapshot })
-                        R.resolveHold(username, key, "reclaimed")
-                        X.emit("ledger.anomaly", { kind = "recovery", username = username, resolution = "stale-copy-reclaimed",
-                            key = key, opId = opId, opKind = receipt.kind, owner = foreign, item = row.fullType, unit = id,
-                            reclaimId = reclaimId })
-                        X.audit({ action = "recovery", admin = "SYSTEM", target = username, field = opId, after = "reclaimed",
-                            item = row.fullType, qty = 1, reclaimId = reclaimId, owner = foreign })
-                        X.market(S.accountOf(username), { kind = "reclaimed", listingId = opId, item = row.fullType, qty = 1, other = foreign })
-                        EC.log("recovery reclaimed stale " .. row.fullType .. " " .. tostring(id) .. " of " .. opId .. " from " .. username)
-                        local notice = noticeOf[row.fullType]
-                        if not notice then
-                            notice = { item = row.fullType, qty = 0 }
-                            noticeOf[row.fullType], notices[#notices + 1] = notice, notice
-                        end
-                        notice.qty = notice.qty + 1
-                    else
-                        restoreHands(player, held, early)
-                        blocked = "remove_unconfirmed"
-                    end
+                row.gone = true
+                if not still and inv:contains(row.item) then
+                    judge({ item = row.item, container = inv, stamp = row.stamp, nativeId = id, fullType = row.fullType }, id, all)
                 end
-                -- (the receipt this record stands on is kept while it is open, R.reclaimClosed)
-                if blocked then
-                    R.holdUpdate(username, key, blocked, { opId = opId, unit = id, item = row.fullType, qty = 1 })
-                end
+            else
+                judge(row, id, all)
             end
         end
     end
@@ -1184,8 +1249,10 @@ local function takeSpent(player, username, key, row, token, opId, receipt, tally
         R.holdUpdate(username, key, blocked, fields)
         return false
     end
-    if not (type(receipt) == "table" and receipt.kind == "buyback") then
-        pcall(S.Codec.detachParts, row.item, player:getInventory())
+    local okParts, partsOff = pcall(partsBack, row.item, player:getInventory(), receipt)
+    if not (okParts and partsOff) then
+        R.holdUpdate(username, key, "remove_unconfirmed", fields)
+        return false
     end
     local okShot, snapshot = pcall(S.Codec.snapshot, row.item)
     -- a copy not tied to the transfer goes only with the snapshot that can bring it back
@@ -1221,6 +1288,9 @@ function M.heldUnit(scan, rec)
         for _, candidate in ipairs(scan.byId[rec.unit] or {}) do
             if not candidate.gone and candidate.stamp == nil and candidate.fullType == rec.item then row = candidate; break end
         end
+        for _, candidate in ipairs(row == nil and scan.fitted and scan.fitted[rec.unit] or {}) do
+            if not candidate.gone and candidate.stamp == nil and candidate.fullType == rec.item then row = candidate; break end
+        end
     end
     if row and not row.gone and not row.duplicate then return row end
     return nil
@@ -1235,13 +1305,24 @@ function M.reclaimHeld(player, username, rec, scan)
     if row == nil then return false end
     local receipt, tally = R.receipt(rec.opId), {}
     local origin = R.originOf(row.item)
-    if origin ~= nil and origin.src == "mail" then
+    if receipt == nil then
+        -- past the pruned receipt, what the source letter kept of it (R.consumer), for that same transfer
+        local opId, kept = R.consumer(origin)
+        if opId ~= rec.opId or kept == nil then return false end
+        receipt = kept
+    end
+    if row.host ~= nil then
+        local okShot, snapshot = pcall(S.Codec.snapshot, row.item)
+        if not okShot or not takeOffPart(player, row, nil) then return false end
+        R.resolveHold(username, rec.key, "removed")
+        noteTaken(username, rec.key, row, rec.unit, rec.opId, receipt, snapshot, nil)
+        tally[row.fullType] = 1
+    elseif origin ~= nil and origin.src == "mail" then
         if not takeSpent(player, username, rec.key, row, rec.unit, rec.opId, receipt, tally) then return false end
     else
         if R.removalBlock(row, player) then return false end
-        if not (type(receipt) == "table" and receipt.kind == "buyback") then
-            pcall(S.Codec.detachParts, row.item, player:getInventory())
-        end
+        local okParts, partsOff = pcall(partsBack, row.item, player:getInventory(), receipt)
+        if not (okParts and partsOff) then return false end
         local okShot, snapshot = pcall(S.Codec.snapshot, row.item)
         if not okShot then return false end
         local held = releaseHands(player, { row.item })

@@ -78,6 +78,10 @@ local R = EC.Recovery
 R.PROTOCOL = 2
 R.PENDING_MAX = 64            -- live operations one player save may carry; the real gate
 R.PENDING_ASK = 32            -- an account's transfers no save confirmation covers yet (its open receipts judged "current") from which a world save is asked for (S.needWorldSave); half of R.PENDING_MAX, a proposed value with no measurement behind it
+-- bytes the pending records one player save carries may come to, by what the server wrote
+-- (receipt.bytes, S.wireBytes at the commit); the save holds 1 048 576 (ServerPlayerDB.java:363-381)
+-- and other mods share it. Half of that: a proposed value with no measurement behind it.
+R.PENDING_BYTES = 524288
 R.ORIGINS_MAX = 100           -- units one operation may carry (Shop.ITEMS_PER_BUY_MAX)
 R.OPS_MAX = 4000              -- world-wide receipts; refuses new work only if this is reached
 R.OPS_PRUNE_AT = 3000         -- above this, closed receipts are pruned oldest first
@@ -307,11 +311,16 @@ end
 -- older player save can bring back an unstamped copy of a native unit the world already moved
 -- out, and the copy can change hands before anything removes it. Whoever holds it, R.consumer
 -- then answers with the operation that consumed it instead of letting it be sold a second time.
+-- The parts a unit carried inside its snapshot (unit.p, R.beginOut) are indexed the same way, by
+-- their own type: an older save's loose copy of one is found as the copy it is.
 local function indexReceipt(receipt)
     for _, unit in ipairs(receipt.units or {}) do
         if type(unit.t) == "string" then consumedIndex[unit.t] = receipt.id end
         if unit.n ~= nil and type(receipt.item) == "string" then
             consumedIndex["legacy:" .. receipt.item .. ":" .. tostring(unit.n)] = receipt.id
+        end
+        for _, part in ipairs(type(unit.p) == "table" and unit.p or {}) do
+            consumedIndex["legacy:" .. part.y .. ":" .. tostring(part.n)] = receipt.id
         end
     end
 end
@@ -665,6 +674,10 @@ function R.resolveObserved(username, playerData, scan)
                 else
                     -- A legacy-stamped item still occupies its locator; matchUnit only accepts unstamped locators.
                     for _, candidate in ipairs(scan.byId[unit] or {}) do
+                        if not candidate.gone then row = candidate; break end
+                    end
+                    -- a part fitted on another item is not in the containers, but it is still here
+                    for _, candidate in ipairs(row == nil and scan.fitted and scan.fitted[unit] or {}) do
                         if not candidate.gone then row = candidate; break end
                     end
                 end
@@ -1628,10 +1641,40 @@ local function compactOrigins(origins, owner)
                     c.m = o.mailId
                 end
             end
+            -- the parts it carried inside its snapshot: type and engine id (R.travelledParts)
+            if c and type(o.parts) == "table" then
+                local parts = {}
+                for _, part in ipairs(o.parts) do
+                    if #parts >= S.Codec.PARTS_MAX then break end
+                    if type(part) == "table" and type(part.n) == "number" and type(part.y) == "string" then
+                        parts[#parts + 1] = { n = part.n, y = part.y }
+                    end
+                end
+                if #parts > 0 then c.p = parts end
+            end
+            if c and o.whole == true then c.w = true end
             if c then out[#out + 1] = c end
         end
     end
     return out
+end
+
+-- The parts a transfer moved inside its units' snapshots, engine id -> type, read from a receipt
+-- (units[].p) or from what a letter kept of one (outProof .p); nil when it names none - a
+-- receipt from before parts were carried, or one whose units carried none. Second value: a unit
+-- went back without the parts its snapshot named (an administrator's restore with no record
+-- behind it, units[].w), so an older copy of it goes back whole.
+function R.travelledParts(receipt)
+    if type(receipt) ~= "table" then return nil, false end
+    local out, any, whole = {}, false, receipt.w == true
+    if type(receipt.p) == "table" then
+        for id, y in pairs(receipt.p) do out[id], any = y, true end
+    end
+    for _, unit in ipairs(type(receipt.units) == "table" and receipt.units or {}) do
+        for _, part in ipairs(type(unit.p) == "table" and unit.p or {}) do out[part.n], any = part.y, true end
+        if unit.w == true then whole = true end
+    end
+    return any and out or nil, whole
 end
 
 -- Mark the source letters of a committed transfer, by token. The delivered unit left the mailbox
@@ -1649,10 +1692,16 @@ local function markSources(username, receipt)
                 -- transfer it was and of which object, kept past the receipt (R.sameCopy)
                 local proof = entry.outProof[receipt.id]
                 if type(proof) ~= "table" then
-                    proof = { epoch = receipt.epoch, seq = receipt.seq, owner = receipt.owner, i = {} }
+                    proof = { epoch = receipt.epoch, seq = receipt.seq, owner = receipt.owner, kind = receipt.kind, i = {} }
                     entry.outProof[receipt.id] = proof
                 end
                 if type(proof.i) == "table" then proof.i[c.t] = c.i or c.n end
+                -- and the parts that went with it (R.travelledParts), past the receipt as well
+                for _, part in ipairs(type(c.p) == "table" and c.p or {}) do
+                    if type(proof.p) ~= "table" then proof.p = {} end
+                    proof.p[part.n] = part.y
+                end
+                if c.w == true then proof.w = true end
                 -- A generation zero unit was named into this letter by a binding the world may
                 -- since have rolled back below. Its consumption is being recorded right now, so
                 -- its membership has to exist as well, or availableUnits would subtract nothing
@@ -1705,6 +1754,7 @@ function R.finishOut(username, id, rec, kind, ref)
         protocol = tonumber(rec and rec.protocol) or nil,
         units = units,
         replay = R.copyReplay(rec),
+        bytes = S.wireBytes(rec),   -- the pending record's size in the player's save (R.beginOut)
     }
     ops[id] = receipt
     local anchor = outAnchors[id]
@@ -1912,8 +1962,10 @@ end
 -- the same snapshot - nothing is scanned twice and nothing is decided from a container read taken
 -- after the first change. A value under this mod's key that is nothing it writes is no stamp: the
 -- object is walked as an unstamped one and counted in `malformed`, the walk goes on.
+-- `fitted`: the parts on a weapon (WeaponPart items saved inside it, HandWeapon.java:1331-1571), by
+-- native id, each with the weapon it is on (`host`); only the stale-copy reclaim reads them.
 function R.scanUnits(inv)
-    local scan = { byId = {}, byToken = {}, stamped = {}, duplicates = {}, failed = false, malformed = 0 }
+    local scan = { byId = {}, byToken = {}, stamped = {}, duplicates = {}, fitted = {}, failed = false, malformed = 0 }
     local function walk(container, depth)
         local items = container:getItems()
         if not items then error("inventory list unavailable") end
@@ -1941,6 +1993,15 @@ function R.scanUnits(inv)
                         local letter = scan.stamped[stamp.mailId]
                         if not letter then letter = { stamp = stamp, items = {} }; scan.stamped[stamp.mailId] = letter end
                         letter.items[#letter.items + 1] = row
+                    end
+                end
+                for _, part in ipairs(S.Codec.fittedParts(item)) do
+                    local pid = nativeId(part)
+                    if pid ~= nil then
+                        local rows = scan.fitted[pid]
+                        if not rows then rows = {}; scan.fitted[pid] = rows end
+                        rows[#rows + 1] = { item = part, host = item, container = container, stamp = R.stampOf(part),
+                            nativeId = pid, fullType = part:getFullType() }
                     end
                 end
                 if depth < R.SCAN_DEPTH and item.getInventory then
@@ -3045,6 +3106,47 @@ local function waitsOnSave(username, id, byKey, index)
     return nil
 end
 
+-- The parts a weapon carries inside its own snapshot (Codec.carriedParts) leave with it: each is
+-- named by type and engine id on its item's origin (origin.parts, never counted as a unit), so the
+-- receipt indexes them and an older save's loose copy is found as the copy it is. A part this mod
+-- stamped has a source of its own to answer for: the weapon waits until it comes off.
+local function carriedOrigins(username, items, origins)
+    local seen, total = {}, 0
+    for i = 1, #items do
+        local list = {}
+        for _, part in ipairs(S.Codec.carriedParts(items[i])) do
+            local pid, ptype = nativeId(part), fullTypeOf(part)
+            if pid == nil or ptype == nil then
+                return false, "recovery_unverified", detail("item_locator_unreadable",
+                    { index = i, item = ptype or fullTypeOf(items[i]) })
+            end
+            local readable, stamp = pcall(function() return part:getModData()[EC.PLAYER_MODDATA_KEY] end)
+            if not readable then
+                return false, "recovery_unverified", detail("item_stamp_unreadable", { index = i, item = ptype, itemId = pid })
+            end
+            if stamp ~= nil then
+                return false, "recovery_unverified", detail("part_stamped",
+                    { index = i, item = ptype, itemId = pid, action = "retry" })
+            end
+            if seen[pid] then
+                return false, "recovery_conflict", detail("duplicate_unit", { index = i, item = ptype, itemId = pid })
+            end
+            seen[pid], total = true, total + 1
+            if total > R.ORIGINS_MAX then
+                return false, "recovery_capacity", detail("request_unit_count", { qty = total })
+            end
+            local consumed, receipt = R.consumer({ src = "native", nativeId = pid, item = ptype })
+            if consumed and not R.passesCopy(receipt, username, { nativeId = pid }) then
+                return false, "recovery_conflict", detail("unit_already_consumed",
+                    { index = i, item = ptype, itemId = pid, opId = consumed })
+            end
+            list[#list + 1] = { n = pid, y = ptype }
+        end
+        if #list > 0 then origins[i].parts = list end
+    end
+    return true
+end
+
 -- ---------- public list-out entries (re-exported by ECMailbox) ----------
 
 -- Phase one of every live list-out: the player's own save remembers the operation, with its
@@ -3233,10 +3335,19 @@ function R.beginOut(player, id, items, rec)
         end
         byKey[key], origins[i] = i, origin
     end
-    local open = 0
+    local partsOk, partsErr, partsWhy = carriedOrigins(username, items, origins)
+    if not partsOk then return false, partsErr, partsWhy end
+    local open, bytes = 0, S.wireBytes(rec) + S.wireBytes(origins)
+    -- the server's own measure of each record (the player's table is the client's); a receipt from
+    -- before it was kept is weighed by its replay, which is larger
+    local function weight(pid)
+        local receipt = R.receipt(pid)
+        if receipt == nil then return 0 end
+        return tonumber(receipt.bytes) or S.wireBytes(receipt.replay)
+    end
     for pid, pend in pairs(p.pendingOuts) do
         -- a value this server never wrote (the player's table is the client's) is not an operation
-        if type(pend) == "table" then open = open + 1 end
+        if type(pend) == "table" then open, bytes = open + 1, bytes + weight(pid) end
         local list = type(pend) == "table" and type(pend.origins) == "table" and pend.origins or {}
         for at, origin in ipairs(list) do
             if at > R.ORIGINS_MAX then break end   -- no operation this server wrote has more
@@ -3266,7 +3377,7 @@ function R.beginOut(player, id, items, rec)
             end
         end
     end
-    if open >= R.PENDING_MAX then
+    if open >= R.PENDING_MAX or bytes > R.PENDING_BYTES then
         local waitSeq = nil
         for pid, pend in pairs(p.pendingOuts) do
             -- the server's own receipt decides, never the epoch and seq the record carries (the
@@ -3275,13 +3386,13 @@ function R.beginOut(player, id, items, rec)
             if receipt and receipt.owner == username and not R.unresolvedOp(username, pid) then
                 local verdict = R.transferVerdict(receipt)
                 if verdict == "survived" then
-                    p.pendingOuts[pid], open = nil, open - 1
+                    p.pendingOuts[pid], open, bytes = nil, open - 1, bytes - weight(pid)
                 elseif verdict == "current" and (waitSeq == nil or receipt.seq > waitSeq) then
                     waitSeq = receipt.seq
                 end
             end
         end
-        if open >= R.PENDING_MAX then
+        if open >= R.PENDING_MAX or bytes > R.PENDING_BYTES then
             -- Every record still here is an operation whose receipt no save confirmation (the
             -- companion's or the world file's) covers yet, or one with no receipt of this server's
             -- behind it. No evidence is evicted to make room for this request. A world save is

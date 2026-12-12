@@ -84,6 +84,8 @@ Codec.SPICES_MAX = 16
 Codec.RECIPES_MAX = 16
 -- the channels a device has saved (DevicePresets keeps 10, DevicePresets.java:14, 130-142)
 Codec.PRESETS_MAX = 16
+-- parts that travel inside a weapon's snapshot (carriedParts; a skateboard fits 3)
+Codec.PARTS_MAX = 16
 Codec.FILE_LINES_MAX = 5000
 Codec.FIELDS = { "categories", "types", "excludeTypes" }
 Codec.DEFAULT = {
@@ -329,6 +331,43 @@ local function call(item, method, ...)
     return nil
 end
 
+-- The weapon parts on an item, copied out of the live list (HandWeapon.getAllWeaponParts,
+-- HandWeapon.java:1689-1691); {} for anything that is not a weapon.
+local function fittedParts(item)
+    local list, parts = {}, call(item, "getAllWeaponParts")
+    for i = 0, (parts and call(parts, "size") or 0) - 1 do list[#list + 1] = call(parts, "get", i) end
+    return list
+end
+Codec.fittedParts = fittedParts
+
+-- The parts that travel with `item`, inside its snapshot: those of a type whose new copy comes
+-- with parts already on (a script OnCreate fitting them, like a mod's skateboard fitting its deck,
+-- trucks and wheels). A rebuild runs that OnCreate again, so such parts left with the seller would
+-- be a second set. Vanilla's instanceItem fits none (only loot and world generation do,
+-- ItemPickerJava.java:1473-1486, RandomizedBuildingBase.java:1063-1080): an ordinary weapon's
+-- attachments still go back to the seller (Codec.detachParts) and the weapon travels bare.
+-- shortcut: one probe per type; a type whose OnCreate fits parts only sometimes may land on either
+-- side, which never duplicates (a rebuild fits exactly the snapshot's parts) - probe several
+-- copies if such a mod turns up.
+local madeWithParts = {}
+local function carriedParts(item)
+    local list = fittedParts(item)
+    if #list == 0 then return list end
+    local fullType = call(item, "getFullType")
+    if type(fullType) ~= "string" then return {} end
+    local keeps = madeWithParts[fullType]
+    if keeps == nil then
+        -- a probe that made nothing keeps the parts on until a restart: one transfer, and every
+        -- later one, then reads the type the same way, and a rebuild puts on exactly the parts its
+        -- snapshot names, so none are doubled
+        local made, fresh = pcall(instanceItem, fullType)
+        keeps = not made or fresh == nil or #fittedParts(fresh) > 0
+        madeWithParts[fullType] = keeps
+    end
+    return keeps and list or {}
+end
+Codec.carriedParts = carriedParts
+
 local function fluidOf(item)
     local fc = call(item, "getFluidContainer")
     if not fc then return nil end
@@ -382,10 +421,13 @@ end
 -- Bounded deep copy of a modData table (string/number/boolean/table only, the types Global
 -- ModData can hold, KahluaTableImpl.java:365-404). Returns copy, leaves; nil when the data is
 -- deeper or larger than the snapshot may carry. Our own claim stamp is skipped on purpose.
-local function copyModData(md, depth, leaves)
+-- `keyMax`: a string key longer than this is too big as well (the state check passes it; a
+-- snapshot already taken is rebuilt with whatever keys it has).
+local function copyModData(md, depth, leaves, keyMax)
     local copy = {}
     for k, v in pairs(md) do
         local kt = type(k)
+        if keyMax and kt == "string" and #k > keyMax then return nil end
         if (kt == "string" or kt == "number") and not (depth == 0 and k == EC.PLAYER_MODDATA_KEY) then
             local t = type(v)
             if t == "number" or t == "boolean" or t == "string" then
@@ -396,7 +438,7 @@ local function copyModData(md, depth, leaves)
             elseif t == "table" then
                 if depth + 1 >= Codec.MODDATA_MAX_DEPTH then return nil end
                 local sub
-                sub, leaves = copyModData(v, depth + 1, leaves)
+                sub, leaves = copyModData(v, depth + 1, leaves, keyMax)
                 if sub == nil then return nil end
                 copy[k] = sub
             end
@@ -685,16 +727,21 @@ end
 -- data travels in the snapshot and only an oversized blob is refused (moddata_too_big).
 -- `carriesContents`: the caller moves a container's contents itself (a unique type's mod,
 -- Codec.snapshotItem opts.contents), so container_not_empty - and only that - is skipped.
-function Codec.stateCheck(item, carriesContents)
+-- `fitted`: a part riding inside its weapon (carriedParts), whose favourite mark cannot be taken
+-- off while it is on, so that mark - and only that - is skipped.
+local function stateOf(item, carriesContents, fitted)
     -- A force-drop heavy item (generator, anvil, ore: InventoryItem.java:534-538) is only ever
     -- carried with both hands on it (ISEquipHeavyItem.lua:59-86), so held is its normal state:
     -- the list-out empties the hands before it removes the item (ECMailbox M.takeOut).
     if call(item, "isEquipped") == true and call(item, "isForceDropHeavyItem") ~= true then return false, "equipped" end
-    if call(item, "isFavorite") == true then return false, "favorite" end
+    if not fitted and call(item, "isFavorite") == true then return false, "favorite" end
     if call(item, "isBroken") == true then return false, "broken" end
     if call(item, "isRotten") == true then return false, "perishable" end
     local md = call(item, "getModData")
-    if type(md) == "table" and copyModData(md, 0, 0) == nil then return false, "moddata_too_big" end
+    -- a fitted part this mod delivered has a source of its own: it cannot ride inside another unit
+    -- (ECRecovery carriedOrigins checks it again at the commit)
+    if fitted and type(md) == "table" and md[EC.PLAYER_MODDATA_KEY] ~= nil then return false, "part_stamped" end
+    if type(md) == "table" and copyModData(md, 0, 0, Codec.MODDATA_STRING_MAX) == nil then return false, "moddata_too_big" end
     if ownRecipes(item) == false then return false, "moddata_too_big" end
     -- Refused, not dropped: pages of up to 16 384 characters and their lock, applied poison and an
     -- egg's genome would all vanish in the rebuild; so would spices or ingredients past what a
@@ -731,6 +778,21 @@ function Codec.stateCheck(item, carriesContents)
     -- FluidContainer.java:855-857) would come back as the whole amount of its primary fluid.
     local fc = call(item, "getFluidContainer")
     if fc and call(fc, "isMixture") == true then return false, "fluid_mixture" end
+    -- the parts that travel inside it (carriedParts) must pass on their own, and the whole snapshot
+    -- must still fit the recovery journal (128 values)
+    local carried = carriedParts(item)
+    if #carried > Codec.PARTS_MAX then return false, "moddata_too_big" end
+    for _, part in ipairs(carried) do
+        -- the snapshot keys a part by its own slot name: one without it would leave with the item unrecorded
+        local slot = call(part, "getPartType")
+        if type(slot) ~= "string" or slot == "" then return false, "moddata_too_big" end
+        local pass, reason = stateOf(part, nil, true)
+        if not pass then return false, reason end
+    end
+    local J = S.RecoveryJournal
+    if #carried > 0 and J ~= nil and J.packable ~= nil and not J.packable(Codec.snapshot(item)) then
+        return false, "moddata_too_big"
+    end
     -- A bag's contents and a key ring's keys are items of their own (with our stamps on them), and
     -- the bag saves them with itself (InventoryContainer.java:57-60): only an empty one leaves, so
     -- nothing inside can be rebuilt away or sold off with it.
@@ -741,6 +803,9 @@ function Codec.stateCheck(item, carriesContents)
         if keys ~= nil and call(keys, "isEmpty") ~= true then return false, "container_not_empty" end
     end
     return true
+end
+function Codec.stateCheck(item, carriesContents)
+    return stateOf(item, carriesContents, false)
 end
 
 -- Item types another mod keeps out of every trading channel (MinidoracatEconomy.v1.blockItemType,
@@ -782,6 +847,18 @@ Codec.UNIQUE_CHANNELS = { market = true, auction = true }
 Codec.UNIQUE_EXT_MAX = 4096       -- encoded payload
 Codec.UNIQUE_VIEW_MAX = 1024      -- encoded ext.view (sent with every listing row)
 Codec.UNIQUE_DETAIL_MAX = 512     -- encoded refusal detail (sent to the refused player)
+
+-- The rule a part travelling inside `item` (carriedParts) breaks on every intake, the buyback
+-- included: "blocked" when another mod blocked its type or registered it as unique (such a type
+-- travels only on its own) - the unique wording names one channel, this one holds on all; nil
+-- when none does.
+function Codec.carriedRefusal(item)
+    for _, part in ipairs(carriedParts(item)) do
+        local partType = call(part, "getFullType")
+        if Codec.blockedTypes[partType] or Codec.uniqueTypes[partType] then return "blocked" end
+    end
+    return nil
+end
 
 -- true, or false and invalid_type / invalid_mod / invalid_handler / taken (another mod registered
 -- or blocked the type). The same mod registering again replaces its handler; a type that very mod
@@ -847,6 +924,13 @@ function Codec.check(item, ...)
     if type(fullType) ~= "string" then return false, "invalid_item" end
     if wl.excludeTypes[fullType] then return false, "not_whitelisted", "excluded" end
     if Codec.blockedTypes[fullType] then return false, "not_whitelisted", "blocked" end
+    -- a part travelling inside the item (carriedParts) is part of it: an excluded, blocked or unique
+    -- type does not leave fitted on something else
+    for _, part in ipairs(carriedParts(item)) do
+        if wl.excludeTypes[call(part, "getFullType")] then return false, "not_whitelisted", "excluded" end
+    end
+    local partRule = Codec.carriedRefusal(item)
+    if partRule then return false, "not_whitelisted", partRule end
     local unique = Codec.uniqueTypes[fullType]
     if unique and not Codec.UNIQUE_CHANNELS[channel] then return false, "not_whitelisted", "unique" end
     local script = call(item, "getScriptItem")
@@ -919,6 +1003,20 @@ local function canonicalCopy(s)
             and k ~= "mapId" and k ~= "presets" then
             copy[k] = v
         end
+    end
+    -- which part a new copy fits in a slot is rolled too (a skateboard's deck): each slot is compared
+    -- without its part's type, so one missing its wheels or with a worn part is not new ("other")
+    -- shortcut: each part's state is compared with the part the reference copy rolled for that slot,
+    -- right while every part a slot takes has the same new state (the skateboard mod's do); compare
+    -- each part with a new copy of its own type once a mod adds parts of one slot that differ there
+    if type(s.parts) == "table" then
+        local slots = {}
+        for slot, ps in pairs(s.parts) do
+            local part = type(ps) == "table" and canonicalCopy(ps) or {}
+            part.type = nil
+            slots[slot] = part
+        end
+        copy.parts = slots
     end
     if type(s.food) == "table" then
         local portion = {}
@@ -1133,6 +1231,16 @@ function Codec.snapshot(item)
     local mode = call(item, "getFireMode")
     if type(mode) == "string" and mode ~= "" then s.fireMode = mode end
     if call(item, "isInfected") == true then s.infected = true end
+    -- the parts it fitted itself travel inside it (carriedParts), each with its own state, by slot
+    -- (one part per PartType, HandWeapon.java:1733-1748)
+    local carried = carriedParts(item)
+    if #carried > 0 then
+        s.parts = {}
+        for _, part in ipairs(carried) do
+            local slot = call(part, "getPartType")
+            if type(slot) == "string" and slot ~= "" then s.parts[slot] = Codec.snapshot(part) end
+        end
+    end
     local keyId = call(item, "getKeyId")
     if type(keyId) == "number" and keyId ~= -1 then s.keyId = keyId end
     local remoteId, remoteRange = call(item, "getRemoteControlID"), call(item, "getRemoteRange")
@@ -1199,7 +1307,7 @@ function Codec.snapshot(item)
     if fluid and fluid.name ~= "" and (fluid.amount or 0) > 0 then s.fluid = { name = fluid.name, amount = fluid.amount } end
     local md = call(item, "getModData")
     if type(md) == "table" then
-        local copy, leaves = copyModData(md, 0, 0)
+        local copy, leaves = copyModData(md, 0, 0, nil)
         if copy and leaves > 0 then s.modData = copy end
     end
     return s
@@ -1326,6 +1434,23 @@ local function rebuildState(s)
             call(item, "setCustomName", true)
         end
         return item
+    end
+    -- the parts OnCreate just fitted come off, and exactly the snapshot's go on - none for one that
+    -- names none (an ordinary weapon travels bare; a snapshot from before parts were carried): the
+    -- same call the parts' own mod fits them with. A part whose script is gone, or that does not
+    -- go on in its slot, leaves no item, so the letter waits instead of handing over an incomplete
+    -- one. Detaching takes a part's clip size off the weapon and attaching never adds it
+    -- (HandWeapon.java:1779-1828), so the new copy's clip size is put back.
+    local clip = call(item, "getClipSize")
+    for _, part in ipairs(fittedParts(item)) do call(item, "detachWeaponPart", part) end
+    if type(clip) == "number" then call(item, "setClipSize", clip) end
+    if type(s.parts) == "table" then
+        for slot, ps in pairs(s.parts) do
+            local part, perr = rebuildState(ps)
+            if not part then return nil, perr end
+            call(item, "attachWeaponPart", part, true)
+            if call(item, "getWeaponPart", slot) ~= part then return nil, "item_unavailable" end
+        end
     end
     if type(s.condition) == "number" then call(item, "setCondition", s.condition) end
     -- head before edge: the edge is capped by the head's share of its maximum
@@ -1484,7 +1609,7 @@ local function rebuildState(s)
     if type(s.modData) == "table" then
         local md = call(item, "getModData")
         if type(md) == "table" then
-            local copy = copyModData(s.modData, 0, 0)
+            local copy = copyModData(s.modData, 0, 0, nil)
             for k, v in pairs(copy or {}) do md[k] = v end
         end
     end
@@ -1684,6 +1809,15 @@ function Codec.preview(s)
         p.title = t
     end
     if type(s.dish) == "table" and type(s.dish.items) == "table" and #s.dish.items > 0 then p.ingredients = s.dish.items end
+    -- the parts that come with it (a board with or without its wheels, which deck)
+    if type(s.parts) == "table" then
+        local list = {}
+        for _, ps in pairs(s.parts) do
+            if type(ps) == "table" and type(ps.type) == "string" then list[#list + 1] = ps.type end
+        end
+        EC.sortSafe(list, function(a, b) return a < b end)
+        if #list > 0 then p.parts = list end
+    end
     local food = s.food
     if type(food) == "table" then
         p.food = { cooked = food.cooked == true, burnt = food.burnt == true, frozen = food.frozen == true }
@@ -1711,25 +1845,62 @@ function Codec.preview(s)
     return p
 end
 
--- Weapon attachments go back to the seller as their own items (they are WeaponPart items,
--- WeaponPart.java:169-171); the weapon is listed bare. Returns how many were detached.
-function Codec.detachParts(item, inv)
+-- The parts on `item` that `keep(part)` does not claim come off into `inv`; how many did, and
+-- how many could not. AddItem answers another object holding the same id instead of adding
+-- (ItemContainer.java:521-523): that part goes back on.
+local function detachInto(item, inv, keep)
     local parts = call(item, "getAllWeaponParts")
-    if not parts then return 0 end
+    if not parts then return 0, 0 end
     local list = {}
     pcall(function()
         for i = 0, parts:size() - 1 do list[#list + 1] = parts:get(i) end
     end)
-    local n = 0
+    local n, failed = 0, 0
     for _, part in ipairs(list) do
-        local ok = pcall(function()
-            item:detachWeaponPart(part)
-            inv:AddItem(part)
-            sendAddItemToContainer(inv, part)
-        end)
-        if ok then n = n + 1 end
+        if not keep(part) then
+            local ok, added = pcall(function()
+                item:detachWeaponPart(part)
+                if inv:AddItem(part) ~= part then
+                    item:attachWeaponPart(part)
+                    return false
+                end
+                sendAddItemToContainer(inv, part)
+                return true
+            end)
+            if ok and added then n = n + 1 else failed = failed + 1 end
+        end
     end
-    return n
+    return n, failed
+end
+
+-- Weapon attachments go back to the seller as their own items (they are WeaponPart items,
+-- WeaponPart.java:169-171); the weapon is listed bare. The parts of a type that fits its own
+-- (carriedParts) stay on: they travel inside its snapshot. Returns how many were detached.
+function Codec.detachParts(item, inv)
+    if #carriedParts(item) > 0 then return 0 end
+    return detachInto(item, inv, function() return false end)
+end
+
+-- An older copy of a transferred item is taken back: the parts its transfer moved with it
+-- (`stays`, engine id -> type, ECRecovery R.travelledParts) go with it; any other part on it is
+-- the holder's and comes off into `inv`. Returns how many came off, and how many could not.
+function Codec.detachBack(item, inv, stays)
+    return detachInto(item, inv, function(part)
+        local id = call(part, "getID")
+        return id ~= nil and stays[id] ~= nil and stays[id] == call(part, "getFullType")
+    end)
+end
+
+-- A snapshot without the parts it names: what a restore with no record of this server's behind it
+-- may hand back (the item a part's mod refits itself), never parts nobody vouched for - nor a new
+-- item with whatever parts it is made with (`fresh` is the shop's own, rebuildState).
+function Codec.withoutParts(snapshot)
+    if type(snapshot) ~= "table" or (snapshot.parts == nil and snapshot.fresh == nil) then return snapshot end
+    local copy = {}
+    for k, v in pairs(snapshot) do
+        if k ~= "parts" and k ~= "fresh" then copy[k] = v end
+    end
+    return copy
 end
 
 function Codec.init(root)

@@ -62,7 +62,8 @@
 -- Buy orders refuse the type before any hook (not_whitelisted, rule "unique"), the buyback with
 -- error "unique". Also E.snapshotItem(item, { contents = true? }) -> snapshot | nil, reason (state
 -- check and fixed classes, no whitelist), E.rebuildItem(snapshot) -> item | nil, reason and
--- E.detachParts(item, container) -> count, for a mod that carries the contents itself.
+-- E.detachParts(item, container) -> count, for a mod that carries the contents itself (a weapon whose
+-- new copy fits its own parts keeps them: they are inside its snapshot, count 0).
 -- Rev 7 (ECEntitlements, CAPABILITIES.rentalPeriods): quote(username, productId, "rental", quantity,
 -- rental, periods) pays periods (1..E.RENTAL_PERIODS_MAX, nil = 1) consecutive periods in one order.
 

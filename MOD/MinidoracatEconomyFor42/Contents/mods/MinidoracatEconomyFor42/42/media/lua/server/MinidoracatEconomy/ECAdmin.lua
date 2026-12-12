@@ -2159,6 +2159,13 @@ local function restorePending(username, target, opId, pend, proof, content, succ
     if origins == nil or snapshot == nil or type(snapshot.type) ~= "string" then
         return false, "legacy_snapshot_unavailable"
     end
+    -- With no record of this server's behind it the snapshot is the player's own (their save is
+    -- the client's), and the page shows the item and its count only: it hands back no part it names;
+    -- an older copy of it found later goes back whole, its parts with it (Rcv.travelledParts `whole`)
+    if proof == nil and content == nil and (snapshot.parts ~= nil or snapshot.fresh ~= nil) then
+        snapshot = S.Codec.withoutParts(snapshot)
+        for _, origin in ipairs(origins) do origin.whole = true end
+    end
     local admitted, admissionError = Rcv.reserveOut(username, opId)
     if not admitted then return false, admissionError or "recovery_not_actionable" end
     S.bumpSeq(successorSeq or tonumber((proof or pend).seq))
@@ -2171,6 +2178,7 @@ local function restorePending(username, target, opId, pend, proof, content, succ
     pend.returnMailId = entry.id
     Rcv.transmit(target)
     local record = Rcv.copyReplay(evidence)
+    record.snapshot = snapshot
     -- a return of a return keeps the kind the goods first left as (a buy order's lot or a
     -- goods-paid delivery has no price or currency, and the next partial return relies on that)
     local firstKind = evidence.kind == "return" and evidence.originalKind or evidence.kind or pend.kind

@@ -1345,11 +1345,12 @@ end
 -- One snapshot (the first copy's) stands for a sold lot in the pending record a rollback returns
 -- the goods from. What every new copy rolls for itself is left out of the "new" comparison
 -- (Codec.isCanonical), so copies that rolled differently would all come back as the first one's:
--- a plain map's region, the channel a radio is tuned to and the channels it has saved. A lot is
--- copies with the same key.
+-- a plain map's region, the channel a radio is tuned to and the channels it has saved, the parts a
+-- weapon fitted itself (a skateboard's deck). A lot is copies with the same key.
 local function rolledKey(item)
     local s = S.Codec.snapshot(item)
-    return EC.jsonEncode({ s.mapId or false, s.presets or false, type(s.device) == "table" and s.device.channel or false })
+    return EC.jsonEncode({ s.mapId or false, s.presets or false, type(s.device) == "table" and s.device.channel or false,
+        s.parts or false })
 end
 
 -- args = { id, itemIds, currency, revision, requestId }: itemIds are canonical copies of the
@@ -1421,6 +1422,9 @@ function Shop.sell(player, args)
     for _, id in ipairs(ids) do
         local item = M.findTopLevel(inv, id)
         if not item then return { ok = false, error = "item_not_found" } end
+        -- nor one with such a part fitted on it (Codec.carriedRefusal)
+        local partRule = Codec.carriedRefusal(item)
+        if partRule then return { ok = false, error = partRule } end
         local pass, reason = Codec.stateCheck(item)
         if not pass then return { ok = false, error = reason } end
         local new, why = Codec.isCanonical(item, sku.item, sku.name)
@@ -1585,6 +1589,7 @@ function Shop.candidates(player, args)
             if item == nil then error("container row " .. tostring(i) .. " is not readable") end
             if item:getFullType() == sku.item then
                 local pass, reason = false, Codec.blockedTypes[sku.item] and "blocked" or (Codec.uniqueTypes[sku.item] and "unique")
+                    or Codec.carriedRefusal(item)
                 if not reason then pass, reason = Codec.stateCheck(item) end
                 if pass then pass, reason = Codec.isCanonical(item, sku.item, sku.name) end
                 if not pass then

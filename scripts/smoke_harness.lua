@@ -1276,6 +1276,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 22   -- +22: the login streak (scena
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: single player has no role (scenario RL: the build entry and both manager checks say no and the ATM stays guarded without raising an error a pcall would catch; a non-player, false or nil manages nothing the same way)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 13   -- +13: deposit sources (scenario 34 SRC-1..11: no source is Discord's, a named source's own external account, the source table recorded, renamed and pushed, malformed ids and names and a missing id prefix refused, the length edges, one daily cap across sources, the source limit, hello.ack, admin.system per source, the transactions page by group, class and name; TX-10 the external account's name and generic words; RC-8 the notice names its source and formats its points)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: review of deposit sources (scenario 34 SRC-12: a ledger refusal records no source and renames none; SRC-13: a failed order naming no source is Discord's; SRC-14: the companion's name rule; SRC-15: a deposit without a source id follows Discord's name)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 36   -- +36: a weapon that fits its own parts keeps them through a trade (scenario WP-1..35, and the pending records' size bound in scenario 49 #3: nothing detached, cancel / auction / buy keep one set, decks apart in a lot and in the buyback, canonical by slots and each part's state, rebuilt with exactly the snapshot's parts and their state, preview, journal, missing part script, part state check, parts together overflowing the journal, a part off its slot, excluded / unique / blocked part types, a failed probe, the integration API, the receipt's parts on an older copy taken back and on a receipt from before, a stamped part, a part moved twice, a journal rebuild, a favourite part, a part without a slot name, a moved part fitted on another board (one board left, both left, another account's held and removed by an administrator, not without a record of the transfer), a whole return, a holder's part that does not land, a mod-data key too long, a stamped part refused in the picker; WP-8 an ordinary weapon still detaches)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -10709,6 +10710,14 @@ local d3 = det(r3)
 check(r3.error == "recovery_pending" and d3.reason == "pending_cap_unconfirmed" and d3.qty == openBefore
     and d3.action == "wait_save" and EC.countKeys(p.pendingOuts) == openBefore,
     "the pending bound reports how many operations are still unconfirmed and evicts none of them; a transfer of this server's among them waits on a save")
+local savedBytes = R.PENDING_BYTES
+R.PENDING_BYTES = 1
+local r3b = list(axe2)
+R.PENDING_BYTES = savedBytes
+local d3b = det(r3b)
+check(r3b.error == "recovery_pending" and d3b.reason == "pending_cap_unconfirmed" and d3b.action == "wait_save"
+    and EC.countKeys(p.pendingOuts) == openBefore and ann.inventory:contains(axe2),
+    "the pending records' size is bounded as their count is: over it the transfer waits on a save, the item stays and no record is evicted")
 
 -- 4. 待人工對帳的紀錄達到上限：和上面那個「上限」不是同一句話
 R.hold("ann", "n5:fixture", "inventory_unreadable", { detail = "fixture" })
@@ -13295,7 +13304,8 @@ local ghostId = ghostEpoch .. ":9901"
 local ghost = deepCopy(realPend)
 ghost.origins = { { src = "native", nativeId = 880001 } }
 ghost.itemIds, ghost.itemId = { 880001 }, 880001
-ghost.snapshot = { type = "Base.Plank", condition = 10, uses = 1, age = 0, repaired = 0 }
+ghost.snapshot = { type = "Base.Plank", condition = 10, uses = 1, age = 0, repaired = 0, fresh = true,
+    parts = { Scope = { type = "Base.x2Scope" } } }
 ghost.price, ghost.qty, ghost.lotQty = 30, 1, 1
 ghost.seq = 9901
 zed.modData[KEY].pendingOuts[ghostId] = ghost
@@ -13315,9 +13325,12 @@ check(refused.ok ~= true and refused.error == "recovery_unproven_source"
 local accepted = cmd(boss, "admin.recovery", { action = "resolve", username = "r5-zed", key = "pend:" .. ghostId,
     decision = "restore", revision = (rowOf(cmd(boss, "admin.recovery", { action = "list", username = "r5-zed" }), "pend:" .. ghostId) or {}).revision,
     acceptUnproven = true, note = "accepted on the player's word, no server proof exists" })
-check(accepted.ok == true and accepted.mailId ~= nil and M.entryOf("r5-zed", accepted.mailId) ~= nil
+local acceptedLetter = accepted.mailId and M.entryOf("r5-zed", accepted.mailId) or nil
+check(accepted.ok == true and acceptedLetter ~= nil and type(acceptedLetter.snapshot) == "table"
+    and acceptedLetter.snapshot.type == "Base.Plank" and acceptedLetter.snapshot.parts == nil and acceptedLetter.snapshot.fresh == nil
+    and select(2, S.Recovery.travelledParts(S.Recovery.receipt(ghostId))) == true
     and #L.receipts("r5-zed") == receiptsBefore and L.getBalance("r5-zed", "survivor").available == 0,
-    "an accepted claim hands the goods back through the mailbox and posts nothing at all: no mint, no adjustment, no way around the admin daily cap")
+    "an accepted claim hands the goods back through the mailbox and posts nothing at all: no mint, no adjustment, no way around the admin daily cap, and no part the player's own record names")
 local auditRow = X.auditEntries(5)[1]
 check(auditRow ~= nil and auditRow.after == "restore" and auditRow.proof == "player_claim"
     and auditRow.proofState == "journal_missing" and auditRow.mailId == accepted.mailId,
@@ -26910,6 +26923,464 @@ io.write("scenario IS: item metadata notices wait for the holder's square\n")
     for _ = 1, 4 do fire("OnTickEvenPaused") end    -- long enough for a notice still waiting to go out
     check(sent(late) == 0 and swallowedItemSyncs == 0 and sent(inBag) == 1,
         "IS-4: a holder who never got a square in time is given up on, and the notice asked for twice went once")
+end)()
+
+-- ===== 情境 WP：新品自己裝零件的武器（滑板 MOD 的板子：OnCreate 隨機裝板身、輪架、輪子）=====
+-- 零件跟著板子走：上架、拍賣不拆，快照記下每個插槽裝的零件，重建時拆掉新品 OnCreate 裝的那組、照快照裝回；
+-- 一般武器照舊把配件拆回賣家。收購比對只看插槽，板身款式隨機的新板都算全新，少了輪子不算。
+io.write("scenario WP: a weapon that fits its own parts keeps them through a trade\n")
+;(function()
+local Codec, L = S.Codec, EC.Ledger
+local BOARD = "Skateboard.Skateboard"
+local SLOTS = { "SkateboardDeck", "SkateboardTrucks", "SkateboardWheels" }
+knownItems[BOARD] = { w = 0.5, cat = "SportsWeapon", main = "Weapon", weapon = true }
+for t, slot in pairs({ ["Skateboard.SkateboardDeck"] = "SkateboardDeck", ["Skateboard.SkateboardDeckCriquet"] = "SkateboardDeck",
+    ["Skateboard.SkateboardTrucks"] = "SkateboardTrucks", ["Skateboard.SkateboardWheels"] = "SkateboardWheels" }) do
+    knownItems[t] = { w = 1, cat = "WeaponPart", main = "Normal", itemType = "WEAPON_PART", slot = slot }
+end
+-- the board's OnCreate (SkateboardParts.onCreateBoard): every new board rolls a deck and gets trucks and wheels;
+-- here the deck alternates, so two boards in a row differ
+local realInstance, rolls = instanceItem, 0
+local function part(t)
+    local p = realInstance(t)
+    p.__class = "WeaponPart"
+    p.getPartType = function() return knownItems[t].slot end
+    return p
+end
+instanceItem = function(t)
+    if knownItems[t] and knownItems[t].slot then return part(t) end
+    local it = realInstance(t)
+    if it and t == BOARD then
+        it.__class = "HandWeapon"
+        it.getLuaCreate = function() return "SkateboardParts.onCreateBoard" end
+        it.getWeaponPart = function(_, slot)
+            for _, p in ipairs(it.parts) do if p:getPartType() == slot then return p end end
+            return nil
+        end
+        rolls = rolls + 1
+        it:attachWeaponPart(part(rolls % 2 == 0 and "Skateboard.SkateboardDeckCriquet" or "Skateboard.SkateboardDeck"))
+        it:attachWeaponPart(part("Skateboard.SkateboardTrucks"))
+        it:attachWeaponPart(part("Skateboard.SkateboardWheels"))
+    end
+    return it
+end
+local function fitted(board)
+    local out = {}
+    for _, slot in ipairs(SLOTS) do
+        local p = board:getWeaponPart(slot)
+        out[#out + 1] = p and p:getFullType() or "-"
+    end
+    return table.concat(out, ",")
+end
+local function loose(inv)
+    local n = 0
+    for _, it in ipairs(inv.items) do if it.__class == "WeaponPart" then n = n + 1 end end
+    return n
+end
+modDataStore[EC.MODDATA_KEY] = nil
+files, sentCommands = {}, {}
+files[Codec.FILE] = { lines = { '{"categories":["SportsWeapon","ToolWeapon"],"types":[],"excludeTypes":[]}' }, opens = 0 }
+nowMs = nowMs + 61000
+fire("OnServerStarted")
+worldSprites = { ["100,200,0"] = "MinidoracatEconomy_terminal_0" }
+local boss = fakePlayer("sk-admin"); boss.role = "admin"
+local seller, buyer = fakePlayer("sk-seller"), fakePlayer("sk-buyer")
+seller.x, seller.y, buyer.x, buyer.y = 101, 200, 101, 200
+onlinePlayers = { boss, seller, buyer }
+local function cmd(who, name, args)
+    nowMs = nowMs + 600
+    args = args or {}
+    args.requestId = args.requestId or (name .. nowMs)
+    withCurrency(name, args)
+    fire("OnClientCommand", EC.COMMAND_MODULE, name, who, args)
+    local s = lastSent(name)
+    return s and s.args or {}
+end
+cmd(boss, "terminal.register", { x = 100, y = 200, z = 0, kind = "atm" })
+L.credit("sk-seller", "survivor", 500, "SYSTEM_MINT", { requestId = "sk-seed", reasonCode = "t" })
+L.credit("sk-buyer", "survivor", 500, "SYSTEM_MINT", { requestId = "sk-seed2", reasonCode = "t" })
+local board = seller.inventory:AddItem(instanceItem(BOARD))
+local was = fitted(board)
+check(Codec.detachParts(board, seller.inventory) == 0 and fitted(board) == was and loose(seller.inventory) == 0,
+    "WP-1: the parts a board fitted itself stay on it: nothing is detached into the backpack")
+
+local listed = cmd(seller, "market.list", { itemIds = { board.id }, price = 30 })
+local snap = listed.listingId and modDataStore[EC.MODDATA_KEY].market.listings[listed.listingId].snapshot or {}
+local cancelled = cmd(seller, "market.cancel", { listingId = listed.listingId })
+local back = seller.inventory.items[1]
+check(listed.ok == true and type(snap.parts) == "table" and cancelled.ok == true and cancelled.delivered == true
+    and #seller.inventory.items == 1 and back.fullType == BOARD and fitted(back) == was and loose(seller.inventory) == 0,
+    "WP-2: a listing cancelled hands back the one board with the parts it had, and no second set")
+
+local made = cmd(seller, "auction.create", { itemIds = { back.id }, startPrice = 20, minutes = 1440 })
+local undone = cmd(seller, "auction.cancel", { auctionId = made.auctionId })
+back = seller.inventory.items[1]
+check(made.ok == true and undone.ok == true and #seller.inventory.items == 1 and fitted(back) == was and loose(seller.inventory) == 0,
+    "WP-3: an auction cancelled does the same")
+
+local sold = cmd(seller, "market.list", { itemIds = { back.id }, price = 30 })
+local bought = cmd(buyer, "market.buy", { listingId = sold.listingId, price = 30 })
+local got = buyer.inventory.items[1]
+check(sold.ok == true and bought.ok == true and #seller.inventory.items == 0 and got ~= nil and got.fullType == BOARD
+    and fitted(got) == was and loose(buyer.inventory) == 0,
+    "WP-4: the buyer gets the board with the parts the seller listed it with; the seller keeps none of them")
+
+local a, b = seller.inventory:AddItem(instanceItem(BOARD)), seller.inventory:AddItem(instanceItem(BOARD))
+local mixed = cmd(seller, "market.list", { itemIds = { a.id, b.id }, price = 30 })
+check(fitted(a) ~= fitted(b) and mixed.error == "mixed_items" and #seller.inventory.items == 2,
+    "WP-5: two boards with different decks are different goods, not one lot")
+
+local okA, okB = Codec.isCanonical(a, BOARD), Codec.isCanonical(b, BOARD)
+a:detachWeaponPart(a:getWeaponPart("SkateboardWheels"))
+local okBare, why = Codec.isCanonical(a, BOARD)
+check(okA == true and okB == true and okBare == false and why == "other",
+    "WP-6: a new board is new to the buyback whatever deck it rolled; one missing its wheels is not (" .. tostring(why) .. ")")
+local noWheels = Codec.rebuild(Codec.snapshot(a))
+local legacy = Codec.rebuild({ type = BOARD, condition = 10 })
+check(fitted(noWheels) == fitted(a) and fitted(legacy) == "-,-,-",
+    "WP-7: a board rebuilds with exactly the parts its snapshot names: none for a snapshot that names none")
+
+local deck = b:getWeaponPart("SkateboardDeck")
+deck:setCondition(3); deck:setName("Red deck"); deck:setCustomName(true)
+local bSnap = Codec.snapshot(b)
+local again = Codec.rebuild(bSnap)
+local againDeck = again:getWeaponPart("SkateboardDeck")
+check(againDeck ~= nil and againDeck ~= deck and againDeck.condition == 3 and againDeck.customName == true and againDeck.name == "Red deck"
+    and fitted(again) == fitted(b) and Codec.isCanonical(b, BOARD) == false,
+    "WP-9: a part keeps its own state (condition, custom name) through the rebuild, and a worn part makes the board not new")
+local preview, sorted = Codec.preview(bSnap), {}
+for _, p in ipairs(b.parts) do sorted[#sorted + 1] = p:getFullType() end
+table.sort(sorted)
+check(preview ~= nil and type(preview.parts) == "table" and #sorted == 3 and table.concat(preview.parts, ",") == table.concat(sorted, ","),
+    "WP-10: the buyer's preview names the parts, sorted")
+check(S.RecoveryJournal.packable(bSnap) == true, "WP-11: a board's snapshot with its parts fits the recovery journal")
+local gone, goneWhy = Codec.rebuild({ type = BOARD, parts = { SkateboardDeck = { type = "Skateboard.Gone" } } })
+check(gone == nil and goneWhy == "item_unavailable",
+    "WP-12: a part whose script is gone leaves no board at all: the letter waits instead of handing over an incomplete one")
+local wheels = b:getWeaponPart("SkateboardWheels")
+for i = 1, Codec.MODDATA_MAX_LEAVES + 1 do wheels:getModData()["k" .. i] = i end
+local okBig, whyBig = Codec.stateCheck(b)
+wheels.modData = {}
+check(okBig == false and whyBig == "moddata_too_big" and Codec.stateCheck(b) == true,
+    "WP-13: a part the snapshot could not carry refuses the board")
+files[Codec.FILE] = { lines = { '{"categories":["SportsWeapon","ToolWeapon"],"types":[],"excludeTypes":["Skateboard.SkateboardWheels"]}' }, opens = 0 }
+assert(Codec.load())
+local excluded = cmd(seller, "market.list", { itemIds = { b.id }, price = 30 })
+files[Codec.FILE] = { lines = { '{"categories":["SportsWeapon","ToolWeapon"],"types":[],"excludeTypes":[]}' }, opens = 0 }
+assert(Codec.load())
+check(excluded.error == "not_whitelisted" and excluded.rule == "excluded" and seller.inventory:contains(b),
+    "WP-14: an excluded part type does not leave fitted on a board")
+local carried = EC.v1.snapshotItem(b)
+local carriedBack = carried and EC.v1.rebuildItem(carried)
+check(EC.v1.detachParts(b, seller.inventory) == 0 and carriedBack ~= nil and fitted(carriedBack) == fitted(b),
+    "WP-15: another mod carrying the board itself keeps the parts on it through snapshotItem and rebuildItem")
+local extras = {}
+for i = 1, 4 do
+    local x = part("Skateboard.SkateboardWheels")
+    x.getPartType = function() return "Extra" .. i end
+    for k = 1, Codec.MODDATA_MAX_LEAVES do x:getModData()["k" .. k] = k end
+    b:attachWeaponPart(x)
+    extras[i] = x
+end
+local okAll, whyAll = Codec.stateCheck(b)
+for _, x in ipairs(extras) do b:detachWeaponPart(x) end
+check(okAll == false and whyAll == "moddata_too_big" and Codec.stateCheck(b) == true,
+    "WP-17: parts that each fit but together overflow the recovery journal refuse the board")
+local wrong, wrongWhy = Codec.rebuild({ type = BOARD, parts = { SkateboardWheels = { type = "Skateboard.SkateboardDeck" } } })
+check(wrong == nil and wrongWhy == "item_unavailable",
+    "WP-18: a part that does not go on in the slot its snapshot names leaves no board: the letter waits")
+Codec.uniqueTypes["Skateboard.SkateboardWheels"] = { modId = "wp-test" }
+local uniquePart = cmd(seller, "market.list", { itemIds = { b.id }, price = 30 })
+Codec.uniqueTypes["Skateboard.SkateboardWheels"] = nil
+check(uniquePart.error == "not_whitelisted" and uniquePart.rule == "blocked" and seller.inventory:contains(b),
+    "WP-19: a part of a unique type does not leave fitted on a board")
+-- a type whose first probe makes nothing keeps its parts on until a restart, whatever a later probe would say
+local LONG = "Skateboard.Longboard"
+knownItems[LONG] = { w = 0.5, cat = "SportsWeapon", main = "Weapon", weapon = true }
+local probeFails = true
+local withProbe = instanceItem
+instanceItem = function(t)
+    if t == LONG and probeFails then error("probe failed") end
+    return withProbe(t)
+end
+local long = realInstance(LONG)
+long.__class = "HandWeapon"
+long:attachWeaponPart(part("Skateboard.SkateboardTrucks"))
+local keptOn = Codec.detachParts(long, seller.inventory)
+probeFails = false
+local stillOn = Codec.detachParts(long, seller.inventory)
+instanceItem = withProbe
+check(keptOn == 0 and stillOn == 0 and #Codec.carriedParts(long) == 1,
+    "WP-20: a failed probe keeps the parts on, and the type is read the same way by every later transfer of this uptime")
+
+-- the parts a transfer moved inside the board are on its receipt, by type and id
+local KEY = EC.PLAYER_MODDATA_KEY
+local function copyOf(v)
+    if type(v) ~= "table" then return v end
+    local o = {}
+    for k, x in pairs(v) do o[k] = copyOf(x) end
+    return o
+end
+local function restart()                 -- a world save that holds every receipt so far
+    proofSettle()
+    modDataStore[EC.MODDATA_KEY] = copyOf(modDataStore[EC.MODDATA_KEY])
+    nowMs = nowMs + 1000
+    fire("OnServerStarted")
+end
+local function pendings(p)
+    local n = 0
+    for _ in pairs(type(p.modData[KEY]) == "table" and p.modData[KEY].pendingOuts or {}) do n = n + 1 end
+    return n
+end
+local old = fakePlayer("sk-old"); old.x, old.y, old.inventory = 101, 200, fakeInventory(100)
+onlinePlayers = { boss, seller, buyer, old }
+L.credit("sk-old", "survivor", 500, "SYSTEM_MINT", { requestId = "sk-old-seed", reasonCode = "t" })
+cmd(old, "hello")
+local swap = old.inventory:AddItem(instanceItem(BOARD))
+local deckB = old.inventory:AddItem(part("Skateboard.SkateboardDeckCriquet"))
+local deckA = swap:getWeaponPart("SkateboardDeck")
+local trucksS, wheelsS = swap:getWeaponPart("SkateboardTrucks"), swap:getWeaponPart("SkateboardWheels")
+local savedPlayer, savedSwap = copyOf(old.modData), copyOf(swap.modData)
+swap:detachWeaponPart(deckA); old.inventory:AddItem(deckA)          -- after the player's save: a deck swap
+old.inventory:Remove(deckB); swap:attachWeaponPart(deckB)
+local swapListed = cmd(old, "market.list", { itemIds = { swap.id }, price = 30 })
+restart()
+old.modData, old.inventory.items = copyOf(savedPlayer), {}           -- the player's older save
+swap.modData, swap.parts = savedSwap, { deckA, trucksS, wheelsS }
+old.inventory:AddItem(swap); old.inventory:AddItem(deckB)
+S.Mailbox.reconcile(old); proofPump("sk-old")
+local reclaimLines = 0
+for _, e in ipairs(X.auditEntries()) do
+    if e.action == "recovery" and e.target == "sk-old" and e.after == "reclaimed" then reclaimLines = reclaimLines + 1 end
+end
+check(swapListed.ok == true and S.Market.listingExists(swapListed.listingId) and not old.inventory:contains(swap)
+    and not old.inventory:contains(deckB) and old.inventory:contains(deckA) and #old.inventory.items == 1 and reclaimLines == 2,
+    "WP-21: an older save's copy of a listed board goes back as one with the parts the listing moved, a loose copy of one of them on its own; a part it did not move stays with the player")
+
+local bare = old.inventory:AddItem(instanceItem(BOARD))
+local bareParts, bareData, savedBare = { bare.parts[1], bare.parts[2], bare.parts[3] }, copyOf(bare.modData), copyOf(old.modData)
+local bareListed = cmd(old, "market.list", { itemIds = { bare.id }, price = 30 })
+for _, u in ipairs(S.Recovery.receipt(bareListed.listingId).units) do u.p = nil end   -- a receipt from before parts were carried
+restart()
+old.modData, bare.modData, bare.parts = copyOf(savedBare), bareData, { bareParts[1], bareParts[2], bareParts[3] }
+old.inventory:AddItem(bare)
+S.Mailbox.reconcile(old); proofPump("sk-old")
+local partsBack = 0
+for _, p in ipairs(bareParts) do if old.inventory:contains(p) then partsBack = partsBack + 1 end end
+check(bareListed.ok == true and not old.inventory:contains(bare) and partsBack == 3,
+    "WP-22: a receipt that names no parts takes the older copy back bare and gives the player every part on it, as before")
+
+local marked = old.inventory:AddItem(instanceItem(BOARD))
+marked:getWeaponPart("SkateboardWheels"):getModData()[KEY] = { proto = 2, src = "mail" }
+local beforePend, beforeCoins = pendings(old), L.getBalance("sk-old", "survivor").available
+local stamped = cmd(old, "market.list", { itemIds = { marked.id }, price = 30 })
+check(stamped.error == "part_stamped" and old.inventory:contains(marked)
+    and #marked.parts == 3 and pendings(old) == beforePend and L.getBalance("sk-old", "survivor").available == beforeCoins,
+    "WP-23: a board with a part this mod stamped waits until the part comes off; nothing is moved or written")
+local twin = old.inventory:AddItem(instanceItem(BOARD))
+local rowOfId = {}
+for _, r in ipairs(cmd(old, "market.candidates").items or {}) do
+    for _, id in ipairs(r.itemIds or { r.itemId }) do rowOfId[id] = r end
+end
+local markedRow, twinRow = rowOfId[marked.id], rowOfId[twin.id]
+check(markedRow ~= nil and twinRow ~= nil and markedRow ~= twinRow and markedRow.ok ~= true and markedRow.reason == "part_stamped"
+    and twinRow.ok == true,
+    "WP-35: the picker shows a board with a stamped part on a row of its own, refused, and an identical board without one as free to list")
+old.inventory:Remove(twin)
+marked:getWeaponPart("SkateboardWheels"):getModData()[KEY] = nil
+
+local ownTrucks = marked:getWeaponPart("SkateboardTrucks")
+marked:detachWeaponPart(ownTrucks); marked:attachWeaponPart(trucksS)
+local twice = cmd(old, "market.list", { itemIds = { marked.id }, price = 30 })
+local td = type(twice.recoveryDetail) == "table" and twice.recoveryDetail or {}
+marked:detachWeaponPart(trucksS); marked:attachWeaponPart(ownTrucks)
+check(twice.error == "recovery_conflict" and td.reason == "unit_already_consumed" and td.opId == swapListed.listingId
+    and old.inventory:contains(marked),
+    "WP-24: a part another transfer already moved does not leave a second time on another board")
+
+local below = copyOf(modDataStore[EC.MODDATA_KEY])
+local rolled = cmd(old, "market.list", { itemIds = { marked.id }, price = 30 })
+proofSettle()
+modDataStore[EC.MODDATA_KEY] = below; nowMs = nowMs + 1000; fire("OnServerStarted")   -- the world rolls back below it
+cmd(old, "hello"); proofPump("sk-old")
+local rolledReceipt = S.Recovery.receipt(rolled.listingId)
+local rolledParts = rolledReceipt and rolledReceipt.units and rolledReceipt.units[1] and rolledReceipt.units[1].p
+check(rolled.ok == true and S.Market.listingExists(rolled.listingId) and type(rolledParts) == "table" and #rolledParts == 3,
+    "WP-25: a listing rebuilt from the journal after a rollback keeps the parts its board carried on its receipt")
+
+local fav = old.inventory:AddItem(instanceItem(BOARD))
+fav:getWeaponPart("SkateboardDeck").favorite = true
+local favPart = Codec.stateCheck(fav)
+fav.favorite = true
+local favBoard, favWhy = Codec.stateCheck(fav)
+check(favPart == true and favBoard == false and favWhy == "favorite",
+    "WP-26: a favourite mark on a fitted part (which cannot come off while it is on) does not refuse the board; one on the board does")
+old.inventory:Remove(fav)
+local noSlot = old.inventory:AddItem(instanceItem(BOARD))
+noSlot:getWeaponPart("SkateboardTrucks").getPartType = function() return "" end
+local okSlot, whySlot = Codec.stateCheck(noSlot)
+local listedSlot = cmd(old, "market.list", { itemIds = { noSlot.id }, price = 30 })
+check(okSlot == false and whySlot == "moddata_too_big" and listedSlot.ok ~= true and old.inventory:contains(noSlot)
+    and noSlot:getAllWeaponParts():size() == 3,
+    "WP-27: a fitted part without a slot name of its own refuses the board; it stays with the player, parts on")
+old.inventory:Remove(noSlot)
+local longKey = old.inventory:AddItem(instanceItem(BOARD))
+longKey:getWeaponPart("SkateboardTrucks"):getModData()[string.rep("k", Codec.MODDATA_STRING_MAX + 1)] = 1
+local okLong, whyLong = Codec.stateCheck(longKey)
+longKey:getWeaponPart("SkateboardTrucks"):getModData()[string.rep("k", Codec.MODDATA_STRING_MAX + 1)] = nil
+longKey:getWeaponPart("SkateboardTrucks"):getModData()[string.rep("k", Codec.MODDATA_STRING_MAX)] = 1
+local okEdge = Codec.stateCheck(longKey)
+old.inventory:Remove(longKey)
+check(okLong == false and whyLong == "moddata_too_big" and okEdge == true,
+    "WP-34: a mod-data key longer than a snapshot string refuses the item, as a value that long does; one at the limit passes")
+do
+    local cap = SandboxVars.MinidoracatEconomy.MarketMaxListings
+    SandboxVars.MinidoracatEconomy.MarketMaxListings = 50
+    local function reclaims()
+        local n = 0
+        for _, e in ipairs(X.auditEntries()) do
+            if e.action == "recovery" and e.target == "sk-old" and e.after == "reclaimed" then n = n + 1 end
+        end
+        return n
+    end
+    local function pair()
+        local a, b = old.inventory:AddItem(instanceItem(BOARD)), old.inventory:AddItem(instanceItem(BOARD))
+        local wa, wb = a:getWeaponPart("SkateboardWheels"), b:getWeaponPart("SkateboardWheels")
+        local saved = { player = copyOf(old.modData), a = copyOf(a.modData), b = copyOf(b.modData),
+            aParts = { a.parts[1], a.parts[2], a.parts[3] }, bParts = { b.parts[1], b.parts[2], b.parts[3] } }
+        a:detachWeaponPart(wa); b:detachWeaponPart(wb)                  -- after the player's save: wheels swapped
+        a:attachWeaponPart(wb); b:attachWeaponPart(wa)
+        return a, b, wa, wb, saved
+    end
+    local function olderSave(a, b, saved)
+        old.modData, old.inventory.items = copyOf(saved.player), {}
+        a.modData, a.parts = saved.a, { saved.aParts[1], saved.aParts[2], saved.aParts[3] }
+        b.modData, b.parts = saved.b, { saved.bParts[1], saved.bParts[2], saved.bParts[3] }
+        old.inventory:AddItem(a); old.inventory:AddItem(b)
+    end
+
+    local p, q, wp, wq, saved = pair()
+    local one = cmd(old, "market.list", { itemIds = { p.id }, price = 30 })
+    restart()
+    olderSave(p, q, saved)
+    local before = reclaims()
+    S.Mailbox.reconcile(old); proofPump("sk-old")
+    local qOn = q:getAllWeaponParts()
+    check(one.ok == true and not old.inventory:contains(p) and old.inventory:contains(q) and qOn:size() == 2
+        and q:getWeaponPart("SkateboardWheels") == nil and old.inventory:contains(wp) and not old.inventory:contains(wq)
+        and reclaims() == before + 2,
+        "WP-28: a part the listing moved, standing fitted on another board of the older save, comes off that board and goes back; the board stays")
+    old.inventory:Remove(q); old.inventory:Remove(wp)
+
+    local r, t, _, _, saved2 = pair()
+    local both1 = cmd(old, "market.list", { itemIds = { r.id }, price = 30 })
+    local both2 = cmd(old, "market.list", { itemIds = { t.id }, price = 30 })
+    restart()
+    olderSave(r, t, saved2)
+    local before2 = reclaims()
+    S.Mailbox.reconcile(old); proofPump("sk-old")
+    check(both1.ok == true and both2.ok == true and #old.inventory.items == 0 and reclaims() == before2 + 4,
+        "WP-29: two boards that swapped parts and both left: each older copy goes back, and the part each one carries that the other moved goes back as well")
+
+    local whole = old.inventory:AddItem(instanceItem(BOARD))
+    local wholeParts, wholeData, savedWhole = { whole.parts[1], whole.parts[2], whole.parts[3] }, copyOf(whole.modData), copyOf(old.modData)
+    local wholeListed = cmd(old, "market.list", { itemIds = { whole.id }, price = 30 })
+    for _, u in ipairs(S.Recovery.receipt(wholeListed.listingId).units) do u.p, u.w = nil, true end   -- handed back without its parts
+    restart()
+    old.modData, whole.modData, whole.parts = copyOf(savedWhole), wholeData, { wholeParts[1], wholeParts[2], wholeParts[3] }
+    old.inventory.items = {}
+    old.inventory:AddItem(whole)
+    S.Mailbox.reconcile(old); proofPump("sk-old")
+    check(wholeListed.ok == true and #old.inventory.items == 0,
+        "WP-30: an older copy of an item handed back without its parts goes back whole: no part on it comes off to the holder")
+
+    local two = fakePlayer("sk-two"); two.x, two.y, two.inventory = 102, 200, fakeInventory(100)
+    onlinePlayers[#onlinePlayers + 1] = two
+    cmd(two, "hello")
+    local u, v, _, wv, saved3 = pair()
+    local listedU = cmd(old, "market.list", { itemIds = { u.id }, price = 30 })
+    restart()
+    old.inventory:Remove(v)
+    v.modData, v.parts = saved3.b, { saved3.bParts[1], saved3.bParts[2], saved3.bParts[3] }
+    two.inventory:AddItem(v)                                               -- another account holds the older copy
+    SandboxVars.MinidoracatEconomy.RecoveryCopyPolicy = 2
+    S.Mailbox.reconcile(two); proofPump("sk-two")
+    local key = "unit:" .. tostring(listedU.listingId) .. ":" .. tostring(wv.id)
+    local heldRec = S.Recovery.heldRecord("sk-two", key)
+    local row = nil
+    for _, r in ipairs(cmd(boss, "admin.recovery", { action = "list", username = "sk-two" }).records or {}) do
+        if r.key == key then row = r end
+    end
+    local ops = modDataStore[EC.MODDATA_KEY].recovery.ops
+    local kept = ops[listedU.listingId]
+    ops[listedU.listingId] = nil                                          -- no record left of what that transfer moved
+    local blind = cmd(boss, "admin.recovery", { action = "resolve", username = "sk-two", key = key, decision = "remove",
+        revision = row and row.revision or "x", note = "a part another account's listing moved" })
+    local stillOn = v:getWeaponPart("SkateboardWheels") == wv
+    ops[listedU.listingId] = kept
+    local removed = cmd(boss, "admin.recovery", { action = "resolve", username = "sk-two", key = key, decision = "remove",
+        revision = row and row.revision or "x", note = "a part another account's listing moved" })
+    SandboxVars.MinidoracatEconomy.RecoveryCopyPolicy = nil
+    check(blind.ok ~= true and stillOn,
+        "WP-32: with no record left of what the transfer moved, an administrator's removal takes nothing and the hold stays")
+    check(listedU.ok == true and heldRec ~= nil and heldRec.reason == "unit_spent_by_other" and removed.ok == true
+        and two.inventory:contains(v) and v:getWeaponPart("SkateboardWheels") == nil and v:getAllWeaponParts():size() == 2,
+        "WP-31: a moved part fitted on another account's board is held under the owner's option, and an administrator's removal takes it off that board; the board stays")
+
+    local hb = old.inventory:AddItem(instanceItem(BOARD))
+    local hbParts, hbData, savedH = { hb.parts[1], hb.parts[2], hb.parts[3] }, copyOf(hb.modData), copyOf(old.modData)
+    local listedH = cmd(old, "market.list", { itemIds = { hb.id }, price = 30 })
+    restart()
+    old.modData, old.inventory.items = copyOf(savedH), {}
+    hb.modData, hb.parts = hbData, { hbParts[1], hbParts[2], hbParts[3] }
+    local own = part("Skateboard.SkateboardDeckCriquet")                     -- the holder's deck, not the listing's
+    hb:detachWeaponPart(hb:getWeaponPart("SkateboardDeck")); hb:attachWeaponPart(own)
+    old.inventory:AddItem(hb)
+    local realAdd = old.inventory.AddItem
+    old.inventory.AddItem = function(inv, it)
+        if it == own then return instanceItem("Base.Bandage") end          -- another object answers for that id
+        return realAdd(inv, it)
+    end
+    S.Mailbox.reconcile(old); proofPump("sk-old")
+    old.inventory.AddItem = realAdd
+    local hHeld = S.Recovery.heldRecord("sk-old", "unit:" .. tostring(listedH.listingId) .. ":" .. tostring(hb.id))
+    check(listedH.ok == true and old.inventory:contains(hb) and hb:getWeaponPart("SkateboardDeck") == own
+        and hHeld ~= nil and not hHeld.resolvedAt,
+        "WP-33: a part of the holder's that does not land in the backpack goes back on, and the older copy stays held instead of leaving with it")
+    old.inventory:Remove(hb)
+    SandboxVars.MinidoracatEconomy.MarketMaxListings = cap
+end
+onlinePlayers = { boss, seller, buyer }
+
+SandboxVars.MinidoracatEconomy.ShopBuybackEnabled = true
+SandboxVars.MinidoracatEconomy.ShopBuybackPerAccountDaily = 1000
+SandboxVars.MinidoracatEconomy.ShopBuybackServerDaily = 1000
+files[S.Shop.FILE] = { lines = { EC.jsonEncode({ items = {
+    { id = "board", item = BOARD, qty = 1, price = 50, dailyCap = 0, buyback = true, bidPrice = 5, buybackCap = 0 } } }) }, opens = 0 }
+assert(S.Shop.load())
+for _, it in ipairs({ a, b }) do seller.inventory:Remove(it) end
+local c, d = seller.inventory:AddItem(instanceItem(BOARD)), seller.inventory:AddItem(instanceItem(BOARD))
+local cand = cmd(seller, "shop.candidates", { id = "board" })
+local both = cmd(seller, "shop.sell", { id = "board", itemIds = { c.id, d.id }, revision = S.Shop.revision() })
+Codec.blockedTypes["Skateboard.SkateboardWheels"] = "wp-test"
+local blockedSell = cmd(seller, "shop.sell", { id = "board", itemIds = { c.id }, revision = S.Shop.revision() })
+local blockedCand = cmd(seller, "shop.candidates", { id = "board" })
+Codec.blockedTypes["Skateboard.SkateboardWheels"] = nil
+check(fitted(c) ~= fitted(d) and cand.ok == true and cand.later == 1 and both.error == "mixed_items"
+    and blockedSell.error == "blocked" and blockedCand.ok == true and blockedCand.count == 0
+    and type(blockedCand.refused) == "table" and blockedCand.refused.blocked == 2 and seller.inventory:contains(c),
+    "WP-16: the buyback sells boards with different decks apart, so a rollback returns each its own, and buys none with a blocked part on it")
+SandboxVars.MinidoracatEconomy.ShopBuybackEnabled = false
+files[S.Shop.FILE] = { lines = {}, opens = 0 }
+
+local axe, scope = seller.inventory:AddItem(instanceItem("Base.Axe")), instanceItem("Base.x2Scope")
+axe:attachWeaponPart(scope)
+local axeListed = cmd(seller, "market.list", { itemIds = { axe.id }, price = 30 })
+check(axeListed.ok == true and #axe.parts == 0 and seller.inventory:contains(scope)
+    and modDataStore[EC.MODDATA_KEY].market.listings[axeListed.listingId].snapshot.parts == nil,
+    "WP-8: an ordinary weapon's attachment still goes back to the seller and the weapon is listed bare")
+instanceItem = realInstance
+onlinePlayers = {}
 end)()
 
 -- ===== 求購單 v2（情境在 scripts/test_wanted.lua；共用本檔的假全域與 check）=====

@@ -83,9 +83,11 @@ J.MAX_PATHS = 4                     -- distinct month files one pass reads; the 
 J.MAX_WANTED = R.PENDING_MAX        -- operations one account may have in flight anyway
 J.MAX_RESULTS = R.PENDING_MAX
 J.MIN_EPOCH_MS = 1262304000000      -- 2010-01-01: below this an epoch is not a usable file key
-J.COPY_DEPTH = 6
 J.SWEEP_MS = 1000                   -- how often the tick walks the tracked accounts
 J.PACK_DEPTH = 6                    -- snapshot nesting a line may carry (Codec allows 3 in modData)
+-- a record read back (0) holds its snapshot (1), whose packed leaves reach PACK_DEPTH below it:
+-- a weapon part's modData (snapshot -> parts -> slot -> modData -> two tables) must come back whole
+J.COPY_DEPTH = J.PACK_DEPTH + 1
 J.PACK_LEAVES_MAX = 128             -- scalar values a packed snapshot may carry
 
 -- username -> { wanted, wantedCount, results, resultCount, job, notify }

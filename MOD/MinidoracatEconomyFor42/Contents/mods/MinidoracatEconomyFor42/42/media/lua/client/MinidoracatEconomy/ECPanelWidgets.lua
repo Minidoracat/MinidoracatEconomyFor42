@@ -431,6 +431,11 @@ local function stateTokens(st, skipMeters)
         for i, fullType in ipairs(st.ingredients) do names[i] = itemName(tostring(fullType)) end
         add("Market_State_Ingredients", table.concat(names, getText(T .. "Admin_Set_ListSep")))
     end
+    if type(st.parts) == "table" and #st.parts > 0 then
+        local names = {}
+        for i, fullType in ipairs(st.parts) do names[i] = itemName(tostring(fullType)) end
+        add("Market_State_Parts", table.concat(names, getText(T .. "Admin_Set_ListSep")))
+    end
     if st.clip then add("Market_State_Magazine") end
     if st.chamber then add("Market_State_Chambered") end
     if st.jammed then add("Market_State_Jammed") end
