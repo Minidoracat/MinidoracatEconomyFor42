@@ -582,6 +582,23 @@ function G.sourceStatus(modId)
     return { enabled = cfg.enabled ~= false, dailyMintCap = cfg.dailyMintCap or 0, mintToday = today and today.mint or 0, day = day }
 end
 
+-- The economy account this online player may be paid into (credit's username), or nil: what its
+-- own commands act as (S.principal), asked without writing an identity record - no binding, no
+-- primary, no alert - and in Steam mode only for a name already bound. nil for a split-screen
+-- seat, an animal, a refused return (S.isPhantom), a name the identity rules or the one-account
+-- policy keep out, anything that is not a player, and before the world data loads. A merged
+-- login answers its account. Never raises; outside the tick budget, not audited.
+function G.principalOf(player)
+    local Id = S.Identity
+    if not md or player == nil or Id == nil then return nil end
+    local ok, account = pcall(function()
+        local who = Id.principalOf(player)
+        if who ~= nil and S.isPhantom and S.isPhantom(player) then return nil end
+        return who
+    end)
+    return ok and account or nil
+end
+
 function G.init(root)
     md = root
     md.config.sources = md.config.sources or {}
@@ -598,7 +615,7 @@ Events.OnTickEvenPaused.Add(G.onTick)
 EC.v1 = {
     API_MAJOR = G.API_MAJOR,
     API_REVISION = G.API_REVISION,
-    CAPABILITIES = { post = true, transfer = false, subscribe = false },
+    CAPABILITIES = { post = true, transfer = false, subscribe = false, principalOf = true },
     registerSource = G.registerSource,
     post = G.post,
     credit = G.credit,
@@ -607,6 +624,7 @@ EC.v1 = {
     currencies = G.currencies,
     rewardDay = G.rewardDay,
     sourceStatus = G.sourceStatus,
+    principalOf = G.principalOf,
 }
 
 return G

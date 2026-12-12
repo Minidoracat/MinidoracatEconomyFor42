@@ -302,6 +302,7 @@ Economy 管理頁「整合方案」是唯讀總覽：`admin.entitlements action 
 |---|---|---|---|
 | `rewardDay(ms?)` | 取 Economy 每日獎勵的換日時刻（沙盒 `RewardDayResetHour`、`RewardTimezoneUTC`），讓別的 MOD 的每日重置和簽到同一刻換日。`ms` 省略時用伺服器現在時間；不讀寫 ModData、不計入來源的每 tick 呼叫上限 | `dayKey, nextResetMs`：`ms` 所在獎勵日的當地日期字串（`"YYYYMMDD"`）與下一次換日的 epoch 毫秒（一定大於 `ms`）；`ms` 不是有限數字時回 `nil` | `type(E.rewardDay) == "function"` |
 | `sourceStatus(modId)` | 讀某個來源目前的開關、每日發幣上限與今天已發的量，讓來源 MOD 在規劃會超過上限的發放前先警告管理員。上限由服主在 Economy 管理台設定，來源不能自己改；不建立設定列、不計入每 tick 呼叫上限、不寫稽核 | 新表 `{ enabled, dailyMintCap, mintToday, day }`：`dailyMintCap` 未設定時為 0；`mintToday` 是今天已計入上限的發幣量（退款不算）；`day` 是目前獎勵日的日鍵（同 `rewardDay`，額度在這個時刻歸零）。改這張表不影響 Economy。世界資料還沒載入、`modId` 不合規則、或這個來源沒有設定列（從沒註冊過）時回 `nil` | `type(E.sourceStatus) == "function"` |
+| `principalOf(player)` | 取一位線上玩家的經濟帳戶，讓別的 MOD 把發放對象、每日額度綁在 Economy 驗證過的帳戶，而不是 `player:getUsername()`。回的帳戶就是這位玩家自己送出經濟指令時記帳的那一個，可以直接當 `credit`／`debit`／`getBalance` 的 `username`。只讀：不寫 SteamID 綁定、不決定一人一帳號的主帳號、不發身分警示；不計入每 tick 呼叫上限、不寫稽核；內部自己 pcall，不會拋錯 | 帳戶名字串（併入別的帳戶的登入名回它併入的那個帳戶），或 `nil`：分割畫面的座位、動物、Steam 模式下還沒綁定 SteamID 的登入名（玩家連上後伺服器很快就會綁定，之後就回帳戶）、SteamID 和綁定不符、一人一帳號政策擋下的登入名、伺服器拒絕回歸的死亡角色舊存檔、不是玩家的值、世界資料還沒載入。非 Steam 模式沒有綁定可查，回登入名 | `E.CAPABILITIES.principalOf == true`（或 `type(E.principalOf) == "function"`） |
 
 ```lua
 local E = MinidoracatEconomy and MinidoracatEconomy.v1
@@ -311,6 +312,10 @@ end
 if E and type(E.sourceStatus) == "function" then
     local st = E.sourceStatus("MyMod")   -- 例：{ enabled = true, dailyMintCap = 5000, mintToday = 1200, day = "20260906" }
     if st and planned > st.dailyMintCap - st.mintToday then --[[ 警告管理員 ]] end
+end
+if E and E.CAPABILITIES and E.CAPABILITIES.principalOf == true then
+    local account = E.principalOf(player)   -- 例："alice"；nil 時這次不發，也不記這位玩家的額度
+    if account then src.credit(account, "survivor", 10, { requestId = "...", reasonCode = "cleanup" }) end
 end
 ```
 

@@ -847,6 +847,16 @@ function Id.principal(player)
 end
 S.principal = Id.principal
 
+-- The account another mod may pay this player into (MinidoracatEconomy.v1.principalOf): the
+-- principal in peek mode (no binding, no primary, no alert), and in Steam mode only for a name
+-- already bound - first sight is the player's own commands' to write, so the public API never
+-- vouches for a name with no binding on file.
+function Id.principalOf(player)
+    if Id.steamMode() and bindings[player:getUsername()] == nil then return nil end
+    local account = standing(player, true)
+    return account
+end
+
 -- ---------- OnNewGame ----------
 
 function Id.onNewGame(player)

@@ -1277,6 +1277,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: single player has no rol
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 13   -- +13: deposit sources (scenario 34 SRC-1..11: no source is Discord's, a named source's own external account, the source table recorded, renamed and pushed, malformed ids and names and a missing id prefix refused, the length edges, one daily cap across sources, the source limit, hello.ack, admin.system per source, the transactions page by group, class and name; TX-10 the external account's name and generic words; RC-8 the notice names its source and formats its points)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: review of deposit sources (scenario 34 SRC-12: a ledger refusal records no source and renames none; SRC-13: a failed order naming no source is Discord's; SRC-14: the companion's name rule; SRC-15: a deposit without a source id follows Discord's name)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 36   -- +36: a weapon that fits its own parts keeps them through a trade (scenario WP-1..35, and the pending records' size bound in scenario 49 #3: nothing detached, cancel / auction / buy keep one set, decks apart in a lot and in the buyback, canonical by slots and each part's state, rebuilt with exactly the snapshot's parts and their state, preview, journal, missing part script, part state check, parts together overflowing the journal, a part off its slot, excluded / unique / blocked part types, a failed probe, the integration API, the receipt's parts on an older copy taken back and on a receipt from before, a stamped part, a part moved twice, a journal rebuild, a favourite part, a part without a slot name, a moved part fitted on another board (one board left, both left, another account's held and removed by an administrator, not without a record of the transfer), a whole return, a holder's part that does not land, a mod-data key too long, a stamped part refused in the picker; WP-8 an ordinary weapon still detaches)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 10   -- +10: the public v1.principalOf (scenario 1 PO-0: nil before the world data loads; scenario PO-1..9: facade and capability, a bound player's account, a merged login's account, the one-account policy, nil for an unbound name / SteamID mismatch / split-screen seat / non-player without raising, nothing written, the bound name after first sight, a refused return, no Steam mode)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -1513,6 +1514,8 @@ end
 
 -- ===== 情境一：啟動、握手、meta =====
 io.write("scenario 1: server start + hello handshake\n")
+check(EC.v1.principalOf(fakePlayer("alice")) == nil,
+    "PO-0: v1.principalOf answers nil before the world data loads (outside Steam mode the name would pass otherwise)")
 fire("OnServerStarted")
 local md = S.modData()
 check(md ~= nil and md.schemaVersion == EC.SCHEMA_VERSION, "ModData root created with schemaVersion")
@@ -22865,6 +22868,103 @@ online(x2)
 tick()
 check(killed(x2), "RS-15: a judgment after the object's own death keeps that death noted")
 steamModeActive = false
+onlinePlayers = {}
+end)()
+
+-- ===== 情境 PO：公開 v1.principalOf（其他 MOD 用來決定把錢記到哪個經濟帳戶）=====
+-- 只讀：已綁定且驗證通過回帳戶（合併的登入名回主帳號）；Steam 模式下還沒綁定的名字、SteamID 不符、
+-- 分割畫面座位、一人一帳號擋下的登入名、被拒回歸的舊存檔、不是玩家的值都回 nil，問過之後
+-- 綁定檔、主帳號紀錄與身分警示都沒變。世界資料載入前回 nil 在情境一開頭（PO-0）。
+io.write("scenario PO: v1.principalOf answers the account without writing identity records\n")
+;(function()
+local V, Id, Rc = EC.v1, EC.Identity, S.Recovery
+local SV = SandboxVars.MinidoracatEconomy
+local md = mgWorld()
+local multiWas = SV.IdentityMultiAccount
+local adm = fakePlayer("po-admin")
+adm.role, adm.onlineId, adm.hours = "admin", 90, 1
+-- the first online player is the probe of the tick step (scenario RS)
+local function tick(ms)
+    adm.hours = adm.hours + 0.01
+    nowMs = nowMs + (ms or 100)
+    fire("OnTickEvenPaused")
+end
+local function seat(name, text, id, hours)
+    local p = mgPlayer(name, text)
+    p.onlineId, p.hours, p.x, p.y = id, hours or 1, 101, 200
+    p.inventory = fakeInventory(1000)
+    p.setPrimaryHandItem = function(_, it) p.primary = it end
+    p.setSecondaryHandItem = function(_, it) p.secondary = it end
+    p.clearWornItems = function() end
+    p.clearAttachedItems = function() end
+    p.getBodyDamage = function() return { setOverallBodyHealth = function() end } end
+    p.setHealth = function(_, v) p.health = v; if v <= 0 then p.dead = true end end
+    return p
+end
+local function online(...) onlinePlayers = { adm, ... } end
+local function binds(name)
+    local n = 0
+    for _, r in ipairs(mgRecs("bind")) do if r.name == name then n = n + 1 end end
+    return n
+end
+local function ask(p)
+    local ok, account = pcall(V.principalOf, p)
+    if not ok then return "raised" end
+    return account
+end
+online()
+tick()
+check(type(V.principalOf) == "function" and V.CAPABILITIES.principalOf == true,
+    "PO-1: the server facade carries principalOf and declares CAPABILITIES.principalOf")
+
+-- IdentityMultiAccount on (mgWorld): two logins of one Steam account both bind on first sight
+local A_ = mgT(401)
+local ann, alt = seat("po-ann", A_, 31), seat("po-alt", A_, 32)
+online(ann, alt)
+tick()
+check(binds("po-ann") == 1 and binds("po-alt") == 1 and ask(ann) == "po-ann",
+    "PO-2: a bound, verified player answers its own account")
+md.identity.merged["po-alt"] = { into = "po-ann" }
+local mergedAccount = ask(alt)
+md.identity.merged["po-alt"] = nil
+check(mergedAccount == "po-ann", "PO-3: a login merged into another answers the account it was merged into")
+
+-- from here to PO-6 no tick runs: the per-tick first sighting would bind and judge for real
+local lines, alertsBefore = #mgRecs(), Id.status().alertCount
+SV.IdentityMultiAccount = nil
+md.firstSeen["po-ann"] = 0
+local blocked, primary = ask(alt), ask(ann)
+check(blocked == nil and primary == "po-ann",
+    "PO-4: with the one-account policy on, the login it keeps out answers nil and the Steam account's primary answers its account")
+local wrong = seat("po-ann", mgT(402), 33)
+local fresh = seat("po-new", mgT(403), 34)
+Id.observe(fresh)                 -- its seat is seen and not renamed: first sight would bind it
+local split = seat("po-ann", A_, 35); split.playerNum = 1
+check(ask(wrong) == nil and ask(fresh) == nil and ask(split) == nil
+    and ask("po-ann") == nil and ask({}) == nil and ask(nil) == nil,
+    "PO-5: nil, without raising, for a bound name on another SteamID, a name with no binding on file, a split-screen seat and a value that is not a player")
+check(#mgRecs() == lines and #mgRecs("primary") == 0 and binds("po-new") == 0 and Id.status().alertCount == alertsBefore,
+    "PO-6: asking wrote nothing: no binding for the unbound name, no one-account primary, no sid_mismatch or one_account alert")
+check(S.login(fresh) == "po-new" and binds("po-new") == 1 and ask(fresh) == "po-new",
+    "PO-7: once first sight binds the name (the player's own first command or the per-tick sighting), principalOf answers it")
+
+-- PO-8: the dead login's old row given back alive is a refused return (scenario RS-1)
+local d1 = seat("po-dead", mgT(404), 41, 10)
+online(d1)
+tick()
+d1.dead = true
+fire("OnCharacterDeath", d1)
+local d2 = seat("po-dead", mgT(404), 41, 9.5)
+online(d2)
+tick()
+check(Rc.isPhantom(d2) and Id.principalOf(d2) == "po-dead" and ask(d2) == nil,
+    "PO-8: a refused return answers nil although its binding still matches")
+
+steamModeActive = false
+local free = seat("po-free", nil, 50)
+check(ask(free) == "po-free" and binds("po-free") == 0,
+    "PO-9: without Steam mode there is no binding to require: the login answers and nothing is bound")
+SV.IdentityMultiAccount = multiWas
 onlinePlayers = {}
 end)()
 

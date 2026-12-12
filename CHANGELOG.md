@@ -12,6 +12,12 @@
 
 格式基於 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)，版本號遵循 `{PZ版本}-{主版本}.{次版本}.{修訂}` 格式。
 
+## [Unreleased]
+
+### 新增
+
+> 技術要點：伺服器端 `MinidoracatEconomy.v1.principalOf(player)` 回傳這位線上玩家的經濟帳戶（和他自己的經濟指令記帳的是同一個帳戶，併入別的帳戶的登入名回併入後的帳戶），可直接當 `credit`／`debit`／`getBalance` 的帳戶名；查不到時回 `nil`：分割畫面座位、Steam 模式下還沒綁定 SteamID 的登入名、身分驗證或一人一帳號政策沒有通過、伺服器拒絕回歸的死亡角色、不是玩家的值、世界資料還沒載入。只讀，不寫身分紀錄、不發身分警示、不計入每 tick 呼叫上限，也不會拋錯。不升 `API_REVISION`，以 `CAPABILITIES.principalOf` 探測。
+
 ## [42.22.2-0.33.1] - 2026-12-13
 
 ### 修正
