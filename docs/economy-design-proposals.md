@@ -6,6 +6,8 @@
 - 設計稿來源：`docs/design-proposals/A-central-exchange.md`、`B-player-stalls.md`、`C-hybrid-system-shop.md`（由 OpenAI Codex 依主分析文件與反編譯快照獨立撰寫，屬草稿；其中的 PZ API 主張只在附有 `*.java:行號` 或原版 Lua 出處時視為已查證）
 - 相關文件：`docs/economy-system-analysis.md`（主分析）、`docs/economy-persistence-and-integration.md`（引擎查證與儲存決策）
 
+> **現況指引（2026-12 補充）**：本檔保留 2026-09-02 早期設計方案比較與裁決紀錄，不改動歷史內容。現行實作與 Build 42.23+ 儲存路徑、離線切換、回滾及檔案保全規則見 [`../README.md`](../README.md)。
+
 ## 1. 結論
 
 三份設計稿沒有一份能單獨採用，但合起來覆蓋了完整的解空間。推薦的第一版是**組合方案**：

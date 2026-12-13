@@ -1,6 +1,6 @@
 -- MinidoracatEconomyFor42 - system shop: sell side (spec 12 stage C) and buyback (stage G).
 --
--- The catalog is a server-owned file, {cachedir}/Lua/MinidoracatEconomy/catalog.json (one JSON
+-- The catalog is a server-owned file, MinidoracatEconomy/catalog.json (one JSON
 -- document: {"items":[{"id","item","name"?,"qty","category","enabled","dailyCap","dailyCapScope",
 -- "buybackCap","prices":{"<currency>":{"price","bidPrice","enabled","buyback"}}}]}), read at
 -- start, on admin.catalog{action="reload"} and by itself within about half a minute of a hand
@@ -421,20 +421,9 @@ end
 -- ---------- file ----------
 
 local function readFile()
-    local reader = nil
-    local ok = pcall(function() reader = getFileReader(Shop.FILE, false) end)
-    if not ok or not reader then return nil end
-    local lines = {}
-    ok = pcall(function()
-        for _ = 1, Shop.FILE_LINES_MAX do
-            local line = reader:readLine()
-            if line == nil then break end
-            lines[#lines + 1] = line
-        end
-    end)
-    local closed = pcall(function() reader:close() end)
-    if not ok or not closed then return nil end
-    return table.concat(lines, "\n")
+    if not EC.Storage.clear(Shop.FILE) or EC.Storage.exists(Shop.FILE) ~= true then return nil end
+    local lines = EC.Storage.read(Shop.FILE, Shop.FILE_LINES_MAX)
+    return lines and table.concat(lines, "\n") or nil
 end
 
 -- The document shape of one row: always the current one, whatever shape it was read from.
@@ -454,20 +443,13 @@ end
 
 -- Canonical serialisation: one SKU per line so a host can still hand-edit the file.
 local function writeCatalog(rows)
-    local writer = nil
-    local ok = pcall(function() writer = getFileWriter(Shop.FILE, true, false) end)
-    if not ok or not writer then return false end
-    local wrote = pcall(function()
-        writer:writeln("{")
-        writer:writeln('  "items": [')
-        for i, row in ipairs(rows) do
-            writer:writeln("    " .. EC.jsonEncode(rowDocument(row)) .. (i < #rows and "," or ""))
-        end
-        writer:writeln("  ]")
-        writer:writeln("}")
-    end)
-    local closed = pcall(function() writer:close() end)
-    return wrote and closed
+    local lines = { "{", '  "items": [' }
+    for i, row in ipairs(rows) do
+        lines[#lines + 1] = "    " .. EC.jsonEncode(rowDocument(row)) .. (i < #rows and "," or "")
+    end
+    lines[#lines + 1] = "  ]"
+    lines[#lines + 1] = "}"
+    return EC.Storage.commit(Shop.FILE, lines, Shop.FILE_LINES_MAX)
 end
 
 local function hashOf(text)
@@ -501,7 +483,7 @@ function Shop.load()
     local text = readFile()
     if text == nil then
         local checked, exists = pcall(cacheFileExists, Shop.FILE)
-        if not checked or exists then
+        if not checked or exists ~= false then
             file.errorCode, file.errorDetail = "file_unreadable", nil
             return false, file.errorCode
         end

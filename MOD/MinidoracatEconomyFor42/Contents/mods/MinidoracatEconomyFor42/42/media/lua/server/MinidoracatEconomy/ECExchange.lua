@@ -2,11 +2,10 @@
 -- names), v1 inbound only (server authority; spec 12 stage H, persistence spec 5.4-5.5; the
 -- third-party contract is docs/deposit-orders-api.md).
 --
--- The companion is the single writer of {cachedir}/Lua/MinidoracatEconomy/inbox/<orderId>.json
--- (one JSON object per file, written as .tmp then renamed). This module polls the directory on
--- OnTickEvenPaused (PauseEmpty stops every other clock), reads each order once, decides, and
--- reports only through the event stream: exchange.deposited / exchange.failed. It never writes
--- or deletes an inbox file; the companion removes a file once the matching event is durable.
+-- The companion is the single writer of MinidoracatEconomy/inbox/<orderId>.json
+-- (a complete JSON object published by hard link). OnTickEvenPaused polls even on an empty
+-- server. This module writes a listing probe, never the order files. Decisions are recorded
+-- in ModData and reported as exchange.deposited / exchange.failed on the event stream.
 --
 -- Deciding an order: the tombstone (md.exchange.tombstones[orderId]) makes the file idempotent
 -- while it is still on disk; the currency must be registered, exchangeable and enabled; the
@@ -30,10 +29,8 @@
 -- is gone (the companion only deletes after durability, so the tombstone itself is saved by
 -- then); at TOMBSTONE_MAX new orders are refused (fail closed), nothing is evicted.
 --
--- Engine: listFilesInZomboidLuaDirectory(dir) returns file names, non-recursive, an empty list
--- for a missing directory (LuaManager.java:6024-6033, 6057-6068); getFileReader (:5933-5963);
--- both relative to {cachedir}/Lua/. Every directory entry costs one getCanonicalFile, so the
--- poll is throttled and the per-poll file count is capped.
+-- Directory listings can include old roots and omit unreadable entries. Gate the root first
+-- and verify absence separately before releasing a tombstone.
 
 if not MinidoracatEconomy or not MinidoracatEconomy.Auction then
     require "MinidoracatEconomy/ECAuction"
@@ -53,6 +50,8 @@ EC.Exchange = EC.Exchange or {}
 local Ex = EC.Exchange
 
 Ex.DIR = X.ROOT .. "/inbox"
+local PROBE = "ec-listing.txt"
+local probePath = Ex.DIR .. "/" .. PROBE
 Ex.POLL_MS = 2000
 Ex.FILES_PER_POLL = 50
 Ex.TOMBSTONE_MAX = 5000
@@ -134,10 +133,11 @@ local function readOrder(name)
     local text = nil
     pcall(function()
         local parts = {}
-        for _ = 1, 64 do
-            local line = reader:readLine()
+        for i = 1, 65 do
+            local line = EC.Storage.line(reader:readLine())
             if line == nil then break end
-            parts[#parts + 1] = line
+            if i > 64 then return end
+            parts[i] = line
         end
         text = table.concat(parts, "\n")
     end)
@@ -205,6 +205,7 @@ function Ex.process(order, orderId)
         end
         local rec = { status = "failed", reason = reason, username = type(order) == "table" and order.username or nil,
             currency = type(order) == "table" and order.currency or nil, source = src }
+        S.nextSeq()  -- The rejection itself must reach a save before the caller may refund.
         tombstone(orderId, rec)
         local ev = { orderId = orderId, reason = reason, username = rec.username, currency = rec.currency, source = rec.source,
             amount = type(order) == "table" and order.amount or nil, points = type(order) == "table" and order.points or nil }
@@ -290,21 +291,23 @@ end
 -- nil when the listing itself failed: that is not "no files", and a poll must not act on it
 -- (the prune below would drop every tombstone and the next good listing would replay them all)
 local function listInbox()
-    local names = {}
+    if not S.storageActive() then return nil end
+    local names, visible = {}, false
     local ok, list = pcall(listFilesInZomboidLuaDirectory, Ex.DIR)
     if not ok or not list then return nil end
     local walked = pcall(function()
         for i = 0, list:size() - 1 do
             local name = tostring(list:get(i))
-            if string.match(name, "^[A-Za-z0-9_%-]+%.json$") then names[#names + 1] = name end
+            if name == PROBE then visible = true
+            elseif string.match(name, "^[A-Za-z0-9_%-]+%.json$") then names[#names + 1] = name end
         end
     end)
     if not walked then return nil end
-    return names
+    return names, visible
 end
 
 function Ex.poll()
-    local names = listInbox()
+    local names, visible = listInbox()
     if names == nil then
         EC.log("inbox listing failed; skipping this poll")
         return
@@ -319,8 +322,7 @@ function Ex.poll()
             processed = processed + 1
             local order, err = readOrder(name)
             if order == nil then
-                -- a half-written file cannot happen (tmp + rename); an unreadable one is left for
-                -- the host to look at, it is not tombstoned so a fixed file is picked up
+                -- Leave unreadable orders undecided so a verified repair can be picked up.
                 EC.log("inbox " .. name .. " unreadable: " .. tostring(err))
             else
                 Ex.process(order, orderId)
@@ -330,11 +332,18 @@ function Ex.poll()
     local now = EC.now()
     if now - lastPrune >= Ex.PRUNE_EVERY_MS then
         lastPrune = now
-        -- a tombstone whose file is gone did its job: the companion deletes only after the
-        -- event (and with it this ModData) is durable
+        -- A denied directory can look like a successful empty listing AND a missing file.
+        if not visible or EC.Storage.exists(probePath) ~= true then
+            EC.log("cannot verify inbox listing; retaining deposit outcomes")
+            return
+        end
+        -- The companion persists the verified terminal outcome before removing an order.
         local gone = {}
         for orderId in pairs(md.exchange.tombstones) do
-            if not present[orderId] then gone[#gone + 1] = orderId end
+            if not present[orderId] then
+                local ok, exists = pcall(cacheFileExists, Ex.DIR .. "/" .. orderId .. ".json")
+                if ok and exists == false then gone[#gone + 1] = orderId end
+            end
         end
         for _, orderId in ipairs(gone) do md.exchange.tombstones[orderId] = nil end
         md.exchange.count = md.exchange.count - #gone
@@ -385,11 +394,14 @@ function Ex.init(root)
     local n = EC.countKeys(md.exchange.tombstones)
     md.exchange.count = n
     lastPoll, lastPrune = 0, 0
+    if EC.Storage.exists(probePath) == false and not EC.Storage.write(probePath, { "MinidoracatEconomy" }) then
+        EC.log("cannot create inbox listing probe; check inbox permissions")
+    end
     Cfg.emitExchangeConfig()
     EC.log("exchange: " .. tostring(n) .. " tombstones")
 end
 
 S.Exchange = Ex
 S.onInit(Ex.init)
-Events.OnTickEvenPaused.Add(Ex.onTick)
+S.addTick(Ex.onTick)
 return Ex

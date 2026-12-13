@@ -1,7 +1,7 @@
 -- MinidoracatEconomyFor42 - admin-supplied currency icons (server authority, stage B8).
 --
 -- The host drops `<currencyId>.png` (survivor.png / cat.png) into
--- {cachedir}/Lua/MinidoracatEconomy/icons/ and presses "reload icons" in the admin panel (or
+-- MinidoracatEconomy/icons/ in the active server root and presses "reload icons" in the admin panel (or
 -- restarts). Each file is read a batch per tick, hashed (EC.hashUpdate) and pre-split into
 -- byte-string chunks kept in memory; the hash + byte count go through Cfg.setIconHash, which
 -- broadcasts `config` so every client sees the new hash and asks for the chunks it lacks
@@ -9,7 +9,7 @@
 --
 -- A self-contained copy of the NoticeBoard pipeline reduced to what two small icons need (spec
 -- decision 13); the engine facts below are the ones NoticeBoard verified in production:
---   * getFileInput(name) is a DataInputStream over {cachedir}/Lua/<name> (LuaManager.java:6863-6881)
+--   * On 42.22 getFileInput(name) is a DataInputStream (LuaManager.java:6863-6881)
 --     and available() is the remaining byte count; read() returns 0..255 or -1 at EOF. On an open
 --     failure it does NOT return nil but a stream over the previous successful open, so only one
 --     job is ever in flight and the size is re-checked against what the job actually read.
@@ -207,6 +207,6 @@ end
 
 S.Icons = I
 S.onInit(I.init)
-Events.OnTickEvenPaused.Add(I.onTick)
+S.addTick(I.onTick)
 
 return I

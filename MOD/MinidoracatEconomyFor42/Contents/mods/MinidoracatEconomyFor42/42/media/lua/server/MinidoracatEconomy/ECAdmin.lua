@@ -736,18 +736,13 @@ end
 
 -- ---------- system / dashboard ----------
 
-local function cacheDir()
-    local ok, base = pcall(getMyDocumentFolder)
-    if ok and type(base) == "string" and base ~= "" then return base end
-    return nil
-end
 
 -- nil when the engine gives no cache dir: the panel shows "unavailable" instead of copying a
 -- relative path dressed up as an absolute one.
 local function dataPaths(ms)
-    local base = cacheDir()
+    local base = EC.storageBase()
     if not base then return nil end
-    local root = base .. "/Lua/" .. X.ROOT
+    local root = base .. "/" .. X.ROOT
     return {
         root = root,
         events = root .. "/events-" .. EC.dayKey(ms) .. ".json",

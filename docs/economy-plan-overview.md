@@ -3,6 +3,8 @@
 > 這是**最終計劃書的入口**。它用圖與名詞解釋讓人在十分鐘內看懂整體，細節一律連到三份規格文件；規格文件之間若有出入，以 `economy-system-analysis.md` 為準。
 >
 > 最後更新：2026-09-06。狀態：**設計完成、階段 A 引擎驗證完成（A1–A20，A17 等 UIFor42、A18 第二 client 併入階段 B）**；尚未寫正式遊戲內程式。結果與由此修訂的規則見主規格 §12、§19.7 規則四／五、§17.2／§17.3、§19.1。
+>
+> **現況指引（2026-12 補充）**：本檔保留 2026-09-06 規劃總覽原貌。現行已實作功能、Build 42.22／42.23+ 儲存根目錄差異（`{cachedir}/Lua/MinidoracatEconomy/` → `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/`）、離線切換與回滾步驟、companion 設定（`ECONOMY_DIR`、`COMPANION_STATE_DIR`、`REPORT_OUTPUT_DIR`）、現行 `events-YYYYMMDD.json`（無獨立 `outbox/`）與 `.pending.json`／零長檔案保全規則，請見 [`../README.md`](../README.md)、[`deposit-orders-api.md`](deposit-orders-api.md) 與 [`entitlements-api.md`](entitlements-api.md)。
 
 ## 0. 文件地圖
 

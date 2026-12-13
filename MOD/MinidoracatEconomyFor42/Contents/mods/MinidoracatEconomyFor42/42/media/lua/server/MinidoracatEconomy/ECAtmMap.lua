@@ -105,6 +105,6 @@ end
 local names = {}
 for name in pairs(EC.ATM_SPRITES) do names[#names + 1] = name end
 MapObjects.OnLoadWithSprite(names, A.onLoad, A.PRIORITY)
-Events.OnTickEvenPaused.Add(A.onTick)
+S.addTick(A.onTick)
 S.onInit(A.init)
 return A

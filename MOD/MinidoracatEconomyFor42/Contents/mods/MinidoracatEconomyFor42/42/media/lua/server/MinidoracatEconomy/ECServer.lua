@@ -27,6 +27,14 @@ local S = EC.Server
 
 -- media/lua/server files are also loaded by MP clients; only the dedicated server is authority.
 S.AUTHORITY = isServer()
+if S.AUTHORITY then
+    require "MinidoracatEconomy/ECStorage"
+    local ok, ready = pcall(EC.Storage.ready)
+    if not ok or not ready then
+        S.AUTHORITY = false
+        EC.log("Economy disabled: check storage roots and MinidoracatEconomy.switch before restarting")
+    end
+end
 if not S.AUTHORITY then
     return S
 end
@@ -35,6 +43,23 @@ local COMMAND_COOLDOWN_MS = 500        -- per player per command; the first call
 
 local md = nil                          -- Global ModData root (EC.MODDATA_KEY)
 local lastCommandAt = {}                -- [username][command] = ms
+
+-- A running server must not resume a different tree when the marker disappears.
+function S.storageActive()
+    if not S.AUTHORITY then return false end
+    local ok, ready = pcall(EC.Storage.ready)
+    if ok and ready then return true end
+    S.AUTHORITY = false
+    EC.log("Economy stopped: storage changed; check both roots and restart")
+    return false
+end
+
+-- The server tick below checks storage once before all module ticks, in registration order.
+function S.addTick(fn)
+    Events.OnTickEvenPaused.Add(function()
+        if S.AUTHORITY and md then fn() end
+    end)
+end
 
 -- Durable watermark of THIS uptime (see the durable watermark section below). Process memory
 -- only, never ModData: a seq some earlier uptime confirmed says nothing about the save this
@@ -251,8 +276,8 @@ end
 
 -- ---------- ModData root ----------
 
--- Every server start appends one line {epoch, loadedSeq, flagged} to this file (append-only,
--- tiny). ModData only remembers epochs that reached a world save: an epoch that crashed before its
+-- Every server start adds one line {epoch, loadedSeq, flagged} to this short history.
+-- ModData only remembers epochs that reached a world save: an epoch that crashed before its
 -- first save leaves no trace in the save, yet its receipts and events are already on disk. On
 -- start every epoch in this file that ModData does not know about is a crashed one, and
 -- everything it wrote above the seq it loaded from was rolled back (the companion derives the
@@ -268,38 +293,31 @@ S.EPOCHS_FILE = "MinidoracatEconomy/epochs.json"
 S.EPOCHS_KEEP = 60
 
 local function readEpochLines()
-    local out = {}
-    local reader = nil
-    local ok = pcall(function() reader = getFileReader(S.EPOCHS_FILE, false) end)
-    if not ok or not reader then return out end
-    pcall(function()
-        for _ = 1, 10000 do
-            local line = reader:readLine()
-            if line == nil then break end
-            local rec = EC.jsonDecode(line)
-            if type(rec) == "table" and type(rec.epoch) == "string" and type(rec.loadedSeq) == "number" then
-                local n = type(rec.n) == "number" and rec.n >= 1 and rec.n == math.floor(rec.n) and rec.n or nil
-                out[#out + 1] = { epoch = rec.epoch, loadedSeq = rec.loadedSeq, n = n, flagged = type(rec.flagged) == "table" and rec.flagged or nil }
-            end
-        end
-    end)
-    pcall(function() reader:close() end)
-    return out
+    if not EC.Storage.clear(S.EPOCHS_FILE) then return nil end
+    local lines = EC.Storage.read(S.EPOCHS_FILE, 10000)
+    if not lines or (#lines == 0 and EC.Storage.exists(S.EPOCHS_FILE) ~= false) then return nil end
+    for i, line in ipairs(lines) do
+        local h = EC.jsonDecode(line)
+        if type(h) ~= "table" or type(h.epoch) ~= "string" or h.epoch == ""
+            or type(h.loadedSeq) ~= "number" or h.loadedSeq < 0 or h.loadedSeq ~= math.floor(h.loadedSeq)
+            or (h.n ~= nil and (type(h.n) ~= "number" or h.n < 1 or h.n ~= math.floor(h.n)))
+            or (h.flagged ~= nil and type(h.flagged) ~= "table") then return nil end
+        for _, epoch in ipairs(h.flagged or {}) do if type(epoch) ~= "string" then return nil end end
+        lines[i] = h
+    end
+    return lines
 end
 
-local function writeEpochLines(lines, append)
-    local writer = nil
-    local ok = pcall(function() writer = getFileWriter(S.EPOCHS_FILE, true, append) end)
-    if not ok or not writer then
-        EC.log("epochs file unavailable; crashed epochs will not be flagged as rolled back")
-        return
-    end
-    pcall(function()
-        for _, h in ipairs(lines) do
-            writer:writeln(EC.jsonEncode({ epoch = h.epoch, loadedSeq = h.loadedSeq, n = h.n, flagged = h.flagged }))
+local function writeEpochLines(lines, mine)
+    local append = #lines < S.EPOCHS_KEEP
+    local rows = {}
+    if not append then
+        for i = #lines - math.floor(S.EPOCHS_KEEP / 2) + 1, #lines do
+            rows[#rows + 1] = EC.jsonEncode(lines[i])
         end
-    end)
-    pcall(function() writer:close() end)
+    end
+    rows[#rows + 1] = EC.jsonEncode(mine)
+    return EC.Storage.commit(S.EPOCHS_FILE, rows, 10000, append, #lines)
 end
 
 -- Rollback points of epochs the bounded history has let go, `epoch -> loadedSeq`, oldest dropped
@@ -324,16 +342,22 @@ end
 -- part of the saved table); `loadedSeq` is the rollback point of this process; `epoch` is new
 -- for every start so ids from a rolled-back branch never collide (spec 19.7 rule four).
 function S.initModData()
-    md = ModData.getOrCreate(EC.MODDATA_KEY)
+    md = nil
+    if not S.AUTHORITY or not EC.Storage.ready() then return nil end
+    local fileLines = readEpochLines()
+    if not fileLines then return nil end
+    local root = ModData.getOrCreate(EC.MODDATA_KEY)
     -- A new process has confirmed nothing yet, and neither has a harness restart.
     durableSeq, durableAt, durableState, durablePolledAt, durableConfirmed = nil, nil, "idle", 0, false
-    local prevMeta = type(md.meta) == "table" and md.meta or {}
+    local prevMeta = type(root.meta) == "table" and root.meta or {}
     local prevSeq = type(prevMeta.seq) == "number" and prevMeta.seq or 0
     world = newWorldWatch()
-    md.schemaVersion = md.schemaVersion or EC.SCHEMA_VERSION
     -- Epoch history: which seq each previous epoch was loaded back to. A receipt line from epoch E
     -- with seq > history[E].loadedSeq was rolled back (spec 19.6). Bounded to the last 20 starts.
-    local history = type(prevMeta.history) == "table" and prevMeta.history or {}
+    local history = {}
+    if type(prevMeta.history) == "table" then
+        for i, h in ipairs(prevMeta.history) do history[i] = h end
+    end
     if type(prevMeta.epoch) == "string" then
         history[#history + 1] = { epoch = prevMeta.epoch, loadedSeq = prevSeq }
     end
@@ -344,7 +368,6 @@ function S.initModData()
         local n = tonumber(h.epoch)
         if n and (oldestRemembered == nil or n < oldestRemembered) then oldestRemembered = n end
     end
-    local fileLines = readEpochLines()
     local reported = {}
     for _, h in ipairs(fileLines) do
         for _, e in ipairs(h.flagged or {}) do reported[e] = true end
@@ -364,6 +387,16 @@ function S.initModData()
             end
         end
     end
+    local lastN = 0
+    for _, h in ipairs(fileLines) do
+        if h.n and h.n > lastN then lastN = h.n end
+    end
+    local epoch = tostring(EC.now())
+    local mine = { epoch = epoch, loadedSeq = prevSeq, n = lastN + 1, flagged = #flagged > 0 and flagged or nil }
+    if not writeEpochLines(fileLines, mine) then return nil end
+    S.startIndex = mine.n
+    md = root
+    md.schemaVersion = md.schemaVersion or EC.SCHEMA_VERSION
     EC.sortSafe(history, function(a, b) return (tonumber(a.epoch) or 0) < (tonumber(b.epoch) or 0) end)
     -- What leaves the history is still a fact about that epoch: it moves to the archive, which
     -- answers for delivery stamps only (S.claimVerdict).
@@ -376,27 +409,13 @@ function S.initModData()
     trimArchive(archive)
     md.meta = {
         realmId = type(prevMeta.realmId) == "string" and prevMeta.realmId or ("realm-" .. tostring(EC.now())),
-        epoch = tostring(EC.now()),
+        epoch = epoch,
         seq = prevSeq,
         loadedSeq = prevSeq,
         startedAt = EC.now(),
         history = history,
         archive = archive,
     }
-    local lastN = 0
-    for _, h in ipairs(fileLines) do
-        if h.n and h.n > lastN then lastN = h.n end
-    end
-    S.startIndex = lastN + 1
-    local mine = { epoch = md.meta.epoch, loadedSeq = prevSeq, n = S.startIndex, flagged = #flagged > 0 and flagged or nil }
-    if #fileLines >= S.EPOCHS_KEEP then
-        local keep = {}
-        for i = #fileLines - math.floor(S.EPOCHS_KEEP / 2) + 1, #fileLines do keep[#keep + 1] = fileLines[i] end
-        keep[#keep + 1] = mine
-        writeEpochLines(keep, false)
-    else
-        writeEpochLines({ mine }, true)
-    end
     return md
 end
 
@@ -452,17 +471,17 @@ local function readDurableText()
     local ok = pcall(function() reader = getFileReader(S.DURABLE_FILE, false) end)
     if not ok or not reader then
         local checked, exists = pcall(cacheFileExists, S.DURABLE_FILE)
-        if checked and not exists then return nil, "missing" end
+        if checked and exists == false then return nil, "missing" end
         return nil, "unreadable"
     end
     local parts = {}
     local readOk = pcall(function()
         for _ = 1, S.DURABLE_MAX_LINES do
-            local line = reader:readLine()
+            local line = EC.Storage.line(reader:readLine())
             if line == nil then return end
             parts[#parts + 1] = line
         end
-        if reader:readLine() ~= nil then error("marker has too many lines") end
+        if EC.Storage.line(reader:readLine()) ~= nil then error("marker has too many lines") end
     end)
     pcall(function() reader:close() end)
     if not readOk then return nil, "unreadable" end
@@ -587,7 +606,9 @@ local function saveTrusted()
     local ok, root = pcall(ModData.get, EC.MODDATA_KEY)
     if not ok or root ~= md then return "root_replaced" end
     local seen = false
-    for _, h in ipairs(readEpochLines()) do
+    local lines = readEpochLines()
+    if not lines then return "skip" end
+    for _, h in ipairs(lines) do
         if h.epoch == md.meta.epoch then
             seen = true
         elseif h.n ~= nil and S.startIndex ~= nil and h.n >= S.startIndex then
@@ -1135,7 +1156,7 @@ handlers.hello = function(player, args)
 end
 
 function S.dispatch(module, command, player, args)
-    if module ~= EC.COMMAND_MODULE then return end
+    if module ~= EC.COMMAND_MODULE or not S.storageActive() then return end
     if not md then
         EC.log("command " .. tostring(command) .. " before ModData init, ignored")
         return
@@ -1182,7 +1203,10 @@ function S.onInit(fn)
 end
 
 function S.onServerStarted()
-    S.initModData()
+    if not S.initModData() then
+        EC.log("Economy not started: check storage roots, epochs.json and pending writes")
+        return
+    end
     lastCommandAt = {}
     for _, fn in ipairs(initializers) do
         local ok, err = pcall(fn, md)
@@ -1317,6 +1341,7 @@ function S.flushItemSyncs()
 end
 
 Events.OnTickEvenPaused.Add(function()
+    if not md or not S.storageActive() then return end
     readDurable(false)
     S.pollWatched()
     S.flushItemSyncs()

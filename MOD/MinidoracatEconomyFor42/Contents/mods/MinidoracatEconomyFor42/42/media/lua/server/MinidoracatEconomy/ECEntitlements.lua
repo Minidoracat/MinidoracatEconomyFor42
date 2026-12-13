@@ -344,17 +344,18 @@ end
 -- All lines, or nil + "unreadable" | "full". A missing file is an empty journal; a file that
 -- exists but cannot be opened is not (getFileReader returns nil for both, LuaManager.java:5949-5960).
 local function readJournal()
+    if not EC.Storage.clear(E.JOURNAL_FILE) then return nil, "unreadable" end
     local reader = nil
     local ok = pcall(function() reader = getFileReader(E.JOURNAL_FILE, false) end)
     if not ok or not reader then
         local checked, exists = pcall(cacheFileExists, E.JOURNAL_FILE)
-        if checked and not exists then return {} end
+        if ok and checked and exists == false then return {} end
         return nil, "unreadable"
     end
     local lines, over = {}, false
     local readOk = pcall(function()
         for _ = 1, E.JOURNAL_MAX_LINES + 1 do
-            local line = reader:readLine()
+            local line = EC.Storage.line(reader:readLine())
             if line == nil then return end
             lines[#lines + 1] = line
         end
@@ -386,21 +387,15 @@ end
 -- A failure pauses activation and renewals; the file is read again after JOURNAL_RETRY_MS.
 local function appendJournal(rec)
     if journal.state ~= "ok" then return false end
-    local lines, why = nil, "full"
+    local why = "full"
     if journal.lines < E.JOURNAL_MAX_LINES then
         local text = EC.jsonEncode(rec)
-        local writer, wrote = nil, false
-        local opened = pcall(function() writer = getFileWriter(E.JOURNAL_FILE, true, true) end)
-        if opened and writer then
-            wrote = pcall(function() writer:writeln(text) end)
-            pcall(function() writer:close() end)
+        if EC.Storage.commit(E.JOURNAL_FILE, { text }, E.JOURNAL_MAX_LINES, true, journal.rows) then
+            journal.lines = journal.lines + 1
+            journal.rows[journal.lines] = text
+            return true
         end
-        lines, why = readJournal()
-        if lines ~= nil then
-            journal.lines = #lines
-            if wrote and lines[#lines] == text then return true end
-            why = "write_failed"
-        end
+        why = "write_failed"
     end
     journal.state, journal.readAt = why, EC.now()
     EC.log("entitlement journal append failed (" .. tostring(why) .. "); activation and renewals paused")
@@ -411,20 +406,19 @@ end
 -- read-back counts: a writer that does not open (or a file that stays) keeps every line and pauses
 -- like a failed append, tried again after JOURNAL_RETRY_MS.
 local function truncateJournal()
-    local writer = nil
-    local ok = pcall(function() writer = getFileWriter(E.JOURNAL_FILE, true, false) end)
-    if ok and writer then pcall(function() writer:close() end) end
     local lines, why = readJournal()
-    if lines ~= nil then
-        journal.lines = #lines
-        if #lines == 0 then
-            journal.needSeq = 0
-            return
+    local same = lines and #lines == journal.lines
+    if same then
+        for i, line in ipairs(lines) do
+            if line ~= journal.rows[i] then same = false break end
         end
-        why = "write_failed"
     end
-    journal.state, journal.readAt = why, EC.now()
-    EC.log("entitlement journal could not be emptied (" .. tostring(why) .. "); lines kept, activation and renewals paused")
+    if same and EC.Storage.write(E.JOURNAL_FILE, {}) then
+        journal.lines, journal.rows, journal.needSeq = 0, {}, 0
+        return
+    end
+    journal.state, journal.readAt = why or "write_failed", EC.now()
+    EC.log("entitlement journal clear unconfirmed; activation and renewals paused")
 end
 
 -- ---------- activation ----------
@@ -549,7 +543,7 @@ local function loadJournal(now)
             end
         end
     end
-    journal.state, journal.lines = "ok", #lines
+    journal.state, journal.lines, journal.rows = "ok", #lines, lines
     local lapses = {}
     for _, rec in ipairs(offs) do
         local row = rowOf(rec.src, rec.acct, rec.prod)
@@ -2088,7 +2082,7 @@ end
 
 S.Entitlements = E
 S.onInit(E.init)
-Events.OnTickEvenPaused.Add(E.onTick)
+S.addTick(E.onTick)
 
 -- The facade grows to rev 2 only now that the entitlement half is loaded; `rentals` marks the
 -- independent-rentals model (a row holds any number of rentals, see the header); `setPlan` marks

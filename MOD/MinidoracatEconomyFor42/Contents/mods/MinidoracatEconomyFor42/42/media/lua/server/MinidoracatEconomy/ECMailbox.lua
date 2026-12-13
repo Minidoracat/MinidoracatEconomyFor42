@@ -2275,7 +2275,7 @@ end
 -- A verified seat's death settles its claims and starts a new life; an unverified seat's only
 -- marks them (markUnverifiedDeath), and its pendingOuts - client data - do not travel on.
 function M.onDeath(character)
-    if not md or not instanceof(character, "IsoPlayer") then return end
+    if not md or not instanceof(character, "IsoPlayer") or not S.storageActive() then return end
     local username, unverified = bookkeepingLogin(character)
     if username == nil then return end
     local session = R.session(character)
@@ -2313,7 +2313,7 @@ end
 -- The cost: a split-screen character made beside a living main seat refuses that main seat's
 -- older save (V3) its redelivery - one redelivery-refused event with the item and quantity.
 function M.onNewGame(player)
-    if not md then return end
+    if not md or not S.storageActive() then return end
     local username, unverified = bookkeepingLogin(player)
     if username == nil then return end
     local current = S.onlineLogin(username)
@@ -2680,7 +2680,7 @@ end
 
 S.Mailbox = M
 S.onInit(M.init)
-Events.OnTickEvenPaused.Add(M.onTick)
+S.addTick(M.onTick)
 Events.OnCharacterDeath.Add(M.onDeath)
 Events.OnNewGame.Add(M.onNewGame)
 return M

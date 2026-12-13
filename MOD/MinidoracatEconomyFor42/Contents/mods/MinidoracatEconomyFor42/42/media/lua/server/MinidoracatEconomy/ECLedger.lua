@@ -399,6 +399,7 @@ end
 -- Returns { ok=true, txId, seq, duplicate=false } or { ok=false, error=code } or the first
 -- result again when requestId was seen before (duplicate=true).
 function L.post(tx)
+    if not S.storageActive() then return { ok = false, error = "not_ready" } end
     if type(tx) == "table" and type(tx.requestId) == "string" then
         local prior = idemGet(tx.requestId)
         if prior then

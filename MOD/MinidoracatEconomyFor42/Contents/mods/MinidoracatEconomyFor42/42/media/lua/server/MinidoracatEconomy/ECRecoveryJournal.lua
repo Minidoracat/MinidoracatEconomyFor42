@@ -945,14 +945,14 @@ function J.eachLedgerRow(epoch, fn, loadedSeq)
     pcall(function() reader = getFileReader(path, false) end)
     if not reader then
         local checked, exists = pcall(cacheFileExists, path)
-        if checked and not exists then return true end
+        if checked and exists == false then return true end
         return false, "unreadable"
     end
     local floor = tonumber(loadedSeq)
     local torn = false
     local ok, err = pcall(function()
         while true do
-            local line = reader:readLine()
+            local line = EC.Storage.line(reader:readLine())
             if line == nil then return end
             if torn then error("an undecodable row before the end of the file") end
             local s = floor and tonumber(string.match(line, '[{,]"s":(%-?%d+)[,}]')) or nil
@@ -973,6 +973,6 @@ end
 
 S.RecoveryJournal = J
 S.onInit(J.init)
-Events.OnTickEvenPaused.Add(J.onTick)
+S.addTick(J.onTick)
 
 return J

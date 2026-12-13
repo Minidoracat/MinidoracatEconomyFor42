@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { encodeGlobalModData, type LuaTable } from "../src/bin.ts";
+import { ModDataPoller } from "../src/durable.ts";
 import { EventStore, type Logger } from "../src/events.ts";
 import { Orders, payloadHash } from "../src/orders.ts";
 import crypto from "node:crypto";
@@ -259,8 +261,46 @@ test("orders: outcome events, durable sweep, rollback keeps the file", () => {
   assert.equal(orders.sweep(), 0, "not durable yet: files stay");
   assert.ok(fs.existsSync(f1) && fs.existsSync(f2));
 
-  // the save reaches seq 5: ord-1 durable, ord-2 not
+  // even if the event store already knows seq 5, an unsettled/unobserved .bin MUST NOT settle inbox files
   store.setDurable({ epoch: E1, seq: 5, realmId: "r" });
+  assert.equal(orders.status("ord-1").durable, false, "event-only durability cannot settle an in-inbox order");
+  assert.equal(orders.sweep(), 0, "no settled bin snapshot yet: files stay");
+  assert.ok(fs.existsSync(f1) && fs.existsSync(f2));
+
+  // realistic global_mod_data.bin carrying ord-1's ECExchange tombstone reaches seq 5
+  const modDataBin = path.join(dir, "save", "global_mod_data.bin");
+  fs.mkdirSync(path.dirname(modDataBin), { recursive: true });
+  const economy: LuaTable = {
+    schemaVersion: 1,
+    meta: { realmId: "r", epoch: E1, seq: 5, loadedSeq: 0, history: {}, archive: {} },
+    exchange: {
+      tombstones: {
+        "ord-1": { status: "deposited", epoch: E1, seq: 5, ts: 2, txId: `${E1}:5`, username: "alice", currency: "cat", amount: 100 },
+      },
+      count: 1,
+      daily: {},
+    },
+  };
+  fs.writeFileSync(modDataBin, encodeGlobalModData(253, new Map([["MinidoracatEconomy", economy]])));
+  const poller = new ModDataPoller({
+    modDataBin,
+    modDataTag: "MinidoracatEconomy",
+    economyDir: dir,
+    expectedRealmId: () => store.authoritativeRealmId,
+    onSettled: (snap) => {
+      store.setDurable(snap.watermark, { history: snap.history });
+      orders.setBinSnapshot(snap);
+    },
+    log: silent,
+  });
+
+  // first observation never settles
+  assert.equal(poller.poll(), false, "first observation stages bin without settling");
+  assert.equal(orders.status("ord-1").durable, false);
+  assert.equal(orders.sweep(), 0, "unsettled first observation must not sweep");
+
+  // second identical observation settles: ord-1 durable, ord-2 not
+  assert.equal(poller.poll(), true, "second observation confirms settled bin");
   assert.equal(orders.sweep(), 1);
   assert.equal(fs.existsSync(f1), false, "durable outcome: file removed");
   assert.ok(fs.existsSync(f2), "failed at seq 6 is not durable yet");

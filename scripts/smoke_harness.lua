@@ -39,6 +39,7 @@ function print(...) end          -- 受測碼的 log 走 print；harness 靜音�
 -- docFolder = nil 用來模擬「引擎沒給路徑」，受測碼不得改用相對路徑假裝絕對路徑。
 local docFolder = "C:/fake/Zomboid"
 function getMyDocumentFolder() return docFolder end
+function fileExists(path) return false end
 
 ModData = {
     getOrCreate = function(key)
@@ -1278,6 +1279,14 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 13   -- +13: deposit sources (scenar
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: review of deposit sources (scenario 34 SRC-12: a ledger refusal records no source and renames none; SRC-13: a failed order naming no source is Discord's; SRC-14: the companion's name rule; SRC-15: a deposit without a source id follows Discord's name)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 36   -- +36: a weapon that fits its own parts keeps them through a trade (scenario WP-1..35, and the pending records' size bound in scenario 49 #3: nothing detached, cancel / auction / buy keep one set, decks apart in a lot and in the buyback, canonical by slots and each part's state, rebuilt with exactly the snapshot's parts and their state, preview, journal, missing part script, part state check, parts together overflowing the journal, a part off its slot, excluded / unique / blocked part types, a failed probe, the integration API, the receipt's parts on an older copy taken back and on a receipt from before, a stamped part, a part moved twice, a journal rebuild, a favourite part, a part without a slot name, a moved part fitted on another board (one board left, both left, another account's held and removed by an administrator, not without a record of the transfer), a whole return, a holder's part that does not land, a mod-data key too long, a stamped part refused in the picker; WP-8 an ordinary weapon still detaches)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 10   -- +10: the public v1.principalOf (scenario 1 PO-0: nil before the world data loads; scenario PO-1..9: facade and capability, a bound player's account, a merged login's account, the one-account policy, nil for an unbound name / SteamID mismatch / split-screen seat / non-player without raising, nothing written, the bound name after first sight, a refused return, no Steam mode)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: prior catalog retained on a short write, pending read-back, refusal after the last save
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 17   -- +17: dual roots, interrupted reads/writes and opens, compaction, two restarts and icon cache (test_storage.lua)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: damaged memo, missing LF, failed read-back, blocked restarts and live cutover
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: reserved account segments on RC4
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: large PNG cache verification across ticks
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: unknown existence, torn append and undecodable cache
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: inaccessible inbox masquerading as empty
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: pending clear denied and legacy device paths
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -2404,10 +2413,9 @@ nowMs = nowMs + 600
 fire("OnClientCommand", EC.COMMAND_MODULE, "admin.system", mod, {})
 check(lastSent("admin.system").args.supply.survivor.net == 0 and lastSent("admin.system").args.supply.cat.net == 0,
     "with the reserve cleared every currency sums back to zero")
+-- Inspect the view directly: dispatch must stop the server on an unknown storage root.
 docFolder = nil
-nowMs = nowMs + 600
-fire("OnClientCommand", EC.COMMAND_MODULE, "admin.system", mod, {})
-local noPaths = lastSent("admin.system").args
+local noPaths = EC.Admin.system(false, false)
 check(noPaths.pathsResolved == false and noPaths.paths == nil,
     "without a cachedir from the engine there are no paths at all, not a relative string dressed up as an absolute one")
 docFolder = "C:/fake/Zomboid"
@@ -3523,14 +3531,18 @@ do
     check(unreadable.error == "file_write_failed" and Shop.sku("bad_readback") == nil
         and Shop.fileStatus().count == 2 and not pushed and #X.auditEntries(500) == auditBefore,
         "a malformed read-back keeps the candidate out of the live catalog and emits no success")
-    files[Shop.FILE] = savedFile
+    local pending = Shop.FILE .. ".pending.json"
+    local prior = files[pending].lines
+    check(table.concat(prior, "\n", 2) == table.concat(savedFile.lines, "\n") and not Shop.load(),
+        "a failed replacement keeps the previous catalog and blocks loading the partial file")
+    files[Shop.FILE], files[pending] = savedFile, nil
     Shop.load()
 
     local reads = 0
     getFileReader = function(path, create)
         if path == Shop.FILE then
             reads = reads + 1
-            if reads == 2 then return nil end
+            if reads == 3 then return nil end
         end
         return realReader(path, create)
     end
@@ -3540,7 +3552,9 @@ do
         and Shop.fileStatus().count == 2
         and string.find(table.concat(files[Shop.FILE].lines, "\n"), "nil_readback", 1, true) ~= nil,
         "an unreadable write-back never replaces the written catalog with default items")
-    files[Shop.FILE] = savedFile
+    check(not Shop.load() and files[pending].lines[2] == savedFile.lines[1],
+        "an unconfirmed replacement is not adopted by the next load")
+    files[Shop.FILE], files[pending] = savedFile, nil
     Shop.load()
     getFileReader = function(path, create)
         if path == Shop.FILE then return nil end
@@ -5014,6 +5028,7 @@ check(rc[#rc].kind == "exchange_deposit" and rc[#rc].amount == 100 and rc[#rc].c
 tick()
 check(bal("zed") == 100 and Ex.stats().inboxFiles == 1, "the file still on disk is not credited twice")
 -- refusals: each one is final for its orderId, nothing moves
+local beforeRefusals = S.modData().meta.seq
 order({ orderId = "o2", username = "zed", currency = "cat", points = 200, amount = 100, rateSnapshot = 3, rateVersion = 1 })
 order({ orderId = "o3", username = "zed", currency = "cat", points = 200, amount = 150, rateSnapshot = 2, rateVersion = 1 })
 order({ orderId = "o4", username = "zed", currency = "cat", points = 10, amount = 5, rateSnapshot = 2, rateVersion = 1 })
@@ -5023,7 +5038,12 @@ order({ orderId = "o7", username = "zed", currency = "cat", points = 500, amount
 order({ orderId = "o8", username = "SYSTEM_MINT", currency = "cat", points = 20, amount = 10, rateSnapshot = 2, rateVersion = 1 })
 tick()
 local reasons = {}
-for _, e in ipairs(events("exchange.failed")) do reasons[e.orderId] = e.reason end
+local distinctSave = true
+for _, e in ipairs(events("exchange.failed")) do
+    reasons[e.orderId] = e.reason
+    if e.seq <= beforeRefusals or e.seq ~= Ex.order(e.orderId).seq then distinctSave = false end
+end
+check(distinctSave and reasons.o2 ~= nil, "a previous save never confirms a new refusal before its tombstone")
 check(reasons.o2 == "rate_mismatch" and reasons.o3 == "amount_mismatch" and reasons.o4 == "order_range" and reasons.o5 == "invalid_order"
     and reasons.o6 == "not_exchangeable" and reasons.o7 == "daily_cap" and reasons.o8 == "invalid_order",
     "each bad order fails with its reason: " .. EC.jsonEncode(reasons))
@@ -5037,9 +5057,10 @@ check(bal("bob") == 250 and reasons.ob == "daily_cap" and bal("cid") == 0, "the 
 check(Ex.stats().depositedToday.cat == 350, "stats report today's gross deposits per currency")
 check(L.conservation("cat") == 0, "deposits are conserved against the external account")
 -- a rate change: the superseded version stays accepted for orders already pinned to it
-files = { [INBOX .. "keep.json"] = files[INBOX .. "keep.json"] }
-for k in pairs(files) do if k ~= INBOX .. "keep.json" then files[k] = nil end end
-files[INBOX .. "keep.json"] = nil
+-- Rotate the day's exported events and completed orders, not the directory visibility probe.
+for path in pairs(files) do
+    if string.match(path, "/events%-%d+%.json$") or string.match(path, "/inbox/.*%.json$") then files[path] = nil end
+end
 nowMs = nowMs + 86400000     -- next day: caps reset
 check(Cfg.setExchange("cat", { pointsPerCoin = 4 }, "boss", "r") == true and Cfg.currency("cat").exchange.rateVersion == 2, "setup: rate 2 -> 4, version 2")
 fire("OnTickEvenPaused")
@@ -5076,7 +5097,16 @@ do
     nowMs = nowMs + Ex.PRUNE_EVERY_MS
     tick()
     check(Ex.stats().tombstones == n and Ex.order("p2") ~= nil, "a listing failure skips the poll and keeps every tombstone")
-    listFilesInZomboidLuaDirectory = real
+    local exists = cacheFileExists
+    listFilesInZomboidLuaDirectory = function() return javaList({}) end
+    cacheFileExists = function(path)
+        if string.sub(path, 1, #INBOX) == INBOX then return false end
+        return exists(path)
+    end
+    nowMs = nowMs + Ex.PRUNE_EVERY_MS
+    tick()
+    cacheFileExists, listFilesInZomboidLuaDirectory = exists, real
+    check(Ex.stats().tombstones == n and Ex.order("p2") ~= nil, "an inaccessible inbox is not evidence that orders were removed")
 end
 -- crash before the save: ModData rolls back, the inbox file is still there, replay credits exactly once
 fire("OnTickEvenPaused")
@@ -27496,6 +27526,9 @@ do
             store = function() return modDataStore end })
     end
 end
+
+files = {}
+assert(loadfile("scripts/test_storage.lua"))(check, files, MEDIA .. "/client/MinidoracatEconomy/ECIconCache.lua")
 
 io.write("\n")
 if assertions ~= EXPECTED_ASSERTIONS then

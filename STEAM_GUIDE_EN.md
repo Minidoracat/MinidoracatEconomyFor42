@@ -326,13 +326,13 @@ A server option.
 [*] [b]Where[/b]: Market and shop; search by item or buyer and see each order's payment options and held amounts.
 [*] [b]Force cancel[/b]: needs a reason and leaves an audit entry; held money and items go back as usual and the buyer is notified.
 [*] [b]Refund failed[/b]: the order stops taking deliveries, the server retries every minute, and Needs attention on the Overview reminds you.
-[*] [b]Counter-offer notes[/b]: not kept in the world save; they live only in wanted-memos.json in the server data folder, so backing up that folder backs them up too.
+[*] [b]Counter-offer notes[/b]: not kept in the world save; they live only in wanted-memos.json in the server economy data folder (see Root folder on the System page; a 0-byte file after clearing notes is normal), so backing up that folder backs them up too.
 [/list]
 === ⚙️ Shop entries
 {{img:09-admin-shop-editor-en.jpg}}
 [h3]Shop catalog and Listing whitelist[/h3]
 [list]
-[*] [b]Files[/b]: catalog.json (shop) and whitelist.json (Listing whitelist) are in the server data folder; panel edits are written back and pushed to online players.
+[*] [b]Files[/b]: catalog.json (shop) and whitelist.json (Listing whitelist) live in the server economy data folder (see Root folder on the System page); panel edits are written back and pushed to online players.
 [*] [b]Hand edits[/b]: the server takes a saved file in by itself within about half a minute, no restart needed; press Reload on the matching page to apply it at once. A file with a mistake leaves the current settings in place and the page shows why.
 [*] [b]Independent[/b]: adding a shop entry does not loosen the player market's listing rules.
 [*] [b]Drag and right-click[/b]: drag an item from your bag onto the admin Shop page to create an entry, or onto the Listing whitelist page to pick it for a rule; the item right-click "Economy" menu has "Add as a shop item" and "Add a whitelist rule" too.
@@ -507,7 +507,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [list]
 [*] [b]File time only[/b]: confirmation looks only at when the world save file was written, not at its content. While the server runs, do not overwrite or restore the world save from outside, do not run two server processes on the same save folder (once detected, confirmation stays off until restart), keep the save on a local disk, and shut down with quit.
 [*] [b]Worst case[/b]: after one of those and then a crash, items transferred in that time may need an admin to give them back from the recovery records.
-[*] [b]Used companion before[/b]: while its confirmation file (Lua/MinidoracatEconomy/durable.json) is still there but has not been accepted this run, the world save time takes over only after 2 world saves and 10 minutes; on a server that no longer uses companion, delete that file to skip the wait. Once it takes over, the admin overview warns that the companion file is not being updated, because mail delivery confirmations and other mods' paid allowances still wait for it.
+[*] [b]Used companion before[/b]: while its confirmation file (durable.json in the economy folder; see System - Root folder) is still there but has not been accepted this run, the world save time takes over only after 2 world saves and 10 minutes; on a server that no longer uses companion, delete that file to skip the wait. Once it takes over, the admin overview warns that the companion file is not being updated, because mail delivery confirmations and other mods' paid allowances still wait for it.
 [/list]
 [h3]companion[/h3]
 [list]
@@ -522,8 +522,11 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [*] Put the companion folder from the GitHub source on the server host and install Node.js 24 or later.
 [*] Copy .env.example to .env and set:
 [list]
-[*] ZOMBOID_DIR: the same data folder as the game server (empty = the current user's Zomboid folder)
+[*] ZOMBOID_DIR: the same data folder as the game server (empty = current user's Zomboid folder)
 [*] SERVER_NAME: must match the server name; the identity export checks it
+[*] ECONOMY_DIR: empty on 42.22; on 42.23+ full path to mod_storage/minidoracateconomyfor42/MinidoracatEconomy
+[*] COMPANION_STATE_DIR: private folder outside the economy root (keep old state)
+[*] REPORT_OUTPUT_DIR: reports; open a new one for 42.23 and keep old pending reports
 [/list]
 [*] In the companion folder run npm install, then keep npm start running.
 [*] Back in Economy Administration, check save confirmation on the System page and that the whitelist export was accepted on the Identity page.
@@ -533,6 +536,12 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [*] [b]npm run report[/b]: writes the previous day's cash-flow report (npm run report -- --date 2026-09-13 for a given date); run it by hand or from a host scheduler.
 [*] [b]Read-only[/b]: it calls no AI and changes no accounts.
 [*] [b]Access[/b]: the report contains player accounts and admin reasons, so restrict access to the file.
+[/list]
+[h3]42.23 storage switch[/h3]
+[list]
+[*] [b]Roots[/b]: 42.22 uses Lua/MinidoracatEconomy; 42.23+ uses mod_storage/minidoracateconomyfor42/MinidoracatEconomy (System: Root folder). No auto-migration.
+[*] [b]Cutover[/b]: block auto-restarts, stop deposits and both apps, create MinidoracatEconomy.switch, cold-backup with hashes, move private state out, rename old tree to absent new root, update .env, verify, then clear .switch.
+[*] [b]Safety[/b]: both sides refuse to start if both roots or .switch exist; never delete the new tree to roll back; reconcile non-empty .pending.json files. Full steps & rollback: GitHub README.md.
 [/list]
 === ⚙️ External point deposits
 [list]

@@ -142,7 +142,7 @@ local function openNext(job)
         end
         -- getFileReader catches IOException in Java and returns nil even for an existing file
         -- (LuaManager.java:5949-5960); cacheFileExists uses the same Lua cache root (:5541-5549).
-        if cacheFileExists(path) then error("could not open history file: " .. path) end
+        if cacheFileExists(path) ~= false then error("could not open history file: " .. path) end
     end
     job.reader = nil
     return false
@@ -171,7 +171,7 @@ local function stepJob(key, job)
     local bytes, parsed, skipped = 0, 0, 0
     local needle = job.needle
     while parsed < W.HISTORY_LINES_PER_TICK and skipped < W.SKIP_LINES_PER_TICK do
-        local line = job.reader and job.reader:readLine() or nil
+        local line = job.reader and EC.Storage.line(job.reader:readLine()) or nil
         if line == nil then
             parsed = parsed + 1
             if job.reader then pcall(function() job.reader:close() end) end
@@ -449,6 +449,6 @@ end
 
 S.Wallet = W
 S.onInit(W.init)
-Events.OnTickEvenPaused.Add(W.onTick)
+S.addTick(W.onTick)
 
 return W

@@ -1,6 +1,6 @@
 -- MinidoracatEconomyFor42 — file export (server authority).
 --
--- Everything durable outside Global ModData lives under {cachedir}/Lua/MinidoracatEconomy/:
+-- Files under MinidoracatEconomy/ in the active server storage root:
 --   events-YYYYMMDD.json          one JSON object per line (NDJSON); the extension must be .json
 --                                 (getFileWriter whitelist: ini/cfg/txt/log/json, LuaManager.java:1034)
 --   receipts/<safeName>/YYYYMM.json  one line per posting of that account (balance chain)
@@ -138,8 +138,8 @@ function X.queuedLines()
     return queuedLines
 end
 
-local function openWriter(path, append)
-    local w = getFileWriter(path, true, append)
+local function openWriter(path)
+    local w = EC.Storage.ready() and getFileWriter(path, true, true)
     if not w and not writerWarned[path] then
         writerWarned[path] = true
         EC.log("getFileWriter failed for " .. path)
@@ -150,6 +150,7 @@ end
 -- The tick budget is shared by all paths. A partial path rotates to the back so a continuous
 -- event stream cannot starve a receipt/history read waiting behind it.
 function X.flush(budget)
+    if #queue == 0 or not S.storageActive() then return 0 end
     budget = budget or X.MAX_LINES_PER_TICK
     local processed, written = 0, 0
     while #queue > 0 and processed < budget do
@@ -159,7 +160,7 @@ function X.flush(budget)
         if take > 0 then
             local writer
             local called, success = pcall(function()
-                writer = openWriter(entry.path, true)
+                writer = openWriter(entry.path)
                 if not writer then return false end
                 for i = 1, take do writer:writeln(entry.lines[i]) end
                 writer:close()
@@ -391,10 +392,8 @@ end
 -- ---------- heartbeat ----------
 
 function X.heartbeat(ms)
-    local w = openWriter(X.ROOT .. sep .. "heartbeat.json", false)   -- truncate: single line
-    if not w then return false end
-    w:writeln(EC.jsonEncode({ ts = ms, epoch = md.meta.epoch, seq = md.meta.seq, realmId = md.meta.realmId }))
-    w:close()
+    local line = EC.jsonEncode({ ts = ms, epoch = md.meta.epoch, seq = md.meta.seq, realmId = md.meta.realmId })
+    if not EC.Storage.write(X.ROOT .. sep .. "heartbeat.json", { line }) then return false end
     lastHeartbeat = ms
     return true
 end
@@ -474,6 +473,6 @@ end
 
 S.Export = X
 S.onInit(X.init)
-Events.OnTickEvenPaused.Add(X.onTick)
+S.addTick(X.onTick)
 
 return X

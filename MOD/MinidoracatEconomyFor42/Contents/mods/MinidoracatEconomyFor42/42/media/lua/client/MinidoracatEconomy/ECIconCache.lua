@@ -1,8 +1,7 @@
 -- MinidoracatEconomyFor42 - client cache for admin-supplied currency icons (stage B8).
 --
 -- config / hello.ack carry {iconHash, iconBytes} per currency. For each hash this file
---   1. checks the disk: Lua/MinidoracatEconomy/cache/<server>_<id>_<hash>.png with the right byte
---      count plus a <...>.ok marker of 8 bytes -> ready, getTexture(absolute path);
+--   1. verifies the PNG and marker together under this client's active storage root;
 --   2. otherwise asks the server (icon.get) for the byte-string chunks (icon.data), writes them a
 --      small batch per tick, verifies count + DJB2, writes the marker, marks ready.
 -- U.drawCoin draws IC.texture(id) when present and the shipped icon otherwise, so a failure at
@@ -10,7 +9,7 @@
 --
 -- Self-contained copy of the NoticeBoard pipeline (NBImageCache.lua) trimmed to two icons; the
 -- engine facts it relies on are the ones NoticeBoard verified in production:
---   * getFileOutput(name) is an UNBUFFERED FileOutputStream rooted at {cachedir}/Lua
+--   * getFileOutput(name) on 42.22 is an UNBUFFERED FileOutputStream
 --     (LuaManager.java:5818-5840): it truncates, has no append, and on an open failure returns
 --     a shell over the previous stream instead of nil -> every write is read back with
 --     getFileInput():available() before it counts. writeBytes(String) stores the low 8 bits of
@@ -37,7 +36,7 @@ end
 EC.IconCache = EC.IconCache or {}
 local IC = EC.IconCache
 
-IC.CACHE_DIR = "MinidoracatEconomy/cache"     -- relative to {cachedir}/Lua
+IC.CACHE_DIR = "MinidoracatEconomy/cache"
 IC.WRITE_PER_TICK = 1536
 IC.REQUEST_INTERVAL_MS = 15000
 IC.PENDING_TIMEOUT_MS = 30000
@@ -48,6 +47,7 @@ local MAX_TOKEN_CHARS = 120
 
 local state = nil
 local function reset()
+    if state and state.verify then pcall(function() state.verify.input:close() end) end
     state = {
         token = nil, address = nil, tokenLogged = false,
         entries = {},            -- id -> { hash, bytes, checked, ready, texture, pending, attempts, nextAt }
@@ -92,25 +92,28 @@ end
 local function pngRel(s) return IC.CACHE_DIR .. "/" .. s .. ".png" end
 local function okRel(s) return IC.CACHE_DIR .. "/" .. s .. ".ok" end
 
-local function absolutePath(s)
-    local ok, root = pcall(getMyDocumentFolder)
-    if not ok or type(root) ~= "string" or root == "" then return nil end
-    local sep = getFileSeparator()
-    return root .. sep .. "Lua" .. sep .. "MinidoracatEconomy" .. sep .. "cache" .. sep .. s .. ".png"
+local function absolutePath(rel)
+    local root = EC.storageBase()
+    if not root then return nil end
+    return (string.gsub(root .. "/" .. rel, "/", getFileSeparator()))
 end
 
--- ---------- disk primitives ----------
-
-local function fileSize(rel)
+-- The reader can fall back independently for each file; getTexture cannot.
+local function verified(rel, bytes, ...)
+    local marker = ...
+    local path = absolutePath(rel)
+    if not path or fileExists(path) ~= true then return false end
     local input = nil
-    local ok, size = pcall(function()
+    local ok, valid = pcall(function()
         input = getFileInput(rel)
-        if not input then return nil end
-        return input:available()
+        if not input or input:available() ~= bytes then return false end
+        for i = 1, bytes do
+            if input:read() ~= string.byte(marker, i) then return false end
+        end
+        return true
     end)
     if input then pcall(function() input:close() end) end
-    if not ok or type(size) ~= "number" then return nil end
-    return math.floor(size)
+    return ok and valid
 end
 
 -- Truncate to 0 bytes and confirm by reading the size back (the writer handle proves nothing).
@@ -118,11 +121,7 @@ local function truncate(rel)
     local writer = nil
     pcall(function() writer = getFileOutput(rel) end)
     if writer then pcall(function() writer:close() end) end
-    return fileSize(rel) == 0
-end
-
-local function cacheValid(s, bytes)
-    return fileSize(pngRel(s)) == bytes and fileSize(okRel(s)) == EC.ICON_HASH_LEN
+    return verified(rel, 0)
 end
 
 local function writeMarker(s, hash)
@@ -133,7 +132,7 @@ local function writeMarker(s, hash)
         for i = 1, EC.ICON_HASH_LEN do writer:write(string.byte(hash, i)) end
     end)
     pcall(function() writer:close() end)
-    return wrote and fileSize(okRel(s)) == EC.ICON_HASH_LEN
+    return wrote and verified(okRel(s), EC.ICON_HASH_LEN, hash)
 end
 
 -- ---------- entries ----------
@@ -148,11 +147,16 @@ local function entryFor(id, hash, bytes)
 end
 
 local function markReady(id, e, s)
-    e.ready = true
-    local abs = absolutePath(s)
-    local ok, tex = pcall(getTexture, abs or "")
+    local abs = absolutePath(pngRel(s))
+    if not abs then return end
+    local ok, tex = pcall(getTexture, abs)
     e.texture = (ok and tex) or nil
-    if not e.texture then EC.log("icon " .. id .. " cached but getTexture failed for " .. tostring(abs)) end
+    e.ready = e.texture ~= nil
+    if not e.texture then
+        -- Re-downloading identical bytes cannot fix a decoder failure.
+        e.attempts = IC.MAX_ATTEMPTS
+        EC.log("icon " .. id .. " cached but getTexture failed for " .. tostring(abs))
+    end
 end
 
 -- Drop the in-flight state and schedule a retry; `attempts` is charged by request() alone, so a
@@ -183,6 +187,51 @@ local function request(id, e, now)
     state.downloads = state.downloads + 1
 end
 
+-- Keep only one input open; a failed open on the old engine can return the previous stream.
+local function pumpVerify()
+    local job = state.verify
+    if not job then return end
+    local e = job.e
+    local current = state.entries[job.id] == e
+    local ok, valid = pcall(function()
+        if not current then return false end
+        if not job.input then
+            local rel = pngRel(job.stem)
+            local abs = absolutePath(rel)
+            if not abs or fileExists(abs) ~= true then return false end
+            job.input = getFileInput(rel)
+            if not job.input or job.input:available() ~= e.bytes then return false end
+            job.read, job.hash = 0, EC.hashInit()
+        end
+        local last = math.min(e.bytes, job.read + IC.WRITE_PER_TICK)
+        for i = job.read + 1, last do
+            local byte = job.input:read()
+            if not byte or byte < 0 then return false end
+            job.hash = (job.hash * 33 + byte) % 4294967296
+        end
+        job.read = last
+        if last < e.bytes then return "more" end
+        return EC.hashHex(job.hash) == e.hash
+    end)
+    if ok and valid == "more" then return end
+    if job.input then pcall(function() job.input:close() end) end
+    state.verify = nil
+    if not current then return end
+    if not ok or not valid then
+        if job.fresh then
+            truncate(pngRel(job.stem))
+            fail(e, job.id .. " read-back failed")
+        elseif state.downloads < IC.MAX_DOWNLOADS_PER_SESSION then
+            request(job.id, e, EC.now())
+        end
+        return
+    end
+    if job.fresh and not writeMarker(job.stem, e.hash) then
+        EC.log("icon " .. job.id .. " marker write failed; the icon is used now and re-downloaded next session")
+    end
+    markReady(job.id, e, job.stem)
+end
+
 -- ---------- write job ----------
 
 local function startWrite(id, e, s)
@@ -210,16 +259,12 @@ local function finishWrite(job)
     state.writeJob = nil
     local e, s = job.e, job.stem
     local hex = EC.hashHex(job.hash)
-    if job.pos - 1 ~= e.bytes or hex ~= e.hash or fileSize(pngRel(s)) ~= e.bytes then
+    if job.pos - 1 ~= e.bytes or hex ~= e.hash then
         truncate(pngRel(s))
-        fail(e, job.id .. " verify failed digest=" .. hex .. " expected=" .. tostring(e.hash) .. " size=" .. tostring(fileSize(pngRel(s))))
+        fail(e, job.id .. " verify failed digest=" .. hex .. " expected=" .. tostring(e.hash))
         return
     end
-    if not writeMarker(s, e.hash) then
-        EC.log("icon " .. job.id .. " marker write failed; the icon is used now and re-downloaded next session")
-    end
-    markReady(job.id, e, s)
-    EC.log("icon " .. job.id .. " cached hash=" .. e.hash .. " bytes=" .. tostring(e.bytes) .. " method=" .. job.method)
+    state.verify = { id = job.id, e = e, stem = s, fresh = true }
 end
 
 local function pumpWrite()
@@ -277,7 +322,7 @@ C.handlers["icon.data"] = function(args)
         fail(e, args.currency .. " chunk total " .. tostring(total) .. " != " .. tostring(e.bytes))
         return
     end
-    if state.writeJob then return end -- pumpTick starts it once the current write finishes
+    if state.writeJob or state.verify then return end
     local s = stem(args.currency, e.hash)
     if s then startWrite(args.currency, e, s) end
 end
@@ -285,18 +330,18 @@ end
 -- ---------- tick ----------
 
 local function pumpEntry(id, e, now)
-    if e.ready then return end
+    if e.ready or state.verify or state.writeJob then return end
     local s = stem(id, e.hash)
     if not s then return end
     if not e.checked then
         e.checked = true
-        if cacheValid(s, e.bytes) then
-            markReady(id, e, s)
+        if verified(okRel(s), EC.ICON_HASH_LEN, e.hash) then
+            state.verify = { id = id, e = e, stem = s }
             return
         end
     end
     if e.pending then
-        if e.pending.n and not state.writeJob then
+        if e.pending.n then
             -- fully received while another write was running
             local complete = true
             for k = 1, e.pending.n do if not e.pending.chunks[k] then complete = false break end end
@@ -307,7 +352,6 @@ local function pumpEntry(id, e, now)
         end
         return
     end
-    if state.writeJob and state.writeJob.e == e then return end  -- bytes are on their way to disk
     if e.attempts >= IC.MAX_ATTEMPTS or now < e.nextAt then return end
     if state.downloads >= IC.MAX_DOWNLOADS_PER_SESSION then return end
     request(id, e, now)
@@ -340,6 +384,7 @@ function IC.onTick()
             end
         end
         pumpWrite()
+        pumpVerify()
     end)
     if not ok then EC.log("icon cache tick failed: " .. tostring(err)) end
 end

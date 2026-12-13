@@ -7,6 +7,13 @@
 - 決策狀態：建議方案；尚未代表已實作或已定版
 - 相關文件：`docs/economy-persistence-and-integration.md`（引擎查證、儲存與 Discord 整合）、`docs/economy-design-proposals.md`（設計方案比較與推薦）、`docs/design-proposals/`（三份獨立設計稿）
 
+> **現況指引（Build 42.23+ 與現行實作，2026-12 補充）**：
+> 本文件主體保留 2026-08-31～09-08 規劃分析與早期階段（Build 42.20.4 基線）紀錄，歷史章節不覆寫。現行實作與維運請以 [`../README.md`](../README.md)、[`deposit-orders-api.md`](deposit-orders-api.md) 與 [`entitlements-api.md`](entitlements-api.md) 為準：
+> - **儲存根目錄**：Build 42.22.2 及以前為 `{cachedir}/Lua/MinidoracatEconomy/`；Build 42.23+ 為 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/`（管理台「系統」頁顯示實際生效根目錄，客戶端圖示快取同步改至 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/cache/`）。雙端不自動搬檔或刪檔，啟動會確認反向根與 `{cachedir}/MinidoracatEconomy.switch` 皆不存在。
+> - **出站事件檔**：現行事件直接寫在經濟資料根目錄下的 `events-YYYYMMDD.json`（NDJSON），沒有獨立的 `outbox/` 目錄；早期章節中的「outbox」均指 `events-YYYYMMDD.json`。
+> - **檔案保護與零長合法**：非空 `.pending.json` 表示須核對，可能是原始行，也可能是追加位元組邊界與新行。`entitlements-journal.json` 與 `wanted-memos.json` 結清後可以是空檔。失敗存入訂單也要等存檔確認。切換前跑 `--check-storage-names`，RC4 保留名帳號目錄加 `acct.`，訂單不得改號重送。詳見 [README](../README.md)。
+> - **離線切換、確認清單與回滾**：見 [`../README.md`](../README.md)「資料目錄、檔案保全與 42.23 儲存路徑切換」。
+
 ## 1. 結論
 
 BONE > Bshop 最值得參考的不是黑市外觀或預設數值，而是它公開描述的交易安全形狀：
@@ -1334,7 +1341,7 @@ local res = E.debit("playerA", "survivor", 120, {
 
 不變式：每個貨幣選項 `held == 單價 × 剩餘件數`；物品選項 `lot.qty ≥ perUnit × 剩餘件數`；每種貨幣「所有開放中的單的 held＋拍賣最高出價＝全部錢包 reserved」。釋放被帳本拒絕時單子原樣保留、標 `blocked="refund_failed"`，每分鐘重試；交貨與還價都被拒（`order_held`）。
 
-還價留言不在 `md.wanted`：存在伺服器私有檔 `Lua/MinidoracatEconomy/wanted-memos.json`（NDJSON，以單號＋還價的 `from` 為鍵、`at` 對應那一筆還價），寫檔成功才更新記憶體，寫不進去就拒絕帶留言的還價（`memo_unavailable`）；檔案存在卻讀不到時不重寫、不收新留言。忽略、加價滿足、該賣方交貨、結單都會刪留言；啟動時依世界存檔裡還在的還價清掉多餘的（含世界回滾拿掉的還價），並把舊版存在 ModData 的留言搬進檔案。只有買方的 `wanted.mine`、`wanted_offer` 通知與還價者自己的回覆帶留言。
+還價留言不在 `md.wanted`：存在伺服器經濟資料根目錄下的私有檔 `wanted-memos.json`（42.22 為 `{cachedir}/Lua/MinidoracatEconomy/wanted-memos.json`，42.23+ 為 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/wanted-memos.json`；NDJSON，以單號＋還價的 `from` 為鍵、`at` 對應那一筆還價），寫檔驗證成功才更新記憶體，寫不進去就拒絕帶留言的還價（`memo_unavailable`）。所有留言清除後檔案為 **0 位元組空檔**屬合法狀態；檔案不可讀、含損毀行或對應 `wanted-memos.json.pending.json` 非空時不重寫、不修剪、不收新留言。忽略、加價滿足、該賣方交貨、結單都會刪留言；啟動時依世界存檔裡還在的還價清掉多餘的（含世界回滾拿掉的還價），並把舊版存在 ModData 的留言搬進檔案。只有買方的 `wanted.mine`、`wanted_offer` 通知與還價者自己的回覆帶留言。
 
 ### 22.3 崩潰語意
 

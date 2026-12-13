@@ -662,5 +662,5 @@ end
 
 S.TradeRadio = Rl
 S.onInit(Rl.init)
-Events.OnTickEvenPaused.Add(Rl.onTick)
+S.addTick(Rl.onTick)
 return Rl

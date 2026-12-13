@@ -767,14 +767,9 @@ end
 -- ---------- downtime policy (spec 12 stage F) ----------
 
 local function readHeartbeat()
-    local reader = nil
-    local ok = pcall(function() reader = getFileReader(X.ROOT .. "/heartbeat.json", false) end)
-    if not ok or not reader then return nil end
-    local line = nil
-    pcall(function() line = reader:readLine() end)
-    pcall(function() reader:close() end)
-    local doc = line and EC.jsonDecode(line) or nil
-    return type(doc) == "table" and tonumber(doc.ts) or nil
+    local lines = EC.Storage.read(X.ROOT .. "/heartbeat.json", 1)
+    local doc = lines and lines[1] and EC.jsonDecode(lines[1])
+    return type(doc) == "table" and doc.realmId == md.meta.realmId and tonumber(doc.ts) or nil
 end
 
 -- Applied once per start, before the first sweep. Returns what it did (for the log and tests).
@@ -1016,5 +1011,5 @@ end
 
 S.Auction = Au
 S.onInit(Au.init)
-Events.OnTickEvenPaused.Add(Au.onTick)
+S.addTick(Au.onTick)
 return Au

@@ -17,6 +17,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
+import { assertSafeChildPath } from "./config.ts";
 import { errorCode, errorMessage, type Logger } from "./events.ts";
 
 export interface Character {
@@ -41,6 +42,8 @@ export interface AccountsOptions {
   identityFile: string;
   /** SERVER_NAME, copied into the export header. */
   serverName: string;
+  economyDir?: string;
+  storageGuard?: () => void;
   log?: Logger;
 }
 
@@ -141,6 +144,8 @@ export class Accounts {
   readonly stateDir: string;
   readonly identityFile: string;
   readonly serverName: string;
+  readonly economyDir?: string;
+  readonly storageGuard?: () => void;
   readonly log: Logger;
   /** steamid -> usernames */
   private bySteam = new Map<string, string[]>();
@@ -154,16 +159,27 @@ export class Accounts {
   /** Rows this process last wrote. */
   private exportWritten: string | null = null;
 
-  constructor({ whitelistDb, playersDb, stateDir, identityFile, serverName, log = console }: AccountsOptions) {
+  constructor({ whitelistDb, playersDb, stateDir, identityFile, serverName, economyDir, storageGuard, log = console }: AccountsOptions) {
     this.whitelistDb = whitelistDb;
     this.playersDb = playersDb;
     this.stateDir = stateDir;
     this.identityFile = identityFile;
     this.serverName = serverName;
+    this.economyDir = economyDir;
+    this.storageGuard = storageGuard;
     this.log = log;
   }
 
   refresh(): void {
+    try {
+      this.storageGuard?.();
+    } catch (err) {
+      const failure = errorMessage(err);
+      this.lastError = failure;
+      this.holdExport("write_failed", failure);
+      this.log.warn(`accounts refresh blocked by storage guard: ${failure}`);
+      return;
+    }
     fs.mkdirSync(this.stateDir, { recursive: true });
     const byUsername = new Map<string, AccountRecord>();
     const bySteam = new Map<string, string[]>();
@@ -249,6 +265,11 @@ export class Accounts {
     }
     let generatedAt: number;
     try {
+      this.storageGuard?.();
+      if (this.economyDir !== undefined) {
+        assertSafeChildPath(this.economyDir, this.identityFile, "identity export");
+        assertSafeChildPath(this.economyDir, `${this.identityFile}.tmp`, "identity export temp");
+      }
       generatedAt = this.nextGeneratedAt();
       const header = { type: "whitelist", v: 1, serverName: this.serverName, generatedAt, count: rows.count, invalidSteamIds: rows.invalidSteamIds };
       const body = rows.count === 0 ? "" : `${rows.lines}\n`;

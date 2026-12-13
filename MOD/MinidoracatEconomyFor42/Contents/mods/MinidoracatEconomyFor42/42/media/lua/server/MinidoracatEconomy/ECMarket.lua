@@ -921,5 +921,5 @@ end
 
 S.Market = Mk
 S.onInit(Mk.init)
-Events.OnTickEvenPaused.Add(Mk.onTick)
+S.addTick(Mk.onTick)
 return Mk

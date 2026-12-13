@@ -907,6 +907,12 @@ do
     restart(copy(S.modData()))
     check(blind.error == "memo_unavailable" and blindKept == kept and mineMemo(o3.orderId, tu) == "memo-legacy-6",
         "W-13g: a memo file that exists but cannot be read is never rewritten and takes no new memo; once readable the memos are back")
+    local lines = ctx.files()[Wd.MEMO_FILE].lines
+    lines[#lines + 1] = "{"
+    local damaged = fileText()
+    restart(copy(S.modData()))
+    check(cmd(buyerM, "wanted.dismiss", { orderId = o3.orderId, from = tu }).ok and fileText() == damaged,
+        "W-13h: dismissing a valid offer does not append to a memo file with a damaged row")
     ctx.setOnline({})
 end
 

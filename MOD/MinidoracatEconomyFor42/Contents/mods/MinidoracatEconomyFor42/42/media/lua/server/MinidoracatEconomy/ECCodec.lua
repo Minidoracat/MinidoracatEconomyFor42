@@ -3,7 +3,7 @@
 --
 -- The market never stores an InventoryItem (Lua has no ByteBuffer for save/load): a listing keeps a
 -- bounded snapshot and the buyer gets a rebuilt item. Only item classes whose rebuild is faithful
--- may be listed, and the host decides which in {cachedir}/Lua/MinidoracatEconomy/whitelist.json
+-- may be listed, and the host decides which in MinidoracatEconomy/whitelist.json
 -- (display categories -- EC.itemCategory, the class's own when a MOD script sets none -- extra
 -- fullTypes, excluded fullTypes). The file is the single source of
 -- truth, like the shop's catalog.json: the admin page edits it through Codec.update (one category
@@ -105,37 +105,20 @@ local wl = { categories = {}, types = {}, excludeTypes = {}, lists = {}, loadedA
 -- ---------- file ----------
 
 local function readFile()
-    local reader = nil
-    local ok = pcall(function() reader = getFileReader(Codec.FILE, false) end)
-    if not ok or not reader then return nil end
-    local lines = {}
-    ok = pcall(function()
-        for _ = 1, Codec.FILE_LINES_MAX do
-            local line = reader:readLine()
-            if line == nil then break end
-            lines[#lines + 1] = line
-        end
-    end)
-    local closed = pcall(function() reader:close() end)
-    if not ok or not closed then return nil end   -- part of a file is not the file
-    return table.concat(lines, "\n")
+    if not EC.Storage.clear(Codec.FILE) or EC.Storage.exists(Codec.FILE) ~= true then return nil end
+    local lines = EC.Storage.read(Codec.FILE, Codec.FILE_LINES_MAX)
+    return lines and table.concat(lines, "\n") or nil
 end
 
 -- Canonical serialisation: one array per line so a host can still hand-edit the file.
 local function writeDoc(lists)
-    local writer = nil
-    local ok = pcall(function() writer = getFileWriter(Codec.FILE, true, false) end)
-    if not ok or not writer then return false end
-    local wrote = pcall(function()
-        writer:writeln("{")
-        for i, field in ipairs(Codec.FIELDS) do
-            local list = lists[field] or {}
-            writer:writeln('  "' .. field .. '": ' .. (#list > 0 and EC.jsonEncode(list) or "[]") .. (i < #Codec.FIELDS and "," or ""))
-        end
-        writer:writeln("}")
-    end)
-    pcall(function() writer:close() end)
-    return wrote
+    local lines = { "{" }
+    for i, field in ipairs(Codec.FIELDS) do
+        local list = lists[field] or {}
+        lines[#lines + 1] = '  "' .. field .. '": ' .. (#list > 0 and EC.jsonEncode(list) or "[]") .. (i < #Codec.FIELDS and "," or "")
+    end
+    lines[#lines + 1] = "}"
+    return EC.Storage.commit(Codec.FILE, lines, Codec.FILE_LINES_MAX)
 end
 
 local function hashOf(text)
@@ -207,7 +190,7 @@ function Codec.load()
     local text = readFile()
     if text == nil then
         local checked, exists = pcall(cacheFileExists, Codec.FILE)
-        if not checked or exists then return reject({ code = "unavailable" }) end
+        if not checked or exists ~= false then return reject({ code = "unavailable" }) end
         if not writeDoc(Codec.DEFAULT) then return reject({ code = "unavailable" }) end
         text = readFile() or ""
     end

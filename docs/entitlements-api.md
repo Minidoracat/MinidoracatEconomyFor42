@@ -194,11 +194,11 @@ Economy 玩家錢包的「名額」分頁會列出名額紀錄：客戶端送 `e
 
 付款保存確認不等於租用已啟用：還須將該張租約的固定啟用時間寫進日誌並讀回核對。新租約與過寬限後的續租從該時間起算；連續續期沿前一期 `paidUntil` 延長。再次崩潰重啟沿用原啟用時間，不重算一整期。取消某張租約的自動續租立即停止本程序尚未執行的續租，但未保存前顯示 `pending_off`；重放以同一張租約、同一授權世代匹配，不能套到後來的新同意或別張租約。
 
-日誌位於伺服器 `Lua/MinidoracatEconomy/entitlements-journal.json`，內容為逐行 JSON。取消寫入或讀回確認失敗時，回覆 `ok=false, error=journal_unavailable`；本程序先停止排程，但不能承諾崩潰後仍保持取消。畫面保留待確認狀態，修復日誌或確認 off 狀態真正保存後才能完成。
+日誌位於伺服器經濟資料根目錄下的 `entitlements-journal.json`（Build 42.22 在 `{cachedir}/Lua/MinidoracatEconomy/entitlements-journal.json`，Build 42.23+ 在 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/entitlements-journal.json`；實際根目錄位置見管理台「系統」頁），內容為逐行 JSON。所有待結清紀錄都隨世界存檔確認後，伺服器會將此檔截清為 **0 位元組空檔**（合法的空狀態，不代表檔案損毀），並驗證整檔讀回。取消寫入、清檔或讀回確認失敗時，回覆 `ok=false, error=journal_unavailable`；本程序先停止排程，但不能承諾崩潰後仍保持取消。畫面保留待確認狀態，修復日誌或確認 off 狀態真正保存後才能完成。
 
 日誌不可讀、損毀、寫入驗證失敗或容量不足時，相關啟用／續租暫停並顯示原因；不改用當下時間猜測、不抹掉已確認權益。**日誌不能當付款耐久證明。**
 
-這些保證針對可讀取已保存檔案的程序崩潰情境，不保證 OS 當機／斷電的 fsync、手動改檔或混搭不同時間的備份。備份還原須包含一致的世界存檔及經濟日誌。
+這些保證針對可讀取已保存檔案的程序崩潰情境，不保證 OS 當機／斷電的 fsync、手動改檔或混搭不同時間的備份。備份還原須包含一致的世界存檔及經濟資料根目錄；Build 42.22 → 42.23 的離線切換與回滾步驟見 [`../README.md`](../README.md)。
 
 ### 即時生效商品（`instant = true`）
 

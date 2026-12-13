@@ -95,18 +95,11 @@ local memoLines = 0               -- lines in the file (the start compacts it)
 local memoUnreadable = false
 
 local function memoWrite(recs, append)
-    local writer = nil
-    local opened = pcall(function() writer = getFileWriter(Wd.MEMO_FILE, true, append) end)
-    if not opened or writer == nil then
-        EC.log("buy-order memo file " .. Wd.MEMO_FILE .. " could not be opened for writing")
-        return false
-    end
-    local written = pcall(function()
-        for _, rec in ipairs(recs) do writer:writeln(EC.jsonEncode(rec)) end
-    end)
-    local closed = pcall(function() writer:close() end)
-    if not (written and closed) then
-        EC.log("buy-order memo file write failed")
+    if memoUnreadable then return false end
+    local lines = {}
+    for i, rec in ipairs(recs) do lines[i] = EC.jsonEncode(rec) end
+    if not EC.Storage.commit(Wd.MEMO_FILE, lines, 100000, append, memoLines) then
+        EC.log("buy-order memo file write unconfirmed")
         return false
     end
     memoLines = append and memoLines + #recs or #recs
@@ -121,7 +114,7 @@ local function memoOf(orderId, f)
 end
 
 local function setMemo(orderId, f, text)
-    if memoUnreadable or not memoWrite({ { k = "set", o = orderId, f = f.from, at = f.at, m = text } }, true) then
+    if not memoWrite({ { k = "set", o = orderId, f = f.from, at = f.at, m = text } }, true) then
         return false
     end
     memos[orderId] = memos[orderId] or {}
@@ -147,11 +140,16 @@ end
 
 local function memoLoad()
     memos, memoLines, memoUnreadable = {}, 0, false
+    if not EC.Storage.clear(Wd.MEMO_FILE) then
+        memoUnreadable = true
+        EC.log("buy-order memo write pending reconciliation")
+        return
+    end
     local reader = nil
     local opened = pcall(function() reader = getFileReader(Wd.MEMO_FILE, false) end)
     if not opened or reader == nil then
         local ok, exists = pcall(cacheFileExists, Wd.MEMO_FILE)
-        if not ok or exists then
+        if not opened or not ok or exists ~= false then
             memoUnreadable = true
             EC.log("buy-order memo file " .. Wd.MEMO_FILE .. " exists but could not be read: no new notes until it can be")
         end
@@ -160,7 +158,7 @@ local function memoLoad()
     local bad = 0
     local readOk, readErr = pcall(function()
         while true do
-            local line = reader:readLine()
+            local line = EC.Storage.line(reader:readLine())
             if line == nil then break end
             memoLines = memoLines + 1
             local rec = EC.jsonDecode(line)
@@ -183,14 +181,16 @@ local function memoLoad()
         EC.log("buy-order memo file read failed (" .. tostring(readErr) .. "): no new notes until it can be read")
         return
     end
-    if bad > 0 then EC.log("buy-order memo file: " .. bad .. " of " .. memoLines .. " lines were not usable and were skipped") end
+    if bad > 0 then
+        memoUnreadable = true
+        EC.log("buy-order memo file: " .. bad .. " unusable lines; writes and pruning paused")
+    end
 end
 
 -- At start, against the orders the world save holds: a note whose offer is gone (closed, or taken
 -- back by a world rollback while the file kept it) is dropped, an offer from before the notes
 -- moved out hands its note to the file, and the file is rewritten with the live notes only when
 -- it holds anything else. A note left in ModData is stripped once the file holds it.
--- ponytail: truncate-and-rewrite; a rewrite that fails halfway loses notes (text only, no money).
 local function memoSync()
     if memoUnreadable then return end
     local live, kept, moved, strip = {}, {}, {}, {}
@@ -208,14 +208,14 @@ local function memoSync()
         end
     end
     local wrote = (#moved == 0 and #kept == memoLines) or memoWrite(live, false)
-    if not wrote then EC.log("buy-order memo file kept as it was: pruned again at the next start") end
+    if not wrote then EC.log("buy-order memo rewrite unconfirmed; check pending writes") end
     memos = {}
     for _, rec in ipairs(wrote and live or kept) do
         memos[rec.o] = memos[rec.o] or {}
         memos[rec.o][rec.f] = { m = rec.m, at = rec.at }
     end
-    for _, f in ipairs(strip) do f.memo = nil end
     if wrote then
+        for _, f in ipairs(strip) do f.memo = nil end
         for _, f in ipairs(moved) do f.memo = nil end
     end
 end
@@ -1397,5 +1397,5 @@ end
 
 S.Wanted = Wd
 S.onInit(Wd.init)
-Events.OnTickEvenPaused.Add(Wd.onTick)
+S.addTick(Wd.onTick)
 return Wd

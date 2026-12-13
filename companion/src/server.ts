@@ -8,7 +8,7 @@ import crypto from "node:crypto";
 import type { Watermark } from "./bin.ts";
 import type { LedgerPage, Logger } from "./events.ts";
 import type { AccountRecord } from "./accounts.ts";
-import type { Orders } from "./orders.ts";
+import { isOrderIdSyntax, isReservedOrderId, type Orders } from "./orders.ts";
 
 const SKEW_SECONDS = 300;
 // An order is a few hundred bytes. The body is read before the signature can be checked, so an
@@ -147,12 +147,22 @@ export function createServer({ config, store, accounts, watermark, orders, log =
       return;
     }
     if (orders !== undefined && req.method === "GET" && url.pathname.startsWith("/orders/")) {
-      const orderId = decodeURIComponent(url.pathname.slice("/orders/".length));
-      if (!/^[A-Za-z0-9_-]{1,64}$/.test(orderId)) {
+      let orderId: string;
+      try {
+        orderId = decodeURIComponent(url.pathname.slice("/orders/".length));
+      } catch {
+        json(res, 400, { error: "invalid_orderId" });
+        return;
+      }
+      if (!isOrderIdSyntax(orderId)) {
         json(res, 400, { error: "invalid_orderId" });
         return;
       }
       const view = orders.status(orderId);
+      if (isReservedOrderId(orderId) && view.status === "unknown") {
+        json(res, 400, { error: "invalid_orderId" });
+        return;
+      }
       json(res, view.status === "unknown" ? 404 : 200, view);
       return;
     }
@@ -164,7 +174,14 @@ export function createServer({ config, store, accounts, watermark, orders, log =
         json(res, 400, { error: "unknown_cursor" });
         return;
       }
-      json(res, 200, { ...page, durable: store.durable, currentEpoch: store.currentEpoch, loadedSeq: store.loadedSeq, realmId: store.realmId });
+      const events = orders === undefined
+        ? page.events
+        : page.events.map((ev) => {
+          if (ev.type !== "exchange.deposited" && ev.type !== "exchange.failed") return ev;
+          const durable = orders.isOrderEventDurable(ev);
+          return durable === ev.durable ? ev : { ...ev, durable };
+        });
+      json(res, 200, { ...page, events, durable: store.durable, currentEpoch: store.currentEpoch, loadedSeq: store.loadedSeq, realmId: store.realmId });
       return;
     }
     if (req.method === "GET" && url.pathname === "/accounts") {

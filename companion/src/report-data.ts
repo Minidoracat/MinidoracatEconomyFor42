@@ -33,6 +33,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { economyWatermark, parseGlobalModData, type LuaTable, type LuaValue, type ParsedModData, type Watermark } from "./bin.ts";
+import { assertSafeChildPath } from "./config.ts";
 import { errorCode, errorMessage } from "./events.ts";
 
 export type { Watermark } from "./bin.ts";
@@ -116,6 +117,8 @@ export interface ReadReportSourceOptions {
   settleMs: number;
   /** Hard ceiling on ingested records. Reaching it aborts the scan instead of dropping records. */
   maxEvents: number;
+  /** Optional cutover/root guard checked before and after reading sources. */
+  storageGuard?: () => void;
 }
 
 const EVENT_FILE = /^events-(\d{8})\.json$/;                // ECExport.eventsPath
@@ -437,9 +440,18 @@ interface Journal {
   intact: boolean;
 }
 
-function readJournal(economyDir: string, files: { name: string; size: number }[], issues: ReportIssue[]): Journal {
+function readJournal(
+  economyDir: string,
+  files: { name: string; size: number }[],
+  issues: ReportIssue[],
+  guard?: () => void,
+): Journal {
   const file = EPOCHS_FILE;
   const full = path.join(economyDir, EPOCHS_FILE);
+  if (guard !== undefined) {
+    guard();
+    assertSafeChildPath(economyDir, full, "epochs.json");
+  }
   const entries: JournalLine[] = [];
   let intact = true;
   let scan: LineScan;
@@ -676,6 +688,10 @@ function readEvents(options: ReadReportSourceOptions, files: { name: string; siz
   let records = 0;
   for (const file of names) {
     const full = path.join(options.economyDir, file);
+    if (options.storageGuard !== undefined) {
+      options.storageGuard();
+      assertSafeChildPath(options.economyDir, full, file);
+    }
     let scan: LineScan;
     try {
       scan = scanLines(full, (line, lineText, failure) => {
@@ -1024,14 +1040,17 @@ function inRecordOrder(transactions: ReportTransaction[], epochOrder: string[] |
 // ---------------------------------------------------------------- entry point
 
 export async function readReportSource(options: ReadReportSourceOptions): Promise<ReportSource> {
+  options.storageGuard?.();
   const issues: ReportIssue[] = [];
   const files: { name: string; size: number }[] = [];
 
   // The save is read first on purpose: a save landing after this read can only make the verdicts
   // more conservative (pending instead of durable), never the other way round.
   const bin = await readBin(options, files, issues);
-  const journal = readJournal(options.economyDir, files, issues);
+  options.storageGuard?.();
+  const journal = readJournal(options.economyDir, files, issues, options.storageGuard);
   const stream = readEvents(options, files, issues);
+  options.storageGuard?.();
 
   const watermark = bin === null ? null : bin.watermark;
   const realm = watermark?.realmId ?? (stream.realms.size === 1 ? [...stream.realms][0] ?? null : null);

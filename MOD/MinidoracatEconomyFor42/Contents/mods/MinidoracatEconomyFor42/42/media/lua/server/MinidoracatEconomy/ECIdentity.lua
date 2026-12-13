@@ -21,7 +21,7 @@
 --     the default) keeps that login out; its refusal carries the reason one_account. First sight
 --     never binds a name the policy would keep out.
 --
--- Bindings live in Lua/MinidoracatEconomy/identity/bindings.json (one JSON object per line,
+-- Bindings live in MinidoracatEconomy/identity/bindings.json (one JSON object per line,
 -- appended, replayed on start) - never in Global ModData, which any logged-in client can ask for
 -- whole (GlobalModDataRequestPacket.java:15,32). Record kinds, the last line of a name winning:
 --   bind     {name, sid, exact?, src, from?, at}   src NEWGAME | LOGIN | IMPORT | COMPANION | REBIND
@@ -45,7 +45,7 @@
 --       - the administrator's (admin.identity import): whitelist rows the admin client read
 --         (requestUsers -> OnNetworkUsersReceived -> getUsers, isInWhitelist rows only;
 --         NetworkUsersPacket.java:30-56);
---       - the companion's export, Lua/MinidoracatEconomy/identity/whitelist.json (NDJSON: header,
+--       - the companion's export, MinidoracatEconomy/identity/whitelist.json (NDJSON: header,
 --         one {id, u, s} row per whitelist account, trailer), read automatically.
 --     Unbound names are bound exactly, a rounded NEWGAME binding with the same double is upgraded
 --     to exact, differing ones become conflicts (recorded once per name and SteamID, never moved),
@@ -356,16 +356,22 @@ end
 -- be read (getFileReader swallows the IOException and answers nil, LuaManager.java:5949-5960;
 -- cacheFileExists shares its root, :5541-5549) must not read as "nothing bound": Steam mode then
 -- verifies nobody until it can be read, instead of trusting every name.
+local bindingLines = 0
 function Id.load()
     bindings, byText, bySid, doubles, disputes, canon, primaries = {}, {}, {}, {}, {}, {}, {}
-    unreadable, damaged = false, false
+    unreadable, damaged, bindingLines = false, false, 0
     importedAt, importedBy, lastImportAt, lastImportBy = nil, nil, nil, nil
     markerGen, markerCount, markerDigest = nil, nil, nil
     local reader = nil
+    if not EC.Storage.clear(Id.FILE) then
+        unreadable = true
+        EC.log("identity write pending reconciliation")
+        return
+    end
     local opened = pcall(function() reader = getFileReader(Id.FILE, false) end)
     if not opened or reader == nil then
         local ok, exists = pcall(cacheFileExists, Id.FILE)
-        if not ok or exists then
+        if not opened or not ok or exists ~= false then
             unreadable = true
             EC.log("identity file " .. Id.FILE .. " exists but could not be read: in Steam mode nobody is verified until it can be")
         end
@@ -374,7 +380,7 @@ function Id.load()
     local lines, bad = 0, 0
     local readOk, readErr = pcall(function()
         while true do
-            local line = reader:readLine()
+            local line = EC.Storage.line(reader:readLine())
             if line == nil then break end
             lines = lines + 1
             if lines > Id.MAX_LINES then error("more than " .. Id.MAX_LINES .. " lines") end
@@ -382,7 +388,8 @@ function Id.load()
         end
     end)
     pcall(function() reader:close() end)
-    if not readOk then
+    bindingLines = lines
+    if not readOk or lines == 0 then
         unreadable = true
         EC.log("identity file read failed (" .. tostring(readErr) .. "): in Steam mode nobody is verified until it can be read")
         return
@@ -393,29 +400,21 @@ function Id.load()
     if damaged then EC.log("identity file has no usable import marker next to skipped lines: strict mode until an import is accepted") end
 end
 
--- One open, every line, one close (the writer flushes only on close). Records are applied to
--- memory only after this returned true, so memory never holds what the file does not. `auto`
+-- Apply records to memory only after the full append is verified. `auto`
 -- marks a writer that runs on its own (first sight, a policy primary): after a failure it does not
 -- open the file again for Id.WRITE_RETRY_MS - first sight is asked every second per session.
 local function writeLines(recs, auto)
     local ms = EC.now()
     if auto and writeFailedAt ~= nil and ms - writeFailedAt < Id.WRITE_RETRY_MS then return false end
-    local writer = nil
-    local opened = pcall(function() writer = getFileWriter(Id.FILE, true, true) end)
-    if not opened or writer == nil then
+    local lines = {}
+    for i, rec in ipairs(recs) do lines[i] = EC.jsonEncode(rec) end
+    if not EC.Storage.commit(Id.FILE, lines, Id.MAX_LINES, true, bindingLines) then
         writeFailedAt = ms
-        EC.log("identity file " .. Id.FILE .. " could not be opened for writing")
+        if not EC.Storage.clear(Id.FILE) then unreadable = true end
+        EC.log("identity file write unconfirmed")
         return false
     end
-    local written = pcall(function()
-        for _, rec in ipairs(recs) do writer:writeln(EC.jsonEncode(rec)) end
-    end)
-    local closed = pcall(function() writer:close() end)
-    if not (written and closed) then
-        writeFailedAt = ms
-        EC.log("identity file write failed")
-        return false
-    end
+    bindingLines = bindingLines + #lines
     writeFailedAt = nil
     return true
 end
@@ -860,7 +859,7 @@ end
 -- ---------- OnNewGame ----------
 
 function Id.onNewGame(player)
-    if player == nil or unreadable or not Id.steamMode() then return end
+    if not S.modData() or player == nil or unreadable or not Id.steamMode() or not S.storageActive() then return end
     local name, sid = player:getUsername(), Id.sidOf(player)
     if not validName(name) or not validSid(sid) or L.isSystemAccount(name) then return end
     -- the rename evidence: the login this Steam account last made a character for (Id.observe)
@@ -1206,7 +1205,7 @@ local function readLines(st, budget)
     local ok, err = pcall(function()
         local left = budget
         while left == nil or left > 0 do
-            local line = st.reader:readLine()
+            local line = EC.Storage.line(st.reader:readLine())
             if line == nil then
                 if st.ended then status = "ok" else status, detail = "truncated", { code = "no_trailer", rows = #st.rows } end
                 return
@@ -1285,7 +1284,7 @@ function Id.pollExport(ms, startup)
         end
         return
     end
-    local okLine, line = pcall(function() return reader:readLine() end)
+    local okLine, line = pcall(function() return EC.Storage.line(reader:readLine()) end)
     local h = okLine and type(line) == "string" and EC.jsonDecode(line) or nil
     local status, detail
     if not okLine then
@@ -1708,6 +1707,7 @@ local function scan(ms)
 end
 
 function Id.onTick()
+    if not S.modData() then return end
     local ms = EC.now()
     if stream ~= nil then
         Id.continueExport(ms)
@@ -1811,6 +1811,6 @@ if S.Rewards and type(S.Rewards.onNewGame) == "function" then later[#later + 1] 
 for _, fn in ipairs(later) do Events.OnNewGame.Remove(fn) end
 Events.OnNewGame.Add(Id.onNewGame)
 for _, fn in ipairs(later) do Events.OnNewGame.Add(fn) end
-Events.OnTickEvenPaused.Add(Id.onTick)
+S.addTick(Id.onTick)
 
 return Id

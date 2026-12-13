@@ -640,6 +640,6 @@ end
 
 S.Reports = Rp
 S.onInit(Rp.init)
-Events.OnTickEvenPaused.Add(Rp.onTick)
+S.addTick(Rp.onTick)
 
 return Rp

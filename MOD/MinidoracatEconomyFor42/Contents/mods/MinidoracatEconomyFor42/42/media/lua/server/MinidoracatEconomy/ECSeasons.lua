@@ -416,7 +416,7 @@ function Se.start(expectedSeason, requestId, actor, reason, ms)
 end
 
 local function onDeath(character)
-    if not instanceof(character, "IsoPlayer") then return end
+    if not S.modData() or not instanceof(character, "IsoPlayer") or not S.storageActive() then return end
     -- Only the tracked instance gets one final sample, and never after its season's deadline.
     -- It must still be the login it was tracked as (S.login): a name moved to another SteamID
     -- since, or a split-screen seat, closes nothing.
@@ -430,6 +430,7 @@ local function onDeath(character)
 end
 
 function Se.onTick()
+    if not S.modData() then return end
     local ms = EC.now()
     if not finite(ms) then return end
     if ms >= lastCheck and ms - lastCheck < 1000 then return end
@@ -509,6 +510,6 @@ end
 
 S.Seasons = Se
 S.onInit(Se.init)
-Events.OnTickEvenPaused.Add(Se.onTick)
+S.addTick(Se.onTick)
 Events.OnCharacterDeath.Add(onDeath)
 return Se

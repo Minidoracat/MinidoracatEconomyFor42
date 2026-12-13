@@ -17,7 +17,7 @@
 --
 -- IdentityAutoMerge (sandbox, default false) decides whether anything merges. The plan is
 -- computed and published either way, on start and after every accepted import:
--- Lua/MinidoracatEconomy/identity/merge-plan.json (server-private; holds exact SteamIDs) - a
+-- MinidoracatEconomy/identity/merge-plan.json (server-private; holds exact SteamIDs) - a
 -- summary line, then one line per group - admin.identity status.merge (the counts) and the
 -- merge column of the identity page's logins list (ECIdentity Id.loginsPage, via Mg.planGroups).
 -- Merges run in a start-up pass (every ready alias; OnServerStarted fires inside startServer
@@ -361,18 +361,10 @@ function Mg.writePlan()
     local summary = EC.jsonEncode({ type = "merge-plan", v = Mg.VERSION, at = p.at, enabled = Mg.enabled(),
         groups = #p.groups, aliases = p.aliases, merged = p.merged, ready = p.ready, blocked = p.blocked,
         ineligible = p.ineligible, moving = moving })
-    local writer = nil
-    local opened = pcall(function() writer = getFileWriter(Mg.PLAN_FILE, true, false) end)
-    if not opened or writer == nil then
-        EC.log("merge plan " .. Mg.PLAN_FILE .. " could not be opened for writing")
-        return false
-    end
-    local written = pcall(function()
-        writer:writeln(summary)
-        for _, line in ipairs(lines) do writer:writeln(line) end
-    end)
-    local closed = pcall(function() writer:close() end)
-    return written and closed
+    table.insert(lines, 1, summary)
+    if EC.Storage.write(Mg.PLAN_FILE, lines) then return true end
+    EC.log("merge plan write unconfirmed")
+    return false
 end
 
 -- admin.identity status.merge: the counts. The members are listed by the logins page.
@@ -427,6 +419,6 @@ end
 
 S.Merge = Mg
 S.onInit(Mg.init)
-Events.OnTickEvenPaused.Add(Mg.onTick)
+S.addTick(Mg.onTick)
 
 return Mg

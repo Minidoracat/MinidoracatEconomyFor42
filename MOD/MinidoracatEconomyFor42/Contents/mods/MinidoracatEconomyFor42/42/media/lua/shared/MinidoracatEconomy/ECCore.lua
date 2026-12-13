@@ -18,6 +18,16 @@ MinidoracatEconomy = MinidoracatEconomy or {}
 local EC = MinidoracatEconomy
 
 EC.MOD_ID = "MinidoracatEconomyFor42"
+
+-- Only for absolute paths (textures and the administrator's copy buttons).
+function EC.storageBase()
+    local ok, base = pcall(getMyDocumentFolder)
+    if not ok or type(base) ~= "string" or base == "" then return nil end
+    if getModStorage ~= nil then return base .. "/mod_storage/" .. string.lower(EC.MOD_ID) end
+    -- compat-4222: remove the Lua root and keep the mod_storage root above.
+    return base .. "/Lua"
+end
+
 EC.LOG_TAG = "[MinidoracatEconomyFor42]"
 EC.COMMAND_MODULE = "MinidoracatEconomy"      -- sendClientCommand / sendServerCommand module name
 EC.MODDATA_KEY = "MinidoracatEconomy"          -- Global ModData table name
@@ -704,12 +714,20 @@ function EC.jsonDecode(s)
     return value
 end
 
--- File-system safe, collision-free name for a username: [A-Za-z0-9_-] kept, everything else
--- becomes _xHHHH_ (UTF-16 code unit). Usernames may be non-ASCII on the production server.
+-- The old encoding never produces a dot. Reserve that separator for RC4 device names.
 function EC.safeName(name)
-    return (string.gsub(tostring(name), "[^A-Za-z0-9_%-]", function(ch)
+    local encoded = string.gsub(tostring(name), "[^A-Za-z0-9_%-]", function(ch)
         return string.format("_x%04x_", string.byte(ch))
-    end))
+    end)
+    -- compat-4222: drop the engine check only; keep the reserved-name mapping.
+    if getModStorage ~= nil and #encoded <= 4 then
+        local key = string.upper(encoded)
+        if key == "CON" or key == "PRN" or key == "AUX" or key == "NUL"
+            or string.match(key, "^COM[1-9]$") or string.match(key, "^LPT[1-9]$") then
+            return "acct." .. encoded
+        end
+    end
+    return encoded
 end
 
 -- ---------- account classes (shared: admin money view filter + panel labels) ----------

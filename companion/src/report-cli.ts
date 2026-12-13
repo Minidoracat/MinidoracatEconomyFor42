@@ -2,7 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
-import { config, reportConfig } from "./config.ts";
+import {
+  assertStorageReady,
+  containsPath,
+  pathsOverlap,
+  realDestination,
+  resolveConfig,
+  resolveReportConfig,
+} from "./config.ts";
 import { errorCode, errorMessage } from "./events.ts";
 import { readReportSource, isSystemAccount, type ReportStatus } from "./report-data.ts";
 import { buildDailyReport, type DailyReport } from "./report-audit.ts";
@@ -46,20 +53,7 @@ function statusMap(rows: unknown): Map<string, ReportStatus> {
   return result;
 }
 
-// Resolve existing ancestors too, so an output-directory symlink cannot point into game data.
-function realDestination(file: string): string {
-  try { return fs.realpathSync(file); }
-  catch (error) {
-    if (errorCode(error) !== "ENOENT") throw error;
-    const parent = path.dirname(file);
-    if (parent === file) throw error;
-    return path.join(realDestination(parent), path.basename(file));
-  }
-}
-function contains(parent: string, child: string): boolean {
-  const relative = path.relative(parent, child);
-  return relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative));
-}
+// realDestination and containsPath are shared from ./config.ts.
 
 function previousReports(directory: string, timeZone: string, sourceDirectory: string): Map<string, PreviousReport> {
   const reports = new Map<string, PreviousReport>();
@@ -175,14 +169,32 @@ async function main(): Promise<void> {
     console.log("用法：npm run report -- [--date YYYY-MM-DD]\n預設：REPORT_TIME_ZONE 的前一天；設定 REPORT_OUTPUT_DIR 輸出 JSON 與 Markdown。\n唯讀來源，不啟動服務、不呼叫 AI、不修改帳目。退出碼：0 檢查通過；2 有資料限制／對帳線索；1 執行失敗。");
     return;
   }
-  const timeZone = new Intl.DateTimeFormat("en", { timeZone: reportConfig.timeZone }).resolvedOptions().timeZone;
+  const cfg = resolveConfig();
+  const rcfg = resolveReportConfig();
+  assertStorageReady(cfg);
+  const storageGuard = (): void => assertStorageReady(cfg);
+  const timeZone = new Intl.DateTimeFormat("en", { timeZone: rcfg.timeZone }).resolvedOptions().timeZone;
   const date = values.date ?? shiftDate(dateInZone(Date.now(), timeZone), -1);
   const period = reportPeriod(date, timeZone);
   if (period.fromMs > Date.now()) throw new Error("不能對尚未開始的日期產生日報");
-  const directory = realDestination(reportConfig.outputDir);
-  const sourceDirectory = realDestination(path.resolve(config.economyDir));
-  for (const protectedPath of [sourceDirectory, realDestination(path.resolve(path.dirname(config.modDataBin))), realDestination(path.resolve(config.stateDir))]) {
-    if (contains(protectedPath, directory)) throw new Error("REPORT_OUTPUT_DIR 必須位於遊戲來源與 companion-state 目錄之外");
+  const directory = realDestination(rcfg.outputDir);
+  const zomboidReal = realDestination(cfg.zomboidDir);
+  const sourceDirectory = realDestination(path.resolve(cfg.economyDir));
+  const otherRootReal = realDestination(path.resolve(cfg.otherEconomyDir));
+  const modStorageRootReal = path.join(zomboidReal, "mod_storage");
+  if (containsPath(directory, zomboidReal)) {
+    throw new Error("REPORT_OUTPUT_DIR 不可包含 ZOMBOID_DIR");
+  }
+  for (const protectedPath of [
+    sourceDirectory,
+    otherRootReal,
+    modStorageRootReal,
+    realDestination(path.resolve(path.dirname(cfg.modDataBin))),
+    realDestination(path.resolve(cfg.stateDir)),
+  ]) {
+    if (pathsOverlap(protectedPath, directory)) {
+      throw new Error("REPORT_OUTPUT_DIR 必須位於遊戲來源與 companion-state 目錄之外");
+    }
   }
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const lock = path.join(directory, ".report.lock");
@@ -195,7 +207,14 @@ async function main(): Promise<void> {
   try {
     fs.writeFileSync(fd, `${process.pid}\n`);
     const previous = previousReports(directory, timeZone, sourceDirectory);
-    const source = await readReportSource({ economyDir: sourceDirectory, modDataBin: config.modDataBin, modDataTag: config.modDataTag, settleMs: config.pollMs, maxEvents: config.maxEventsInMemory });
+    const source = await readReportSource({
+      economyDir: sourceDirectory,
+      modDataBin: cfg.modDataBin,
+      modDataTag: cfg.modDataTag,
+      settleMs: cfg.pollMs,
+      maxEvents: cfg.maxEventsInMemory,
+      storageGuard,
+    });
     for (const old of previous.values()) {
       if (old.realmId !== null && old.realmId !== source.realmId) {
         throw new Error(source.realmId === null
@@ -227,6 +246,7 @@ async function main(): Promise<void> {
     }
     selected.rechecks = [...corrections.values()];
     // The selected report is inserted first: persist corrections before retiring old pending rows.
+    storageGuard();
     for (const [day, report] of reports) {
       const mdFile = path.join(directory, `${day}.md`);
       const text = markdown(report);

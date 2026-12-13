@@ -188,5 +188,5 @@ end
 
 S.Radio = Rd
 S.onInit(Rd.init)
-Events.OnTickEvenPaused.Add(Rd.onTick)
+S.addTick(Rd.onTick)
 return Rd

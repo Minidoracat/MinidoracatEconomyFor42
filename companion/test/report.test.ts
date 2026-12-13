@@ -122,7 +122,7 @@ test("report CLI: native .env, read-only inputs, late confirmation and timezone 
     fs.writeFileSync(path.join(f.economyDir, "companion-state", "checkpoint.json"), "DO NOT TOUCH");
     fs.writeFileSync(path.join(f.root, ".env"), `ZOMBOID_DIR=${f.zomboid.replaceAll("\\", "/")}\nSERVER_NAME=servertest\nREPORT_TIME_ZONE=UTC\nREPORT_OUTPUT_DIR=./reports\nPOLL_MS=1\n`);
     const env = { ...process.env };
-    for (const key of ["ZOMBOID_DIR", "SERVER_NAME", "REPORT_TIME_ZONE", "REPORT_OUTPUT_DIR", "POLL_MS", "COMPANION_STATE_DIR"]) delete env[key];
+    for (const key of ["ZOMBOID_DIR", "SERVER_NAME", "ECONOMY_DIR", "REPORT_TIME_ZONE", "REPORT_OUTPUT_DIR", "POLL_MS", "COMPANION_STATE_DIR"]) delete env[key];
     const run = (date: string, extra: NodeJS.ProcessEnv = {}) => spawnSync(process.execPath, ["--env-file=.env", cli, "--date", date], { cwd: f.root, env: { ...env, ...extra }, encoding: "utf8", timeout: 20000 });
     const first = run(day);
     assert.equal(first.status, 2, first.stderr);

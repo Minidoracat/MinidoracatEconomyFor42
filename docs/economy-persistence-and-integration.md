@@ -6,6 +6,13 @@
 - 反編譯快照：`42.20.4-20260826`（所有 `*.java:行號` 皆指此快照）
 - 相關文件：`docs/economy-system-analysis.md`（主分析）、`docs/economy-design-proposals.md`（設計方案比較）
 
+> **現況指引（Build 42.23+ 與現行實作，2026-12 補充）**：
+> 以下正文保留 2026-09-02 針對 Build 42.20.4（反編譯快照 `42.20.4-20260826`）的歷史引擎查證與初期架構紀錄，行號與早期術語不覆寫。現行行為請以本段與 [`../README.md`](../README.md) 為準：
+> - **新舊版本儲存根目錄**：Build 42.22.2 及以前為 `{cachedir}/Lua/MinidoracatEconomy/`；Build 42.23+（RC4 起）引擎依小寫 Mod ID 分流，MOD 改寫至 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/`（管理台「系統」頁顯示實際生效根目錄）。雙端不自動搬檔或刪檔，啟動前確認反向根與切換記號 `{cachedir}/MinidoracatEconomy.switch` 皆不存在；完整離線切換、確認清單與回滾見 [`../README.md`](../README.md)「資料目錄、檔案保全與 42.23 儲存路徑切換」。
+> - **companion 設定與 state 分離**：Build 42.23+ 須明確指定 `ECONOMY_DIR` 為新根絕對路徑、`COMPANION_STATE_DIR` 為經濟資料根目錄之外的獨立私有目錄（保留既有 checkpoint、`orders.json`、hash 與身分匯出世代），日報切換時另開 `REPORT_OUTPUT_DIR` 並保留舊報表處理 pending。
+> - **目前出站檔為 `events-YYYYMMDD.json`（非舊 `outbox/` 設計）**：實際實作中所有出站事件檔直接位於經濟資料根目錄下（`events-YYYYMMDD.json`，內容為 NDJSON），沒有獨立的 `outbox/` 目錄；正文與架構圖中的「outbox」一詞僅沿用初期草案稱呼，實指 `events-YYYYMMDD.json`。
+> - **檔案保護與訂單安全**：`epochs.json`、`identity/bindings.json`、`catalog.json`、`whitelist.json`、`wanted-memos.json` 與 `entitlements-journal.json` 寫入中斷，遇非空 `.pending.json` 先核對原始行或追加位元組邊界，不能當成完整備份直接覆蓋。權益和留言結清後可為空檔。失敗存入訂單也要等存檔確認。切換前跑 `--check-storage-names`；RC4 保留名帳號目錄加 `acct.`，訂單不得改號重送。操作見 [README](../README.md)，外部對接見 [存入訂單 API](deposit-orders-api.md)。
+
 ## 1. 結論
 
 | 問題 | 結論 |
@@ -185,6 +192,8 @@ companion **不主動觸發存檔**：`ServerMap.checkClientPause`（`:365-371`�
 7. Discord 存入去重分層：第一道是 Watchcord 的 PostgreSQL——訂單只在 `pending` 時 `POST`，記錄 `fulfilled`／`failed` 後永不重送；第二道是 Lua tombstone `exchange.tombstones[orderId] = { creditSeq, hash }`，覆蓋「已入帳但 Watchcord 尚未看到 durable」的窗口與 companion 重啟後的 inbox 重掃。companion 在 `deposited` 事件 durable 後刪 inbox 檔並寫 `inbox/settle-<batch>.json` 列出可 compact 的 `orderId`；Lua 移除 tombstone 時把 `sha256(orderId)` 前 16 字元放進 bounded 的「已結清環」（例如最近 4096 筆）作第三道，並回一筆 `exchange.settled` 事件。tombstone 數量達 hard cap 時 Lua 拒收新訂單（fail closed），但仍接受 settle 與既有義務的收尾。已結清環被擠出後若舊訂單再次到達，只可能來自 Watchcord PG 被還原到結清之前，屬第 6 點的災難復原，需人工對帳。
 
 ### 4.3 檔案格式
+
+> 現況備註：下列路徑的 `{cachedir}/Lua/MinidoracatEconomy/` 為 42.22.2 以前的舊根；Build 42.23+ 對應經濟資料根目錄為 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/`。現行出站事件直接寫在根目錄下的 `events-YYYYMMDD.json`，沒有獨立的 `outbox/` 子目錄。
 
 - 事件檔：`{cachedir}/Lua/MinidoracatEconomy/events-YYYYMMDD.json`（副檔名必須是 `.json`，內容為 NDJSON：每行一個 JSON 物件，UTF-8；**行尾是 `LuaFileWriter.writeln` 的 `System.lineSeparator()`——Linux `\n`、Windows `\r\n`（`LuaManager.java:12762-12765`，A1 實測），companion 與 Lua 讀取端都要容忍兩者**）；Lua 端自寫最小 JSON encoder（只需 string／number／boolean／table，字串逸出 `"\\/\b\f\n\r\t` 與控制字元）。所有 ID 以字串輸出，金額以整數輸出。companion 只消費以 `\n` 結尾的完整行，最後一行未完整時等待下一輪。
 - inbox：`{cachedir}/Lua/MinidoracatEconomy/inbox/<orderId>.json`，**單一寫者是 companion**；Lua 只讀不寫（Lua 可用 `getFileWriter(name, true, false)` 截斷覆寫檔案，但沒有刪檔／rename API；設計上仍不讓 Lua 動 inbox，避免雙寫者）。companion 先寫 `<orderId>.json.tmp` 再 rename 成 `.json`，Lua 只列舉 `.json`；Lua 處理結果只透過 outbox 的 `exchange.deposited`／`exchange.failed`／`exchange.settled` 事件回報，companion 看到對應事件 durable 後刪除 inbox 檔。Lua 每輪只列舉有上限數量的檔案，並以 tombstone 略過已處理的 `orderId`。

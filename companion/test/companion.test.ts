@@ -51,7 +51,7 @@ test("events: tail with CRLF, checkpoint, day rotation, rolled_back and durable 
   const e1 = "1000";
   writeLines(dir, "events-20260906.json", [
     JSON.stringify({ type: "file.header", epoch: e1, realmId: "r", startedSeq: 0 }),
-    JSON.stringify({ type: "server.started", epoch: e1, seq: 0, loadedSeq: 0, realmId: "r", ts: 1 }),
+    JSON.stringify({ type: "server.started", epoch: e1, seq: 0, loadedSeq: 0, startIndex: 1, realmId: "r", ts: 1 }),
     JSON.stringify({ type: "tx.committed", epoch: e1, seq: 1, txId: `${e1}:1`, ts: 2 }),
     JSON.stringify({ type: "tx.committed", epoch: e1, seq: 2, txId: `${e1}:2`, ts: 3 }),
     JSON.stringify({ type: "tx.committed", epoch: e1, seq: 3, txId: `${e1}:3`, ts: 4 }),
@@ -79,7 +79,7 @@ test("events: tail with CRLF, checkpoint, day rotation, rolled_back and durable 
   const e2 = "2000";
   writeLines(dir, "events-20260907.json", [
     JSON.stringify({ type: "file.header", epoch: e2, realmId: "r", startedSeq: 2 }),
-    JSON.stringify({ type: "server.started", epoch: e2, seq: 2, loadedSeq: 2, realmId: "r", ts: 5 }),
+    JSON.stringify({ type: "server.started", epoch: e2, seq: 2, loadedSeq: 2, startIndex: 2, realmId: "r", ts: 5 }),
     JSON.stringify({ type: "tx.committed", epoch: e2, seq: 3, txId: `${e2}:3`, ts: 6 }),
   ], "\n");
   assert.equal(store.poll(), 3);
@@ -89,13 +89,16 @@ test("events: tail with CRLF, checkpoint, day rotation, rolled_back and durable 
   assert.ok(seq3old);
   assert.equal(seq3old.rolledBack, true);
   assert.equal(seq3old.durable, false);
-  assert.equal(page.events.find((ev) => ev.txId === `${e1}:2`)?.durable, true, "superseded epoch, not rolled back -> durable");
+  assert.equal(page.events.find((ev) => ev.txId === `${e1}:2`)?.durable, true, "contiguous startIndex proves prior epoch durable");
   const seq3new = page.events.find((ev) => ev.txId === `${e2}:3`);
   assert.ok(seq3new);
   assert.equal(seq3new.rolledBack, false);
   assert.equal(seq3new.durable, false, "new epoch: not durable until the next .bin watermark");
   store.setDurable({ epoch: e2, seq: 3, realmId: "r" });
-  assert.equal(store.ledger("", 10)?.events.find((ev) => ev.txId === `${e2}:3`)?.durable, true);
+  const afterE2 = store.ledger("", 10);
+  assert.equal(afterE2?.events.find((ev) => ev.txId === `${e2}:3`)?.durable, true);
+  assert.equal(afterE2?.events.find((ev) => ev.txId === `${e1}:2`)?.durable, true, "contiguous startIndex still proves e1:2 after watermark advances to e2");
+  assert.equal(afterE2?.events.find((ev) => ev.txId === `${e1}:3`)?.durable, false);
 
   // Cursor paging by arrival index and by (epoch, seq) of an event.
   const p1 = store.ledger("", 2);

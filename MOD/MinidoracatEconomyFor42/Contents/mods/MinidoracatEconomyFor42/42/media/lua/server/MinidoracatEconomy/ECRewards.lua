@@ -797,7 +797,7 @@ end
 -- season happens here - OnNewGame also fires for an orphan instance that never joined the online
 -- list (see ECSeasons), so it proves nothing about a life starting and must not reset anything.
 function R.onNewGame(player)
-    if not md then return end
+    if not md or not S.storageActive() then return end
     local ok, err = pcall(R.observe, player, EC.now())
     if not ok then EC.log("reward session restart failed: " .. tostring(err)) end
 end
@@ -847,7 +847,7 @@ end
 
 S.Rewards = R
 S.onInit(R.init)
-Events.OnTickEvenPaused.Add(R.onTick)
+S.addTick(R.onTick)
 Events.OnNewGame.Add(R.onNewGame)
 
 return R

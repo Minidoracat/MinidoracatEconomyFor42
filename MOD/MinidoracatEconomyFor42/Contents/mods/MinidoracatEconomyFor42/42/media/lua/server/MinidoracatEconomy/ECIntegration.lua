@@ -213,6 +213,7 @@ end
 -- G.ENTITLEMENT_METHODS) or nil, error.
 -- Re-registering the same modId replaces the spec (mods are reloaded with the server).
 function G.registerSource(spec)
+    if not S.storageActive() then return nil, "not_ready" end
     if type(spec) ~= "table" or not validModId(spec.modId) then return nil, "invalid_args" end
     if type(spec.currencies) ~= "table" or #spec.currencies == 0 then return nil, "invalid_args" end
     if type(spec.reasonCodes) ~= "table" or #spec.reasonCodes == 0 then return nil, "invalid_args" end
@@ -274,7 +275,9 @@ function G.registerSource(spec)
     for _, name in ipairs(G.ENTITLEMENT_METHODS) do
         handle[name] = function(...)
             local Ent = EC.Entitlements
-            if type(Ent) ~= "table" or type(Ent[name]) ~= "function" then return { ok = false, error = "not_ready" } end
+            if not S.storageActive() or type(Ent) ~= "table" or type(Ent[name]) ~= "function" then
+                return { ok = false, error = "not_ready" }
+            end
             return Ent[name](modId, ...)
         end
     end
@@ -313,7 +316,7 @@ end
 -- source switch, reason codes, currencies, burn cap and every ledger check are the same code.
 local function post(req, internal)
     if type(req) ~= "table" then return { ok = false, error = "invalid_args" } end
-    if not md then return { ok = false, error = "not_ready" } end
+    if not md or not S.storageActive() then return { ok = false, error = "not_ready" } end
     local modId = req.modId
     local source = validModId(modId) and registry[modId] or nil
     if not source then return reject(nil, "unknown_source", req) end
@@ -435,7 +438,7 @@ end
 -- one operation of that source whatever it was. -> { ok, txId, fee, duplicate } | { ok=false, error }
 function G.transfer(from, to, currency, amount, opts)
     if type(opts) ~= "table" then return { ok = false, error = "invalid_args" } end
-    if not md then return { ok = false, error = "not_ready" } end
+    if not md or not S.storageActive() then return { ok = false, error = "not_ready" } end
     local modId = opts.modId
     local source = validModId(modId) and registry[modId] or nil
     if not source then return reject(nil, "unknown_source", opts) end
@@ -590,7 +593,7 @@ end
 -- login answers its account. Never raises; outside the tick budget, not audited.
 function G.principalOf(player)
     local Id = S.Identity
-    if not md or player == nil or Id == nil then return nil end
+    if not S.AUTHORITY or not md or player == nil or Id == nil then return nil end
     local ok, account = pcall(function()
         local who = Id.principalOf(player)
         if who ~= nil and S.isPhantom and S.isPhantom(player) then return nil end
@@ -609,7 +612,7 @@ end
 
 S.Integration = G
 S.onInit(G.init)
-Events.OnTickEvenPaused.Add(G.onTick)
+S.addTick(G.onTick)
 
 -- The public facade (spec 21.1). Server only: the client half lives in ECClient.lua.
 EC.v1 = {

@@ -326,13 +326,13 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3801482125
 [*] [b]在哪裡[/b]：市場與商店 → 求購單；可搜尋物品或買家，看每張單的付款方式與保留款。
 [*] [b]強制取消[/b]：要填原因並留稽核紀錄，保留款與物品照常退回，買方會收到通知。
 [*] [b]退款失敗[/b]：該求購單會停止交貨、伺服器每分鐘重試，並在「總覽」的「需要處理」提醒。
-[*] [b]還價留言[/b]：不放在世界存檔裡，只存在伺服器資料夾的 wanted-memos.json，備份伺服器資料夾時會一起備份。
+[*] [b]還價留言[/b]：不放在世界存檔裡，只存在伺服器經濟資料根目錄的 wanted-memos.json（實際根目錄見「系統」頁的「根目錄」；所有留言清除後為 0 位元組空檔屬正常），備份伺服器資料夾時會一起備份。
 [/list]
 === ⚙️ 商店商品
 {{img:09-admin-shop-editor-zh.jpg}}
 [h3]商店目錄與上架白名單[/h3]
 [list]
-[*] [b]檔案[/b]：商店商品目錄（catalog.json）與上架白名單（whitelist.json）放在伺服器資料夾；管理台的改動會寫回檔案並推送給在線玩家。
+[*] [b]檔案[/b]：商店商品目錄（catalog.json）與上架白名單（whitelist.json）放在伺服器經濟資料根目錄（實際位置見「系統」頁的「根目錄」）；管理台的改動會寫回檔案並推送給在線玩家。
 [*] [b]手動改檔後[/b]：存檔後約半分鐘內伺服器會自己套用，不用重啟；要立刻生效就在對應頁面按「重新載入」。檔案有錯時沿用原本的設定，原因顯示在該頁。
 [*] [b]互不連動[/b]：新增商店商品不會放寬玩家市場的上架規則。
 [*] [b]拖曳與右鍵[/b]：把物品從背包拖到管理台的「商店」頁會建立新商品，拖到「上架白名單」頁會選好這項物品；物品右鍵「經濟系統」也有「新增為商店商品」「加入白名單規則」。
@@ -507,7 +507,7 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3801482125
 [list]
 [*] [b]只看檔案時間[/b]：確認只看世界存檔檔案的寫入時間，不讀內容。伺服器開著時，不要從外部覆蓋或還原世界存檔，不要讓兩個伺服器程序用同一個存檔目錄（偵測到會停用到重啟），存檔請放本機磁碟，關服用 quit。
 [*] [b]最壞情況[/b]：在這些情況之後又當機，那段時間轉出的物品可能要管理員照恢復紀錄補回。
-[*] [b]以前用過 companion[/b]：它的確認檔（Lua/MinidoracatEconomy/durable.json）還在、但這次開服沒被接受過時，要看到 2 次世界存檔且滿 10 分鐘，才改用世界存檔時間；不再使用 companion 的伺服器，刪掉這個檔可以省掉這段等待。改用之後，管理台總覽會提醒「companion 的確認檔沒有更新」，因為信件交付的確認與其他 MOD 的付費名額仍在等它。
+[*] [b]以前用過 companion[/b]：它的確認檔（經濟資料根目錄下的 durable.json；實際位置見「系統」頁的「根目錄」）還在、但這次開服沒被接受過時，要看到 2 次世界存檔且滿 10 分鐘，才改用世界存檔時間；不再使用 companion 的伺服器，刪掉這個檔可以省掉這段等待。改用之後，管理台總覽會提醒「companion 的確認檔沒有更新」，因為信件交付的確認與其他 MOD 的付費名額仍在等它。
 [/list]
 [h3]companion[/h3]
 [list]
@@ -524,6 +524,9 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3801482125
 [list]
 [*] ZOMBOID_DIR：與遊戲伺服器相同的資料目錄（留空＝目前使用者的 Zomboid 目錄）
 [*] SERVER_NAME：必須和伺服器名稱相同，身分匯出會核對
+[*] ECONOMY_DIR：42.22 留空預設走 Lua/MinidoracatEconomy；42.23+ 必設為 mod_storage/minidoracateconomyfor42/MinidoracatEconomy 的絕對路徑
+[*] COMPANION_STATE_DIR：獨立於經濟資料根目錄外的私有目錄（切換 42.23 時完整保留舊 state）
+[*] REPORT_OUTPUT_DIR：日報輸出目錄；切換 42.23 時請另開目錄並保留舊報表處理 pending
 [/list]
 [*] 在 companion 資料夾執行 npm install，再用 npm start 常駐執行。
 [*] 回到「經濟管理台」，在「系統」確認存檔確認狀態、在「身分」確認白名單匯出已接受。
@@ -533,6 +536,12 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3801482125
 [*] [b]產生[/b]：npm run report 產生前一天的金流日報（npm run report -- --date 2026-09-13 指定日期），按需手動執行或用主機排程。
 [*] [b]不改帳[/b]：它不呼叫 AI、不改動帳目。
 [*] [b]存取權限[/b]：報告含玩家帳號與管理操作原因，請限制檔案存取權限。
+[/list]
+[h3]42.23 儲存路徑切換[/h3]
+[list]
+[*] [b]新舊根目錄[/b]：42.22 在 Lua/MinidoracatEconomy；42.23+ 改在 mod_storage/minidoracateconomyfor42/MinidoracatEconomy（實際路徑見「系統」頁「根目錄」）。沒有自動搬遷命令。
+[*] [b]離線切換[/b]：先阻擋自動重啟、停外部收單並關雙端，建立 MinidoracatEconomy.switch；同切點冷備份並算雜湊、外移並保留私有 state、將舊樹同卷 rename 至不存在的新根、更新 .env；全部驗完才清 .switch 並重啟。
+[*] [b]防呆與回滾[/b]：兩根並存、狀態不明或 .switch 存在時雙端拒啟；回滾嚴禁直刪新樹，覆寫中斷留下非空 .pending.json（例 catalog.json.pending.json）須先核對。完整步驟、確認清單與回滾見 GitHub README.md。
 [/list]
 === ⚙️ 外部積分存入
 [list]
