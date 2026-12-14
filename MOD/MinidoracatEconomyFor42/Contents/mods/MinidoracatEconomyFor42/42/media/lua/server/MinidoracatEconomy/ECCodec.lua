@@ -86,6 +86,7 @@ Codec.RECIPES_MAX = 16
 Codec.PRESETS_MAX = 16
 -- parts that travel inside a weapon's snapshot (carriedParts; a skateboard fits 3)
 Codec.PARTS_MAX = 16
+Codec.PART_LINK = "MinidoracatEconomyPart"
 Codec.FILE_LINES_MAX = 5000
 Codec.FIELDS = { "categories", "types", "excludeTypes" }
 Codec.DEFAULT = {
@@ -428,7 +429,7 @@ local function copyModData(md, depth, leaves, keyMax)
     for k, v in pairs(md) do
         local kt = type(k)
         if keyMax and kt == "string" and #k > keyMax then return nil end
-        if (kt == "string" or kt == "number") and not (depth == 0 and k == EC.PLAYER_MODDATA_KEY) then
+        if (kt == "string" or kt == "number") and not (depth == 0 and (k == EC.PLAYER_MODDATA_KEY or k == Codec.PART_LINK)) then
             local t = type(v)
             if t == "number" or t == "boolean" or t == "string" then
                 if t == "string" and #v > Codec.MODDATA_STRING_MAX then return nil end

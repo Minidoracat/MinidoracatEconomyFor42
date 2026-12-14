@@ -191,6 +191,7 @@ A server option; it only appears once the server allows it.
 {{img:10-mailbox-en.jpg}}
 [list]
 [*] [b]What arrives[/b]: purchases, wins, cancellations and returns; claim one by one or with "Claim all".
+[*] [b]Returns after a rollback[/b]: the server keeps a record of items returned by the server or an admin until you claim them. Collect them from your mailbox as usual.
 [*] [b]Bag too full[/b]: the pieces that fit are handed over and the rest waits in the letter until you make room; the message gives each piece's weight and how much room you need.
 [*] [b]Heavy items[/b]: skip the bag: one per claim, straight into both hands. If your hands already hold a heavy item, the letter waits until you put it down.
 [*] [b]Death[/b]: unclaimed items survive your character's death.
@@ -545,6 +546,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [list]
 [*] [b]Pending, not guessed[/b]: with incomplete source or save evidence the system keeps a pending entry rather than reissuing or deleting.
 [*] [b]Server-wide overview[/b]: Admin - Reconciliation can recheck the whole server and resolve one by one or in batches (Ctrl/Shift); each needs a reason and is re-verified. Read-only roles can only view.
+[*] [b]Skateboards with replacement parts[/b]: if a rollback undoes both a trade and a claim, the server takes back only the board and original parts it can verify. Players keep their own replacement parts in their inventory. If an older board lacks delivery records or parts cannot be removed safely, the board stays intact pending review in Reconciliation. Include the server’s Economy data folder in your backups.
 [*] [b]Never clear by hand[/b]: check companion, world saves and the save confirmation status on the System page first.
 [*] [b]Vouch for source[/b]: when a mailbox item's claim is too old for the server to judge, listing it is refused and a record appears here. Once you have confirmed the purchase or return was real, Vouch for source lets the item trade. It only marks the source as confirmed and creates no item or money; it is unavailable while the listing, auction or buy order it came from still holds it.
 [/list]

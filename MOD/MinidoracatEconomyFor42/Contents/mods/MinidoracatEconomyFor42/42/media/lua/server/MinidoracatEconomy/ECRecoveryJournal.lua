@@ -939,6 +939,11 @@ end
 -- missing file is complete (nothing was written); a file that exists but cannot be opened, a
 -- read that throws, or a row that cannot be decoded with more rows after it is not. An
 -- undecodable last row is the line being written when the process died - the known tail loss.
+local function checkedLine(...)
+    if select("#", ...) ~= 1 then error("incomplete recovery file read") end
+    return (...)
+end
+
 function J.eachLedgerRow(epoch, fn, loadedSeq)
     local path = J.ledgerPath(epoch)
     local reader = nil
@@ -952,7 +957,7 @@ function J.eachLedgerRow(epoch, fn, loadedSeq)
     local torn = false
     local ok, err = pcall(function()
         while true do
-            local line = reader:readLine()
+            local line = checkedLine(reader:readLine())
             if line == nil then return end
             if torn then error("an undecodable row before the end of the file") end
             local s = floor and tonumber(string.match(line, '[{,]"s":(%-?%d+)[,}]')) or nil
@@ -968,7 +973,7 @@ function J.eachLedgerRow(epoch, fn, loadedSeq)
         EC.log("recovery ledger " .. tostring(epoch) .. " read stopped: " .. tostring(err))
         return false, "read_failed"
     end
-    return true
+    return true, nil, torn
 end
 
 S.RecoveryJournal = J
