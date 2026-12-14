@@ -245,8 +245,8 @@ end
 -- MapObjects.OnLoadWithSprite, a sprite-keyed lookup the engine makes for every object it loads
 -- (IsoChunk.java:3829, MapObjects.java:184-218): no Lua runs for any other square. Vanilla
 -- replaces a campfire's object on load the same way (MOCampfire.lua:49-62). Fire skips the
--- tiles through their tiledef (firerequirement 900000, the value vanilla gives boulders;
--- IsoGridSquare.java:6296); a non-manager's sledgehammer is refused in ECAtmProtection.
+-- tiles through their tiledef (fireRequirement 900000, the value vanilla gives boulders;
+-- IsoGridSquare.java:6277); a non-manager's sledgehammer is refused in ECAtmProtection.
 local function plainTerminal(obj)
     if not instanceof(obj, "IsoThumpable") then return end
     local sprite = obj:getSprite()

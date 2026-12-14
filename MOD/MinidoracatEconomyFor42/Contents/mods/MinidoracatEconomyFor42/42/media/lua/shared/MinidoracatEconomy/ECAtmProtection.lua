@@ -7,7 +7,7 @@
 -- pickUpMoveableInternal, which refuses here. They have no attached flags or SpriteGrid either:
 -- removing a wall does not remove them. The own tiles take no damage at all (ECTerminal keeps
 -- them plain IsoObjects, which zombies, melee and animals cannot hit) and fire skips them
--- (tiledef firerequirement); for consoles and map ATMs, fire, explosions and other mods' world
+-- (tiledef fireRequirement); for consoles and map ATMs, fire, explosions and other mods' world
 -- edits are outside this guard.
 require "MinidoracatEconomy/ECCore"
 require "TimedActions/ISDestroyStuffAction"
