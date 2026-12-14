@@ -525,7 +525,7 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3801482125
 [list]
 [*] ZOMBOID_DIR：與遊戲伺服器相同的資料目錄（留空＝目前使用者的 Zomboid 目錄）
 [*] SERVER_NAME：必須和伺服器名稱相同，身分匯出會核對
-[*] ECONOMY_DIR：42.22 留空預設走 Lua/MinidoracatEconomy；42.23+ 必設為 mod_storage/minidoracateconomyfor42/MinidoracatEconomy 的絕對路徑
+[*] ECONOMY_DIR：留空即 mod_storage/minidoracateconomyfor42/MinidoracatEconomy；填寫時只能是這個絕對路徑
 [*] COMPANION_STATE_DIR：獨立於經濟資料根目錄外的私有目錄（切換 42.23 時完整保留舊 state）
 [*] REPORT_OUTPUT_DIR：日報輸出目錄；切換 42.23 時請另開目錄並保留舊報表處理 pending
 [/list]
@@ -540,9 +540,9 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3801482125
 [/list]
 [h3]42.23 儲存路徑切換[/h3]
 [list]
-[*] [b]新舊根目錄[/b]：42.22 在 Lua/MinidoracatEconomy；42.23+ 改在 mod_storage/minidoracateconomyfor42/MinidoracatEconomy（實際路徑見「系統」頁「根目錄」）。沒有自動搬遷命令。
+[*] [b]新舊根目錄[/b]：本版需要 42.23.0，資料在 mod_storage/minidoracateconomyfor42/MinidoracatEconomy（實際路徑見「系統」頁「根目錄」）；42.22 的舊目錄 Lua/MinidoracatEconomy 要離線搬過來。沒有自動搬遷命令。
 [*] [b]離線切換[/b]：先阻擋自動重啟、停外部收單並關雙端，建立 MinidoracatEconomy.switch；同切點冷備份並算雜湊、外移並保留私有 state、將舊樹同卷 rename 至不存在的新根、更新 .env；全部驗完才清 .switch 並重啟。
-[*] [b]防呆與回滾[/b]：兩根並存、狀態不明或 .switch 存在時雙端拒啟；回滾嚴禁直刪新樹，覆寫中斷留下非空 .pending.json（例 catalog.json.pending.json）須先核對。完整步驟、確認清單與回滾見 GitHub README.md。
+[*] [b]防呆與回滾[/b]：舊目錄還在、狀態不明或 .switch 存在時雙端拒啟；回滾嚴禁直刪新樹，覆寫中斷留下非空 .pending.json（例 catalog.json.pending.json）須先核對。完整步驟、確認清單與回滾見 GitHub README.md。
 [/list]
 === ⚙️ 外部積分存入
 [list]

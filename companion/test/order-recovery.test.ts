@@ -849,12 +849,12 @@ test("sweep inbox verification: refuses to delete lingering/unverified files wit
   }
 });
 
-test("legacy 42.22.2 inbox root remains fully operational", () => {
-  const root = tmpdir("eco-legacy-root-");
+test("default mod_storage inbox root settles an order end to end", () => {
+  const root = tmpdir("eco-default-root-");
   try {
     const zomboid = path.join(root, "Zomboid");
-    const cfg = resolveConfig({ ZOMBOID_DIR: zomboid });
-    assert.equal(cfg.storageMode, "legacy");
+    const cfg = resolveConfig({ ZOMBOID_DIR: zomboid, COMPANION_STATE_DIR: path.join(root, "state") });
+    assert.equal(cfg.economyDir, path.join(zomboid, "mod_storage", "minidoracateconomyfor42", "MinidoracatEconomy"));
     const guard = createStorageGuard(cfg);
     const { log } = makeLogger();
 

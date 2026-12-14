@@ -201,7 +201,7 @@ local function plan(login, scan, row, player)
         or not rolled(p.mail) or not rolled(p.root) or unique(scan, p.boardId) ~= row
         or R.removalBlock(row, nil) or transferred(board) then return end
     local version = string.match(getCore():getVersion(), "^%S+")
-    if version ~= "42.22.2" and version ~= "42.23.0-RC4" then return end
+    if version ~= "42.23.0" then return end
     local candidates = links(scan)[p.unit]
     if not candidates or EC.countKeys(candidates) ~= #p.parts then return end
     local originals, moves, weight, coveredBy = {}, {}, 0, nil

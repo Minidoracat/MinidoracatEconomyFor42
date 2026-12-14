@@ -23,9 +23,7 @@ EC.MOD_ID = "MinidoracatEconomyFor42"
 function EC.storageBase()
     local ok, base = pcall(getMyDocumentFolder)
     if not ok or type(base) ~= "string" or base == "" then return nil end
-    if getModStorage ~= nil then return base .. "/mod_storage/" .. string.lower(EC.MOD_ID) end
-    -- compat-4222: remove the Lua root and keep the mod_storage root above.
-    return base .. "/Lua"
+    return base .. "/mod_storage/" .. string.lower(EC.MOD_ID)
 end
 
 EC.LOG_TAG = "[MinidoracatEconomyFor42]"
@@ -714,13 +712,12 @@ function EC.jsonDecode(s)
     return value
 end
 
--- The old encoding never produces a dot. Reserve that separator for RC4 device names.
+-- The old encoding never produces a dot. Reserve that separator for Windows device names.
 function EC.safeName(name)
     local encoded = string.gsub(tostring(name), "[^A-Za-z0-9_%-]", function(ch)
         return string.format("_x%04x_", string.byte(ch))
     end)
-    -- compat-4222: drop the engine check only; keep the reserved-name mapping.
-    if getModStorage ~= nil and #encoded <= 4 then
+    if #encoded <= 4 then
         local key = string.upper(encoded)
         if key == "CON" or key == "PRN" or key == "AUX" or key == "NUL"
             or string.match(key, "^COM[1-9]$") or string.match(key, "^LPT[1-9]$") then

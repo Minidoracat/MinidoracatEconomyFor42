@@ -108,7 +108,7 @@ function writeBin(
 // 1. config.ts shared storage contract + guard enforcement across all modules
 // ============================================================================
 
-test("config: legacy defaults vs RC4 strict root and independent stateDir contract", () => {
+test("config: mod_storage root only, legacy root refused, independent stateDir required", () => {
   const root = tmpdir("eco-cfg-");
   try {
     const zomboid = path.join(root, "Zomboid");
@@ -116,29 +116,23 @@ test("config: legacy defaults vs RC4 strict root and independent stateDir contra
     const rc4Dir = path.join(zomboid, "mod_storage", MOD_STORAGE_ID, "MinidoracatEconomy");
     const extState = path.join(root, "companion-state");
 
-    // Legacy default (unset ECONOMY_DIR and unset COMPANION_STATE_DIR)
-    const legacy = resolveConfig({ ZOMBOID_DIR: zomboid });
-    assert.equal(legacy.storageMode, "legacy");
-    assert.equal(legacy.economyDir, legacyDir);
-    assert.equal(legacy.otherEconomyDir, rc4Dir);
-    assert.equal(legacy.stateDir, path.join(legacyDir, "companion-state"));
-    assert.equal(legacy.stateDirDefaulted, true);
+    // Unset ECONOMY_DIR defaults to the mod_storage root; the old Lua root is never a source
+    const dflt = resolveConfig({ ZOMBOID_DIR: zomboid, COMPANION_STATE_DIR: extState });
+    assert.equal(dflt.economyDir, rc4Dir);
+    assert.equal(dflt.otherEconomyDir, legacyDir);
+    assert.equal(dflt.stateDir, extState);
+    assert.throws(() => resolveConfig({ ZOMBOID_DIR: zomboid, ECONOMY_DIR: legacyDir, COMPANION_STATE_DIR: extState }), /must be/);
 
-    // Legacy with explicit independent stateDir is allowed (pre-cutover state externalisation)
-    const legacyExt = resolveConfig({ ZOMBOID_DIR: zomboid, ECONOMY_DIR: legacyDir, COMPANION_STATE_DIR: extState });
-    assert.equal(legacyExt.storageMode, "legacy");
-    assert.equal(legacyExt.stateDir, extState);
-
-    // RC4 valid: explicit absolute ECONOMY_DIR + independent COMPANION_STATE_DIR
+    // Explicit absolute ECONOMY_DIR + independent COMPANION_STATE_DIR
     const rc4 = resolveConfig({ ZOMBOID_DIR: zomboid, ECONOMY_DIR: rc4Dir, COMPANION_STATE_DIR: extState });
-    assert.equal(rc4.storageMode, "rc4");
     assert.equal(rc4.economyDir, rc4Dir);
     assert.equal(rc4.otherEconomyDir, legacyDir);
     assert.equal(rc4.stateDir, extState);
-    assert.equal(resolveConfig({ ZOMBOID_DIR: zomboid, HMAC_SECRET: " secret " }).hmacSecret, " secret ");
+    assert.equal(resolveConfig({ ZOMBOID_DIR: zomboid, COMPANION_STATE_DIR: extState, HMAC_SECRET: " secret " }).hmacSecret, " secret ");
 
-    // RC4 missing COMPANION_STATE_DIR refused
+    // Missing COMPANION_STATE_DIR refused, with or without ECONOMY_DIR
     assert.throws(() => resolveConfig({ ZOMBOID_DIR: zomboid, ECONOMY_DIR: rc4Dir }), /COMPANION_STATE_DIR is required/);
+    assert.throws(() => resolveConfig({ ZOMBOID_DIR: zomboid }), /COMPANION_STATE_DIR is required/);
 
     // RC4 stateDir inside mod_storage, legacy root, Saves, db, or enclosing Zomboid refused
     for (const badState of [
@@ -200,10 +194,6 @@ test("config: conflicting roots, .switch marker, and symlink/junction redirectio
     assert.throws(() => assertStorageReady(rc4Cfg), /legacy economy root/);
     fs.rmSync(legacyDir, { recursive: true, force: true });
     assertStorageReady(rc4Cfg);
-
-    // 3) Opposite root existing blocks legacy
-    const legacyCfg = resolveConfig({ ZOMBOID_DIR: zomboid });
-    assert.throws(() => assertStorageReady(legacyCfg), /RC4 economy root/);
 
     // 4) Symlink/junction from RC4 root pointing back to legacy (or elsewhere) is refused
     const decoy = path.join(root, "decoy-legacy");

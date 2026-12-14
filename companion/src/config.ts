@@ -1,27 +1,23 @@
-// Runtime configuration and shared storage contract (42.22.2 legacy root vs 42.23 RC4 mod_storage root).
+// Runtime configuration and shared storage contract (42.23 mod_storage root).
 //
 // Contract summary:
-// - Legacy (42.22.2): {ZOMBOID_DIR}/Lua/MinidoracatEconomy (default when ECONOMY_DIR is unset).
-// - RC4 (42.23+):     {ZOMBOID_DIR}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy
-//                     (must be passed explicitly as an absolute ECONOMY_DIR).
-// - Cutover safety:   the opposite root and {ZOMBOID_DIR}/MinidoracatEconomy.switch must be absent,
-//                     no symlink may redirect between roots or out of the active root, and RC4
-//                     requires COMPANION_STATE_DIR to be set outside the game/storage roots.
+// - Exchange root:  {ZOMBOID_DIR}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy
+//                   (the default; an explicit ECONOMY_DIR must be that same absolute path).
+// - Cutover safety: the 42.22.2 tree {ZOMBOID_DIR}/Lua/MinidoracatEconomy and
+//                   {ZOMBOID_DIR}/MinidoracatEconomy.switch must be absent, no symlink may redirect
+//                   out of the active root, and COMPANION_STATE_DIR must be set outside the
+//                   game/storage roots.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export type StorageMode = "legacy" | "rc4";
-
 export interface StorageLayout {
-  storageMode: StorageMode;
   zomboidDir: string;
   economyDir: string;
+  /** The 42.22.2 tree: its presence means an unfinished cutover, never a second source. */
   otherEconomyDir: string;
   switchFile: string;
   stateDir: string;
-  /** True only when legacy mode fell back to the old default `{legacyEconomyDir}/companion-state`. */
-  stateDirDefaulted: boolean;
 }
 
 export interface CompanionConfig extends StorageLayout {
@@ -53,7 +49,6 @@ export const SWITCH_MARKER = "MinidoracatEconomy.switch";
 
 const LEGACY_SEGMENTS = ["Lua", ECONOMY_SUBDIR] as const;
 const RC4_SEGMENTS = ["mod_storage", MOD_STORAGE_ID, ECONOMY_SUBDIR] as const;
-const RESERVED_EXCHANGE_SUBDIRS = ["inbox", "identity", "receipts", "market", "audit", "recovery", "cache", "icons"] as const;
 
 function errorCode(err: unknown): string | undefined {
   if (typeof err === "object" && err !== null && "code" in err && typeof err.code === "string") return err.code;
@@ -163,12 +158,7 @@ function assertPathAbsent(target: string, label: string): void {
   }
 }
 
-function validateStateDirLocation(
-  mode: StorageMode,
-  stateDirDefaulted: boolean,
-  zomboidReal: string,
-  stateReal: string,
-): void {
+function validateStateDirLocation(zomboidReal: string, stateReal: string): void {
   const legacyReal = path.join(zomboidReal, ...LEGACY_SEGMENTS);
   const modStorageRoot = path.join(zomboidReal, "mod_storage");
   const savesReal = path.join(zomboidReal, "Saves");
@@ -183,30 +173,8 @@ function validateStateDirLocation(
   if (pathsOverlap(stateReal, modStorageRoot)) {
     throw new Error(`COMPANION_STATE_DIR (${stateReal}) must be outside ${modStorageRoot}`);
   }
-  if (mode === "rc4") {
-    if (pathsOverlap(stateReal, legacyReal)) {
-      throw new Error(`COMPANION_STATE_DIR (${stateReal}) must be outside legacy root ${legacyReal} in RC4 mode`);
-    }
-    return;
-  }
-  // compat-4222: 42.23 穩定後刪除此 legacy 預設 companion-state 放行分支，改為一律禁止 stateDir 與任何交換根重疊。
-  if (stateDirDefaulted) {
-    const expectedDefault = path.join(legacyReal, "companion-state");
-    if (!samePath(stateReal, expectedDefault)) {
-      throw new Error(`legacy default COMPANION_STATE_DIR redirected to ${stateReal} (expected ${expectedDefault})`);
-    }
-    return;
-  }
-  if (containsPath(stateReal, legacyReal)) {
-    throw new Error(`COMPANION_STATE_DIR (${stateReal}) must not be equal to or contain ${legacyReal}`);
-  }
-  if (containsPath(legacyReal, stateReal)) {
-    for (const sub of RESERVED_EXCHANGE_SUBDIRS) {
-      const subPath = path.join(legacyReal, sub);
-      if (pathsOverlap(stateReal, subPath)) {
-        throw new Error(`COMPANION_STATE_DIR (${stateReal}) overlaps exchange subdirectory ${subPath}`);
-      }
-    }
+  if (pathsOverlap(stateReal, legacyReal)) {
+    throw new Error(`COMPANION_STATE_DIR (${stateReal}) must be outside legacy root ${legacyReal}`);
   }
 }
 
@@ -222,16 +190,7 @@ export function resolveConfig(envMap: NodeJS.ProcessEnv = process.env, cwd = pro
   const rc4EconomyDir = path.join(zomboidDir, ...RC4_SEGMENTS);
   const rawEconomyDir = readEnv(envMap, "ECONOMY_DIR");
 
-  let storageMode: StorageMode;
-  let economyDir: string;
-  let otherEconomyDir: string;
-
-  if (rawEconomyDir === "") {
-    // compat-4222: 42.23 穩定後刪除此未設 ECONOMY_DIR 時預設使用舊 Lua 根的分支，改為預設或強制使用 mod_storage 新根。
-    storageMode = "legacy";
-    economyDir = legacyEconomyDir;
-    otherEconomyDir = rc4EconomyDir;
-  } else {
+  if (rawEconomyDir !== "") {
     if (!path.isAbsolute(rawEconomyDir)) {
       throw new Error(`ECONOMY_DIR must be an absolute path: ${rawEconomyDir}`);
     }
@@ -239,50 +198,29 @@ export function resolveConfig(envMap: NodeJS.ProcessEnv = process.env, cwd = pro
       throw new Error(`ECONOMY_DIR must not contain '..' segments: ${rawEconomyDir}`);
     }
     const resolvedEconomy = path.resolve(rawEconomyDir);
-    if (matchExactRelativeSegments(zomboidDir, resolvedEconomy, RC4_SEGMENTS)) {
-      storageMode = "rc4";
-      economyDir = rc4EconomyDir;
-      otherEconomyDir = legacyEconomyDir;
-    // compat-4222: 42.23 穩定後刪除此明確指定舊 Lua 根的接受分支，只保留上方的 RC4 mod_storage 根分支。
-    } else if (matchExactRelativeSegments(zomboidDir, resolvedEconomy, LEGACY_SEGMENTS)) {
-      storageMode = "legacy";
-      economyDir = legacyEconomyDir;
-      otherEconomyDir = rc4EconomyDir;
-    } else {
-      throw new Error(
-        `ECONOMY_DIR (${resolvedEconomy}) must be either ${rc4EconomyDir} (42.23 RC4) or ${legacyEconomyDir} (42.22.2 legacy)`,
-      );
+    if (!matchExactRelativeSegments(zomboidDir, resolvedEconomy, RC4_SEGMENTS)) {
+      throw new Error(`ECONOMY_DIR (${resolvedEconomy}) must be ${rc4EconomyDir}`);
     }
   }
 
   const rawStateDir = readEnv(envMap, "COMPANION_STATE_DIR");
-  let stateDir: string;
-  let stateDirDefaulted = false;
   if (rawStateDir === "") {
-    if (storageMode === "rc4") {
-      throw new Error("COMPANION_STATE_DIR is required when ECONOMY_DIR targets the 42.23 RC4 mod_storage root");
-    }
-    // compat-4222: 42.23 穩定後刪除此 legacy 預設 companion-state 分支，保留上方要求獨立 COMPANION_STATE_DIR 的檢查。
-    stateDir = path.join(legacyEconomyDir, "companion-state");
-    stateDirDefaulted = true;
-  } else {
-    stateDir = path.resolve(cwd, rawStateDir);
+    throw new Error("COMPANION_STATE_DIR is required: a private directory outside the game and storage roots");
   }
+  const stateDir = path.resolve(cwd, rawStateDir);
 
   // Validate lexical containment immediately so misconfigured envs fail even before touching disk.
-  validateStateDirLocation(storageMode, stateDirDefaulted, zomboidDir, stateDir);
+  validateStateDirLocation(zomboidDir, stateDir);
 
   return {
-    storageMode,
     zomboidDir,
-    economyDir,
-    otherEconomyDir,
+    economyDir: rc4EconomyDir,
+    otherEconomyDir: legacyEconomyDir,
     switchFile: path.join(zomboidDir, SWITCH_MARKER),
     modDataBin: path.join(zomboidDir, "Saves", "Multiplayer", serverName, "global_mod_data.bin"),
     playersDb: path.join(zomboidDir, "Saves", "Multiplayer", serverName, "players.db"),
     whitelistDb: path.join(zomboidDir, "db", `${serverName}.db`),
     stateDir,
-    stateDirDefaulted,
     serverName,
     bind: envOr(envMap, "BIND", "127.0.0.1"),
     port: envNumber(envMap, "PORT", 8477),
@@ -310,20 +248,19 @@ export function resolveReportConfig(envMap: NodeJS.ProcessEnv = process.env, cwd
  */
 export function assertStorageReady(layout: StorageLayout, offlineCheck = false): void {
   if (!offlineCheck) assertPathAbsent(layout.switchFile, SWITCH_MARKER);
-  assertPathAbsent(layout.otherEconomyDir, layout.storageMode === "rc4" ? "legacy economy root" : "RC4 economy root");
+  assertPathAbsent(layout.otherEconomyDir, "legacy economy root");
 
-  const activeSegments = layout.storageMode === "rc4" ? RC4_SEGMENTS : LEGACY_SEGMENTS;
-  assertNoSymlinkSegments(layout.zomboidDir, activeSegments, "ECONOMY_DIR");
+  assertNoSymlinkSegments(layout.zomboidDir, RC4_SEGMENTS, "ECONOMY_DIR");
 
   const zomboidReal = realDestination(layout.zomboidDir);
-  const expectedEconomyReal = path.join(zomboidReal, ...activeSegments);
+  const expectedEconomyReal = path.join(zomboidReal, ...RC4_SEGMENTS);
   const actualEconomyReal = realDestination(layout.economyDir);
   if (!samePath(actualEconomyReal, expectedEconomyReal)) {
     throw new Error(`ECONOMY_DIR resolves to ${actualEconomyReal} instead of ${expectedEconomyReal}`);
   }
 
   const stateReal = realDestination(layout.stateDir);
-  validateStateDirLocation(layout.storageMode, layout.stateDirDefaulted, zomboidReal, stateReal);
+  validateStateDirLocation(zomboidReal, stateReal);
 }
 
 /**

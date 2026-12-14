@@ -151,13 +151,13 @@ local unconfirmed = not F.commit(p, { "verified" }, 10)
 getFileWriter = writer
 check(unconfirmed and files[p].lines[1] == "verified" and not F.clear(p) and not F.commit(p, { "again" }, 10),
     "a failed pending clear blocks another write even when the new main file is complete")
-getModStorage = nil
-check(EC.safeName("com1") == "com1" and EC.safeName("CON") == "CON", "existing legacy account directories remain readable")
-check(not F.ready(), "an older engine cannot start a parallel history beside the new tree")
-getModStorage = function() end
+check(F.ready(), "the new tree alone, with no old tree or switch marker, opens")
+old = {}
+check(not F.ready(), "an old tree that reappears beside the new one closes it again")
+old = nil
 check(EC.safeName("con") == "acct.con" and EC.safeName("Lpt9") == "acct.Lpt9"
     and EC.safeName("acct.con") == "acct_x002e_con" and EC.safeName("COM10") == "COM10",
-    "device names have a distinct RC4 path without remapping ordinary login names")
+    "device names have a distinct path without remapping ordinary login names")
 files[S.EPOCHS_FILE .. ".pending.json"] = nil
 files[S.EPOCHS_FILE] = { lines = { a, b }, opens = 0 }
 local running = assert(S.initModData())

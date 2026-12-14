@@ -32,7 +32,7 @@
 - **原生 ATM 防拆**：未開放玩家拆除時，一般玩家不能用大錘或家具拆解移除支援的四種原生 ATM，伺服器在實際完成動作時再檢查當下設定與權限。列於 `AdminRoles` 且具有原生 `AddItem` 能力的管理員仍可使用原生拆除操作；開放玩家拆除只解除本 MOD 的限制，不略過遊戲原有條件，也不讓 ATM 變成可搬移或旋轉。保護不涵蓋火災／爆炸、其他 MOD 直接刪除或修改客戶端繞過正常操作；不是所有破壞方式的保證。不重置區塊，也不補回已遭拆除的 ATM。
 - **自建終端防破壞**：管理員建造的機台與貓娘終端不會被殭屍、武器、動物、火災或爆炸破壞；一般玩家不能用大錘拆除，也不能自行建造（伺服器會拒絕）。終端管理員（列於 `AdminRoles` 且具有原生 `AddItem` 能力）可用右鍵「拆除經濟終端」或大錘移除；右鍵的登錄、解除登錄、拆除，以及建造選單裡的兩種終端，都只對終端管理員顯示，與伺服器的檢查相同。更新前已建好的終端會在伺服器載入該區塊時自動轉換，伺服器主控台每座記一行；已被毀的終端不會補回，需管理員重建。修改過的客戶端繞過正常操作不在保證內。
 - **登錄的原版終端機櫃**：登錄成經濟終端的原版「Terminal」機櫃，一般玩家不能用大錘、搬走或拆解移除，只有終端管理員可以；解除登錄後恢復原版規則，沒登錄的機櫃照常可拆。機櫃本身仍是原版家具：火災與爆炸會燒毀 Security 款（CeroSec 款不受影響），被玩家搬動過的 Security 款會被殭屍與武器打壞；需要完全不怕破壞的位置請建自建終端。
-- 服主可另行部署 `companion/`（Node ≥24），使用相同伺服器資料目錄提供保存水位確認，並匯出伺服器白名單供玩家身分自動匯入（見「玩家身分」與「資料目錄、檔案保全與 42.23 儲存路徑切換」）；**Workshop 不會自動安裝或啟動 companion**，更新 MOD 時請一併更新 companion。42.22.2 預設使用 `{cachedir}/Lua/MinidoracatEconomy/`；PZ 42.23+ 改用 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/`，companion 須明確設定 `ECONOMY_DIR` 與獨立的 `COMPANION_STATE_DIR`。沒有 companion 時，物品轉出改看世界存檔檔案的寫入時間確認，不必重啟；其他 MOD 的付費名額仍要等 companion 或伺服器重啟（見「存檔確認與待對帳」）。
+- 服主可另行部署 `companion/`（Node ≥24），使用相同伺服器資料目錄提供保存水位確認，並匯出伺服器白名單供玩家身分自動匯入（見「玩家身分」與「資料目錄、檔案保全與 42.23 儲存路徑切換」）；**Workshop 不會自動安裝或啟動 companion**，更新 MOD 時請一併更新 companion。資料目錄是 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/`（42.22.2 以前的舊目錄 `{cachedir}/Lua/MinidoracatEconomy/` 要先離線搬移），companion 須設定獨立的 `COMPANION_STATE_DIR`。沒有 companion 時，物品轉出改看世界存檔檔案的寫入時間確認，不必重啟；其他 MOD 的付費名額仍要等 companion 或伺服器重啟（見「存檔確認與待對帳」）。
 - 基本遊戲交易不要求 Discord 或其他外部服務；積分兌換需要服主接入外部服務。日報可獨立手動執行，若要每日自動產生，再由服主安裝主機排程，見下方說明。
 - **首次商店目錄**：沒有 `catalog.json` 時建立 13 項預設商品；斧頭全服每日 1 份、抗生素全服每日 2 份（各份 1 件），其他商品維持每人限購。全服額度由所有玩家共用，沒有額外的每人上限。既有目錄不會被更新覆蓋；既有伺服器請在管理台將這兩項的限購方式改為「全服」，並依活躍人數調整份數。價格與收購預設不變。
 
@@ -82,7 +82,7 @@
 - **紀錄界線**：歷季成績不自動刪除，保存每帳號該季最長單命，不保存逐秒紀錄。只有伺服器能確認的存活時間才計入；讀取失敗不冒充零或空榜。賽季資料與餘額同樣隨世界存檔保存，未存檔崩潰仍可能回滾；既有備份與還原由服主負責。換季逾時不自動重送，取消尚未送出的操作、關窗或失權都不會在稍後偷偷執行。
 - **商店與限購**：可選「每日每人」、「每日全服」或「每人永久」三種互斥模式，以商品份數計數，跨幣別購買共用份數用量；上限 `0` 表示不限購。每日模式的重置日期與倒數採現實時間，依玩家時區顯示。每份件數與商品分類建立後仍可單筆或批量編輯，不重算已購份數、不改既有信件，也不自動換算每份價格。Ctrl 加選、Shift 選範圍，選取兩項以上即切換批量表單；每幣有獨立的售價、收購價與方向開關，只套用明確修改的欄位，未動欄位保留各商品原值，零與關閉也是有效值。混合初始值不會被當成零，已有草稿時改變選取先確認；窄窗可捲動，Tab 會將下一個欄位帶入可見範圍。
 - **永久限購的起算與保存**：從支援此功能的版本首次載入世界起，所有成功購買（包括每日模式及不限購商品）皆按登入帳號與商品 ID 累計，不追補舊交易。死亡、換角色、換季、切換限購模式、改價或停售再開都不清零；降低上限至已購份數以下時停止新購買，不追回既有物品。已付款寄存在信箱的購買照樣占用額度，領取不再計一次。使用相同商品 ID 會保留累計，新 ID 視為另一商品；不提供人工清零。計數隨世界存檔保存，崩潰或還原備份仍可能回滾，並非跨世界的永久紀錄。
-- **購買 JSON 紀錄**：沿用經濟資料根目錄下的 `events-YYYYMMDD.json`（逐行 JSON；實際伺服器路徑見管理台「系統」頁「資料路徑 → 根目錄」，42.22 預設在 `{cachedir}/Lua/MinidoracatEconomy/`，42.23+ 在 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/`；目前出站事件直接寫在 `events-YYYYMMDD.json`，沒有早期草案中的獨立 `outbox/` 目錄）。新增的 `shop.purchase` 紀錄包含當次限購模式、上限、成交後已用份數及帳號永久累計；欄位見主規格「階段 C：系統商店售出」。舊行不改寫，JSON 不是另一份限購計數來源，查帳時仍須辨識回滾與存檔確認；寫檔佇列或磁碟失敗可能造成缺漏，不能把缺紀錄當成沒買過。
+- **購買 JSON 紀錄**：沿用經濟資料根目錄下的 `events-YYYYMMDD.json`（逐行 JSON；實際伺服器路徑見管理台「系統」頁「資料路徑 → 根目錄」，預設在 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/`；目前出站事件直接寫在 `events-YYYYMMDD.json`，沒有早期草案中的獨立 `outbox/` 目錄）。新增的 `shop.purchase` 紀錄包含當次限購模式、上限、成交後已用份數及帳號永久累計；欄位見主規格「階段 C：系統商店售出」。舊行不改寫，JSON 不是另一份限購計數來源，查帳時仍須辨識回滾與存檔確認；寫檔佇列或磁碟失敗可能造成缺漏，不能把缺紀錄當成沒買過。
 - **商品編輯版面**：基本資料、限購份數、各幣報價與收購狀態依固定順序排列。寬度足夠時欄位並排、每幣一列；空間不足改用完整編輯區，按「回到清單」再選商品。一般規則可從「商品資訊」完整閱讀，批改會保留目標與本次異動摘要；內容增長不會打斷正在輸入的欄位。
 - **收購狀態與額度**：設定上限與今日剩餘分開顯示；總開關關閉不代表設定被改為零。總開關開啟後才分辨幣別不能交易、真實零上限與今日額度用完，未提供的資料保持未知。
 - **商品分類篩選**：以原生下拉選擇商店分類，並可搭配搜尋；既有自訂分類也能選取。商品分類只影響商店篩選，不會修改原物品分類。批改期間不允許切換篩選範圍。
@@ -145,7 +145,7 @@
 
 **正式服升級步驟**（不需要管理員進服按匯入）：
 
-1. 備份世界存檔與目前的經濟資料根目錄（42.22 為 `{cachedir}/Lua/MinidoracatEconomy/`；42.23+ 為 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/`；若同時跨 42.22→42.23 升版，另依下方「資料目錄、檔案保全與 42.23 儲存路徑切換」執行離線搬移與核對）。
+1. 備份世界存檔與目前的經濟資料根目錄 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/`（從 42.22 升上來的伺服器，先依下方「資料目錄、檔案保全與 42.23 儲存路徑切換」執行離線搬移與核對）。
 2. 部署新版 companion 與 MOD，重新啟動伺服器（正常關服：先存檔再關）。伺服器啟動時就會讀 companion 的匯出並完成第一次匯入；companion 還沒寫出匯出檔時先採第一次看到即綁定，等它寫出後的一分鐘內自動匯入。一人一帳號預設開啟：伺服器本來就允許一人多帳號時，先在設定開啟「允許同一 Steam 帳號使用多個經濟帳號」。
 3. 在身分頁確認：Companion 白名單匯出為「已接受」、綁定數量合理、保留與衝突逐筆看過；衝突需要時再「確認改綁」。
 4. 看合併計畫：身分頁「概況」有可合併、等候與無法合併的數量；「多帳號清單」逐一列出每個登入帳號的主帳號、能不能使用經濟系統與合併狀態，可搜尋、篩選、翻頁，點一列看完整原因與同一個 Steam 帳號的所有登入帳號。含 SteamID 的完整計畫在 `identity/merge-plan.json`。確認主帳號選得對不對。
@@ -232,13 +232,13 @@
 
 | 遊戲版本 | 伺服器經濟資料根目錄（相對於 `{cachedir}`） | 客戶端自訂貨幣圖示快取 | companion `ECONOMY_DIR` |
 |---|---|---|---|
-| Build 42.22.2 及以前 | `{cachedir}/Lua/MinidoracatEconomy/` | `{cachedir}/Lua/MinidoracatEconomy/cache/` | 預設為舊根（可留空） |
-| Build 42.23+（RC4 起） | `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/` | `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/cache/` | **必須明確指定為新根的絕對路徑** |
+| Build 42.22.2 及以前（舊資料，本版不再使用） | `{cachedir}/Lua/MinidoracatEconomy/` | `{cachedir}/Lua/MinidoracatEconomy/cache/` | 不支援；只作搬移來源 |
+| Build 42.23.0 起（本版需求） | `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/` | `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/cache/` | 留空即新根；若填寫只能是新根的絕對路徑 |
 
 - **在哪裡查伺服器實際路徑**：管理台「系統」頁的「資料路徑」會顯示目前伺服器實際生效的**根目錄**，以及事件檔、收據目錄、稽核檔、心跳檔與圖示資料夾（並非每一個子檔都會單獨列出；`identity/`、`recovery/ledger/`、`catalog.json`、`whitelist.json`、`wanted-memos.json`、`entitlements-journal.json`、`durable.json`、`epochs.json`、`inbox/` 皆位於同一根目錄下）。
 - **目前出站通道是 `events-YYYYMMDD.json`**：經濟事件直接逐行寫在根目錄下的 `events-YYYYMMDD.json`（NDJSON），沒有早期設計稿裡提到的獨立 `outbox/` 目錄；外部存入訂單仍寫在 `inbox/<orderId>.json`。
 - **不自動搬檔、不自動刪檔，沒有自動搬遷命令**：MOD 與 companion 都不會把舊根資料自動搬到新根，也不會自動刪除舊樹或合併兩根內容；備份、搬移與還原一律使用主機既有工具離線完成。
-- **啟動防呆（兩根並存或不明停止）**：MOD 與 companion 啟動前都會檢查**反向根不存在**（42.23 檢查 `{cachedir}/Lua/MinidoracatEconomy` 不存在；42.22 檢查 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy` 不存在）以及切換記號 `{cachedir}/MinidoracatEconomy.switch` 不存在。只要兩根並存、狀態不明或切換記號存在，雙端都會**拒絕啟動／停止寫入**，防止新舊分叉或遮蔽既有歷史。
+- **啟動防呆（舊根還在或不明就停止）**：MOD 與 companion 啟動前都會檢查舊根 `{cachedir}/Lua/MinidoracatEconomy` 與切換記號 `{cachedir}/MinidoracatEconomy.switch` 都不存在。只要舊根還在、狀態不明或切換記號存在，雙端都會**拒絕啟動／停止寫入**，防止新舊分叉或遮蔽既有歷史。
 
 ### 42.22 → 42.23 具體切換步驟
 
@@ -251,11 +251,11 @@
    - companion 舊私有 state（checkpoint、`orders.json`、payload hash、身分匯出世代與狀態檔，與經濟資料樹同一切點）；
    - 既有日報輸出目錄（保留尚未結案的 `pending` 日期報告）。
    - 檢查交換目錄內的事件、收據、市場、稽核和復原日誌。非空 NDJSON 檔須為完整 UTF-8、每行都是完整 JSON 且末尾有換行。遇到半行、無換行或非空保護檔，先核清再搬，勿直接續寫。
-   - 仍保留切換記號時，在 `companion/` 用舊根設定執行 `node --env-file=.env src/index.ts --check-storage-names`，只掃檔名，不啟動服務。保留名訂單須在舊版核清，不能直接改單號。若列出保留名帳號目錄，先記下舊名與雜湊；移至新根後只在 `receipts/`、`market/`、`recovery/` 下將該段改成 `acct.` 加原名（如 `CON` → `acct.CON`），保留原大小寫。目標已存在就停止，不能合併。按對照表驗雜湊，切換 `.env` 後再跑一次，未通過勿解鎖。還原舊版用原名冷備份。
+   - 列出舊根 `inbox/`、`receipts/`、`market/`、`recovery/` 下的檔名，比對 Windows 保留名（`CON`、`PRN`、`AUX`、`NUL`、`COM1`–`COM9`、`LPT1`–`LPT9`，不分大小寫）。保留名訂單須在搬移前核清，不能直接改單號。若有保留名帳號目錄，先記下舊名與雜湊；移至新根後只在 `receipts/`、`market/`、`recovery/` 下將該段改成 `acct.` 加原名（如 `CON` → `acct.CON`），保留原大小寫。目標已存在就停止，不能合併。第 7 步設好 `.env` 後，仍保留切換記號時在 `companion/` 執行 `node --env-file=.env src/index.ts --check-storage-names`（只掃新根檔名，不啟動服務），未通過勿解鎖。還原舊版用原名冷備份。
 5. **外移並保留 companion 私有 state**：將原本放在交換目錄內（例如 `Lua/MinidoracatEconomy/companion-state/`）的私有 state 完整移至經濟資料根目錄**之外**的獨立私有目錄，並在 `companion/.env` 設 `COMPANION_STATE_DIR` 指向該目錄。**務必保留既有舊內容**（checkpoint、`orders.json`、hash、身分匯出世代），不可清空重來，否則會遺失訂單去重索引、導致事件重播或匯出世代異常。
 6. **確認目標完全不存在後同卷 rename**：確認 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy` **完全不存在**（切勿預先建立空資料夾），確保父層 `{cachedir}/mod_storage/minidoracateconomyfor42` 存在且權限正確，以同卷 `mv`（rename）將舊 `{cachedir}/Lua/MinidoracatEconomy` 整樹一次移至 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy`。
 7. **更新 companion 與日報設定**：
-   - 在 `companion/.env` 明確設定 `ECONOMY_DIR` 為新根的絕對路徑（例：`/path/to/Zomboid/mod_storage/minidoracateconomyfor42/MinidoracatEconomy`）。
+   - 更新 companion 程式到本版（舊版 companion 只會讀舊根）。`companion/.env` 的 `ECONOMY_DIR` 留空即新根；若填寫只能是新根的絕對路徑（例：`/path/to/Zomboid/mod_storage/minidoracateconomyfor42/MinidoracatEconomy`）。
    - 確認 `COMPANION_STATE_DIR` 指向第 5 步的獨立私有目錄。
    - 另開新的 `REPORT_OUTPUT_DIR` 供切換後的日報使用，並**保留舊報表目錄**以便處理既有 `pending` 日期，不要把新舊來源混在同一個日報輸出目錄。
 8. **核對完成才清除切換記號**：比對新根的逐檔雜湊與冷備份一致（扣除外移的私有 state），確認舊根 `{cachedir}/Lua/MinidoracatEconomy` 已完全不存在、沒有非空的 `.pending.json` 檔且 `.env` 路徑無誤。**切換記號 `{cachedir}/MinidoracatEconomy.switch` 只在以上核對全部驗證完成、準備啟動雙端前才移除**；只要仍有兩根並存或狀態不明，就保留記號並維持停機排查。
@@ -292,7 +292,7 @@
 
 ## Companion 身分匯出
 
-常駐 companion 每次刷新帳戶對應時，會把伺服器 whitelist 的複本（不直接開啟遊戲正在使用的資料庫）匯出為經濟資料根目錄下的 `identity/whitelist.json`（42.22 預設 `{cachedir}/Lua/MinidoracatEconomy/identity/whitelist.json`；42.23+ 須以 `ECONOMY_DIR` 指定新根）：第一行是標頭（`serverName` 取 `SERVER_NAME`、嚴格遞增的 `generatedAt`、列數、不合法 SteamID 數），接著每個帳號一行 `{"id","u","s"}` 依 id 排序，最後是重複列數的結尾行；`s` 只放帳號自己的 17 位 SteamID64，格式不符寫空字串，不讀 Steam 家庭共享的 `ownerid`。只有複本通過 `PRAGMA quick_check`、連續兩次讀到完全相同的帳號列、且內容與上次匯出不同時才以暫存檔＋改名寫入；寫入失敗保留前一份並於下次刷新重試。Economy 伺服器會自動匯入這份檔案，不需要管理員手動匯入；匯出狀態見 `/health` 的 `accounts.identityExport`。
+常駐 companion 每次刷新帳戶對應時，會把伺服器 whitelist 的複本（不直接開啟遊戲正在使用的資料庫）匯出為經濟資料根目錄下的 `identity/whitelist.json`（`{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/identity/whitelist.json`）：第一行是標頭（`serverName` 取 `SERVER_NAME`、嚴格遞增的 `generatedAt`、列數、不合法 SteamID 數），接著每個帳號一行 `{"id","u","s"}` 依 id 排序，最後是重複列數的結尾行；`s` 只放帳號自己的 17 位 SteamID64，格式不符寫空字串，不讀 Steam 家庭共享的 `ownerid`。只有複本通過 `PRAGMA quick_check`、連續兩次讀到完全相同的帳號列、且內容與上次匯出不同時才以暫存檔＋改名寫入；寫入失敗保留前一份並於下次刷新重試。Economy 伺服器會自動匯入這份檔案，不需要管理員手動匯入；匯出狀態見 `/health` 的 `accounts.identityExport`。
 
 ## Companion 唯讀日報
 
@@ -303,8 +303,7 @@
 ```dotenv
 ZOMBOID_DIR=
 SERVER_NAME=servertest
-# Build 42.22.2 留空預設走 {ZOMBOID_DIR}/Lua/MinidoracatEconomy；
-# Build 42.23+ 必須明確設為新根絕對路徑：{ZOMBOID_DIR}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy
+# 留空即 {ZOMBOID_DIR}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy；若填寫只能是這個絕對路徑
 ECONOMY_DIR=
 # 必須指定為經濟資料根目錄之外的獨立私有目錄（切換 42.23 時完整保留舊 state 內容）
 COMPANION_STATE_DIR=
@@ -313,7 +312,7 @@ REPORT_TIME_ZONE=Asia/Taipei
 REPORT_OUTPUT_DIR=./reports
 ```
 
-`ZOMBOID_DIR` 留空使用目前使用者的 `Zomboid` 目錄；正式環境請指向要分析的伺服器資料。Build 42.23+ 請務必設定 `ECONOMY_DIR` 與獨立的 `COMPANION_STATE_DIR`。Node ≥24 原生載入 `.env`，已設定的程序環境變數優先；實際 `.env` 不進版控。
+`ZOMBOID_DIR` 留空使用目前使用者的 `Zomboid` 目錄；正式環境請指向要分析的伺服器資料。請務必設定獨立的 `COMPANION_STATE_DIR`。Node ≥24 原生載入 `.env`，已設定的程序環境變數優先；實際 `.env` 不進版控。
 
 ```bash
 cd companion

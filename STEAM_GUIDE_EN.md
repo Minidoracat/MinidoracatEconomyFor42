@@ -525,7 +525,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [list]
 [*] ZOMBOID_DIR: the same data folder as the game server (empty = current user's Zomboid folder)
 [*] SERVER_NAME: must match the server name; the identity export checks it
-[*] ECONOMY_DIR: empty on 42.22; on 42.23+ full path to mod_storage/minidoracateconomyfor42/MinidoracatEconomy
+[*] ECONOMY_DIR: empty = mod_storage/minidoracateconomyfor42/MinidoracatEconomy; if set, only that full path
 [*] COMPANION_STATE_DIR: private folder outside the economy root (keep old state)
 [*] REPORT_OUTPUT_DIR: reports; open a new one for 42.23 and keep old pending reports
 [/list]
@@ -540,9 +540,9 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [/list]
 [h3]42.23 storage switch[/h3]
 [list]
-[*] [b]Roots[/b]: 42.22 uses Lua/MinidoracatEconomy; 42.23+ uses mod_storage/minidoracateconomyfor42/MinidoracatEconomy (System: Root folder). No auto-migration.
+[*] [b]Roots[/b]: this version needs 42.23.0 and keeps data in mod_storage/minidoracateconomyfor42/MinidoracatEconomy (System: Root folder); move the old 42.22 folder Lua/MinidoracatEconomy offline. No auto-migration.
 [*] [b]Cutover[/b]: block auto-restarts, stop deposits and both apps, create MinidoracatEconomy.switch, cold-backup with hashes, move private state out, rename old tree to absent new root, update .env, verify, then clear .switch.
-[*] [b]Safety[/b]: both sides refuse to start if both roots or .switch exist; never delete the new tree to roll back; reconcile non-empty .pending.json files. Full steps & rollback: GitHub README.md.
+[*] [b]Safety[/b]: both sides refuse to start while the old folder or .switch exists; never delete the new tree to roll back; reconcile non-empty .pending.json files. Full steps & rollback: GitHub README.md.
 [/list]
 === ⚙️ External point deposits
 [list]

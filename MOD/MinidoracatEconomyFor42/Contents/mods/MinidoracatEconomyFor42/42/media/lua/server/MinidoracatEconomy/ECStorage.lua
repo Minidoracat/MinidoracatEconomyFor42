@@ -7,14 +7,7 @@ EC.Storage = F
 function F.ready()
     local base = getMyDocumentFolder()
     if type(base) ~= "string" or base == "" then return false end
-    local other
-    if getModStorage ~= nil then
-        other = "/Lua/MinidoracatEconomy"
-    -- compat-4222: remove the else branch, keep the legacy-tree check above.
-    else
-        other = "/mod_storage/minidoracateconomyfor42/MinidoracatEconomy"
-    end
-    return fileExists(base .. "/MinidoracatEconomy.switch") == false and fileExists(base .. other) == false
+    return fileExists(base .. "/MinidoracatEconomy.switch") == false and fileExists(base .. "/Lua/MinidoracatEconomy") == false
 end
 
 -- A Java read failure returns no values even inside a successful pcall. EOF returns one nil.

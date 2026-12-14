@@ -2184,7 +2184,7 @@ nowMs = nowMs + 600
 fire("OnClientCommand", EC.COMMAND_MODULE, "admin.system", mod, {})
 local sys = lastSent("admin.system").args
 check(sys.ok == true and sys.supply.survivor.players == L.getBalance("joe", "survivor").available and sys.supply.survivor.top[1].account == "joe" and sys.accounts == 1 and sys.seq == S.modData().meta.seq, "admin.system reports supply, top holders and seq")
-check(sys.pathsResolved == true and sys.paths.root == "C:/fake/Zomboid/Lua/MinidoracatEconomy" and sys.paths.audit == "C:/fake/Zomboid/Lua/MinidoracatEconomy/audit/" .. EC.monthKey(nowMs) .. ".json", "data paths are the server cachedir absolute paths the copy button needs")
+check(sys.pathsResolved == true and sys.paths.root == "C:/fake/Zomboid/mod_storage/minidoracateconomyfor42/MinidoracatEconomy" and sys.paths.audit == "C:/fake/Zomboid/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/audit/" .. EC.monthKey(nowMs) .. ".json", "data paths are the server cachedir absolute paths the copy button needs")
 
 -- ===== 情境二十：管理端信任邊界（偽造欄位、重送、失權、每幣別上限、環滾動） =====
 io.write("scenario 20: admin trust boundary, replay, per-currency caps, ring rollover\n")
@@ -27571,7 +27571,7 @@ check(axeListed.ok == true and #axe.parts == 0 and seller.inventory:contains(sco
 ;(function()
     local R, M, J = S.Recovery, S.Mailbox, S.RecoveryJournal
     local W, T, D = "SkateboardWheels", "SkateboardTrucks", "SkateboardDeck"
-    local originalCore, version = getCore, "42.22.2"
+    local originalCore, version = getCore, "42.23.0"
     local realSync, syncedBoards = syncHandWeaponFields, {}
     syncHandWeaponFields = function(player, host)
         assert(player and host and host:getWeaponPart(D) and itemContainers[host])
@@ -27708,7 +27708,7 @@ check(axeListed.ok == true and #axe.parts == 0 and seller.inventory:contains(sco
         "BD-21: partial delivery and its remainder retain distinct units")
     buy(); version = "42.99.0"; twice()
     check(held(), "BD-22: an unverified game version is review only")
-    version = "42.22.2"
+    version = "42.23.0"
     buy()
     for _, p in ipairs(b.parts) do p.modData = {} end
     files[path] = nil

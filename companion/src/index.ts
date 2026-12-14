@@ -19,7 +19,7 @@ const config = resolveConfig();
 // Offline check also works with the switch marker in place. Never write or start the daemon here.
 const checkNames = process.argv.includes("--check-storage-names");
 assertStorageReady(config, checkNames);
-if (checkNames || config.storageMode === "rc4") {
+{
   if (checkNames && !fs.statSync(config.economyDir).isDirectory()) throw new Error("Missing exchange directory");
   const conflicts: string[] = [];
   for (const dir of ["receipts", "market", "recovery", "inbox"]) {
@@ -84,7 +84,7 @@ const poller = new ModDataPoller({
 fs.mkdirSync(config.stateDir, { recursive: true });
 store.loadCheckpoint();
 orders.loadIndex();
-log.info(`storageMode=${config.storageMode} economyDir=${config.economyDir}`);
+log.info(`economyDir=${config.economyDir}`);
 log.info(`stateDir=${config.stateDir}`);
 log.info(`modData=${config.modDataBin}`);
 log.info(`checkpoint file=${store.file ?? "-"} offset=${store.offset} nextIndex=${store.nextIndex}`);

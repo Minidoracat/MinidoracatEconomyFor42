@@ -22,7 +22,7 @@ function tx(epoch: string, seq: number, postings: ReportPosting[], kind = "rewar
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "economy-report-"));
   const zomboid = path.join(root, "Zomboid");
-  const economyDir = path.join(zomboid, "Lua", "MinidoracatEconomy");
+  const economyDir = path.join(zomboid, "mod_storage", "minidoracateconomyfor42", "MinidoracatEconomy");
   const modDataBin = path.join(zomboid, "Saves", "Multiplayer", "servertest", "global_mod_data.bin");
   fs.mkdirSync(economyDir, { recursive: true });
   fs.mkdirSync(path.dirname(modDataBin), { recursive: true });
@@ -120,7 +120,7 @@ test("report CLI: native .env, read-only inputs, late confirmation and timezone 
     f.writeEvents([f.start, f.mint, pending]);f.save(1, 100);
     fs.mkdirSync(path.join(f.economyDir, "companion-state"));
     fs.writeFileSync(path.join(f.economyDir, "companion-state", "checkpoint.json"), "DO NOT TOUCH");
-    fs.writeFileSync(path.join(f.root, ".env"), `ZOMBOID_DIR=${f.zomboid.replaceAll("\\", "/")}\nSERVER_NAME=servertest\nREPORT_TIME_ZONE=UTC\nREPORT_OUTPUT_DIR=./reports\nPOLL_MS=1\n`);
+    fs.writeFileSync(path.join(f.root, ".env"), `ZOMBOID_DIR=${f.zomboid.replaceAll("\\", "/")}\nCOMPANION_STATE_DIR=./state\nSERVER_NAME=servertest\nREPORT_TIME_ZONE=UTC\nREPORT_OUTPUT_DIR=./reports\nPOLL_MS=1\n`);
     const env = { ...process.env };
     for (const key of ["ZOMBOID_DIR", "SERVER_NAME", "ECONOMY_DIR", "REPORT_TIME_ZONE", "REPORT_OUTPUT_DIR", "POLL_MS", "COMPANION_STATE_DIR"]) delete env[key];
     const run = (date: string, extra: NodeJS.ProcessEnv = {}) => spawnSync(process.execPath, ["--env-file=.env", cli, "--date", date], { cwd: f.root, env: { ...env, ...extra }, encoding: "utf8", timeout: 20000 });
