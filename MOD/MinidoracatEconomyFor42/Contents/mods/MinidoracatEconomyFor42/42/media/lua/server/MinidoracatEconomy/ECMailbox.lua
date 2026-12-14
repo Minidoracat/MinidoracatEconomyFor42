@@ -50,12 +50,14 @@ end
 if not MinidoracatEconomy or not MinidoracatEconomy.RecoveryJournal then
     require "MinidoracatEconomy/ECRecoveryJournal"
 end
+require "MinidoracatEconomy/ECBoardDelivery"
 local EC = MinidoracatEconomy
 local S = EC and EC.Server
 local L = EC and EC.Ledger
 local X = EC and EC.Export
 local T = EC and EC.Terminal
 local R = EC and EC.Recovery
+local B = S and S.BoardDelivery
 if not S or not S.AUTHORITY or not L or not X or not T or not R then
     return
 end
@@ -708,6 +710,7 @@ local function deliver(player, entry, claimSeq, prepared)
     local ok, perr = pcall(function()
         for i = 1, fit do
             items[i]:getModData()[EC.PLAYER_MODDATA_KEY] = stampFor(entry, claimSeq, tokens[i])
+            if items[i]:getFullType() == B.TYPE then B.link(items[i], tokens[i]) end
             if inv:AddItem(items[i]) ~= items[i] then error("AddItem gave back another object") end
             list:add(items[i])
         end
@@ -721,7 +724,7 @@ local function deliver(player, entry, claimSeq, prepared)
         if complete and letter.heavy then
             restoreHands(player, { { item = items[1], primary = true, secondary = true } }, fit < n)
         end
-        if complete and fit == n then return { ok = true, qty = n } end
+        if complete and fit == n then return { ok = true, qty = n, items = items } end
         if complete then
             return { ok = false, error = "delivery_partial", kept = items, fitted = true, unitWeight = letter.unitWeight,
                 heavy = letter.heavy }
@@ -733,7 +736,7 @@ local function deliver(player, entry, claimSeq, prepared)
     if #kept == n then
         sendItems(inv, kept)
         if letter.heavy then carryHeavy(player, kept) end
-        return { ok = true, qty = n, forced = true }
+        return { ok = true, qty = n, forced = true, items = kept }
     end
     -- the part that stayed is announced by splitDelivered, which sends the equip after it
     if letter.heavy then carryHeavy(player, kept, true) end
@@ -783,6 +786,7 @@ local function splitDelivered(player, o, entry, claimSeq, kept, ms, inPlace)
     child.claimLogin = login
     child.claimSeq = claimSeq
     R.anchorClaim(child, player, login, inPlace == true)
+    if not inPlace then B.record(child, kept) end
     local left = {}
     for _, t in ipairs(letterUnits(entry)) do
         if not byToken[t] then left[#left + 1] = t end
@@ -863,6 +867,7 @@ function M.claim(player, mailId, ...)
         entry.claimLogin = login
         entry.claimSeq = claimSeq
         R.anchorClaim(entry, player, login)
+        B.record(entry, res.items)
         if res.forced then anomaly(username, mailId, "delivery-kept-all", { qty = total }) end
         X.emit("mail.claimed", { mailId = mailId, username = username, item = entry.item, qty = entry.qty,
             price = entry.price, currency = entry.currency, txId = entry.txId, mailKind = entry.kind })
@@ -1029,7 +1034,7 @@ local reconcileOuts   -- rows 4-6 (list-out), defined below
 -- the record exactly as it found it and counts it (R.hold) - nothing is guessed into existence
 -- and nothing unproven is deleted.
 --
-local function reconcileMissingLetters(username, scan, blockedLetters)
+local function reconcileMissingLetters(username, scan, blockedLetters, player)
     local changed = false
     for mailId, stamped in pairs(scan.stamped) do
         local stamp = stamped.stamp
@@ -1063,9 +1068,14 @@ local function reconcileMissingLetters(username, scan, blockedLetters)
                     removed = false
                 elseif verdict == "rolledback" then
                     local unit = rowStamp and rowStamp.unit or row.nativeId
-                    if R.removeUnit(username, "unit:" .. mailId .. ":" .. tostring(unit), row,
-                        { opId = mailId, unit = unit }) then dropped = dropped + 1
-                    else removed = false end
+                    local key = "unit:" .. mailId .. ":" .. tostring(unit)
+                    local taken
+                    if row.fullType == B.TYPE then
+                        taken = B.reclaim(username, key, scan, row, player)
+                    else
+                        taken = R.removeUnit(username, key, row, { opId = mailId, unit = unit })
+                    end
+                    if taken then dropped = dropped + 1 else removed = false end
                 else
                     removed = false
                 end
@@ -1477,6 +1487,7 @@ local function redeliverOne(player, login, box, entry, ms)
         entry.claimSeq, entry.claimedAt, entry.claimLogin = claimSeq, ms, login
         -- anchored to this session: wiping or replaying anything can never get it a second time
         R.anchorClaim(entry, player, login)
+        B.record(entry, result.items)
         anomaly(login, entry.id, "redelivered", { qty = result.qty })
     elseif result.kept then
         local child = splitDelivered(player, box, entry, claimSeq, result.kept, ms)
@@ -1998,7 +2009,7 @@ function M.reconcile(player)
         end
     end
     changed = redeliverMissing(player, username, account, scan, blockedLetters, ms) or changed
-    changed = reconcileMissingLetters(username, scan, blockedLetters) or changed
+    changed = reconcileMissingLetters(username, scan, blockedLetters, player) or changed
     local spent = {}
     for token, info in pairs(consumed) do
         local row = scan.byToken[token]
@@ -2025,16 +2036,16 @@ function M.reconcile(player)
         -- unreachable in the ordinary same-epoch case: an operator would never learn that the
         -- working set stopped shrinking because a lookup could not run (report ER-10).
         local key = "receipt:" .. receipt.id
-        local alive = R.sourceAlive(receipt.ref)
+        -- A return's ref is the letter; sourceAlive looks up the operation to find that letter.
+        local returning = receipt.kind == "return"
+        local alive = R.sourceAlive(returning and receipt.id or receipt.ref)
         if alive == nil then
             -- held with its own opId, which also keeps the receipt from being retired by any
             -- other path while this account has an open question about it
             R.hold(username, key, "source_state_unknown", { opId = receipt.id, kind = receipt.kind })
-        elseif alive == false then
-            -- the probe answered this time, so the earlier "could not ask" is resolved against
-            -- that observation and convergence resumes on its own. Only that one reason: this
-            -- key also holds a receipt whose replay could not be insured, and a readable source
-            -- must not clear a condition it says nothing about.
+        elseif alive == false or returning then
+            -- A readable return clears the lookup failure even while the letter waits.
+            -- Do not clear a replay failure that happens to share this key.
             local held = R.heldRecord(username, key)
             if held and not held.resolvedAt and held.reason == "source_state_unknown" then
                 R.resolveHold(username, key, "source_readable")
@@ -2043,7 +2054,8 @@ function M.reconcile(player)
         -- Retiring is a separate decision from reading: a save that still carries the pending
         -- record reopens the receipt (rule three), and only a receipt whose source this server
         -- established is gone, with no open question left on it, is filed.
-        if p.pendingOuts[receipt.id] then
+        -- Older saves may have closed a waiting return. Keep it open even if the lookup failed.
+        if p.pendingOuts[receipt.id] or (returning and alive ~= false) then
             R.reopenReceipt(username, receipt)
         elseif alive == false and not R.unresolvedOp(username, receipt.id)
             and not (carryOver[username] and carryOver[username][receipt.id]) then
@@ -2600,12 +2612,15 @@ local function harvestLedger()
     if J == nil or type(J.eachLedgerRow) ~= "function" then return end
     local judged, gaps = {}, {}
     harvestedMarks = {}
+    B.begin(md.meta)
     for _, h in ipairs(md.meta.history) do
         judged[h.epoch] = true
-        local complete, why = J.eachLedgerRow(h.epoch, function(row)
+        local complete, why, torn = J.eachLedgerRow(h.epoch, function(row)
             local s = tonumber(row.s)
             if s == nil or type(row.l) ~= "string" or row.l == "" or R.verdict(h.epoch, s) ~= "rolledback" then return end
-            if row.k == "claim" then noteLost(row, h.epoch, s)
+            if row.k == "claim" then
+                B.claim(h.epoch, row)
+                noteLost(row, h.epoch, s)
             elseif row.k == "start" then
                 R.harvestStart(row.l, { e = h.epoch, s = s, h = tonumber(row.h), life = tonumber(row.life) or 0,
                     seen = tonumber(row.sn) })
@@ -2615,6 +2630,7 @@ local function harvestLedger()
                 if prev == nil or R.later(h.epoch, s, prev.e, prev.s) then harvestedMarks[row.l] = { e = h.epoch, s = s } end
             end
         end, h.loadedSeq)
+        B.endEpoch(h.epoch, complete, torn)
         if not complete then
             gaps[h.epoch] = why or "incomplete"
             EC.log("recovery ledger " .. tostring(h.epoch) .. " incomplete (" .. tostring(why)

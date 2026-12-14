@@ -1803,6 +1803,20 @@ local function recoveryRow(username, rec, scan, pdata)
         fingerprint.blocked = blocked
         fingerprint.letter = entry and { state = entry.state, claimSeq = entry.claimSeq,
             owner = entry.owner, units = entry.units, outUnits = entry.outUnits } or "none"
+    elseif rec.reason == "board_unverified" then
+        local unit = scan and M.heldUnit(scan, rec)
+        local snapshot, blocked = S.BoardDelivery.review(unit, rec)
+        out.blocked = blocked
+        out.presentQty = scan and (unit and 1 or 0) or nil
+        out.actions.remove = snapshot ~= nil
+        if unit then out.item, out.nativeIds = unit.fullType, { unit.nativeId } end
+        if snapshot then
+            fingerprint.board = unit.nativeId
+            fingerprint.parts = {}
+            for _, part in ipairs(S.Codec.fittedParts(unit.item)) do
+                fingerprint.parts[part:getPartType()] = Rcv.nativeId(part)
+            end
+        end
     elseif rec.reason == "unit_spent_by_other" and rec.unit ~= nil then
         -- the object the record names, as the scan sees it now: an administrator may take it back
         -- (snapshot kept, M.reclaimHeld); it leaves the page by itself once the object is gone
@@ -2489,8 +2503,13 @@ S.handlers["admin.recovery"] = function(player, args)
             { ok = refused == 0, error = refused > 0 and "recovery_approve_failed" or nil,
                 key = key, decision = decision, approvalToken = table.concat(named, ","), refused = refused })
     end
-    if decision == "remove" and row.reason == "unit_spent_by_other" then
-        local done = M.reclaimHeld(online, target, held, scan)
+    if decision == "remove" and (row.reason == "unit_spent_by_other" or row.reason == "board_unverified") then
+        local done
+        if row.reason == "board_unverified" then
+            done = S.BoardDelivery.removeReviewed(target, M.heldUnit(scan, held), held, admin)
+        else
+            done = M.reclaimHeld(online, target, held, scan)
+        end
         Rcv.transmit(online)
         X.emit("recovery.adminResolved", { admin = admin, username = target, key = key,
             decision = decision, item = row.item, qty = done and 1 or 0, stuck = done and 0 or 1 })

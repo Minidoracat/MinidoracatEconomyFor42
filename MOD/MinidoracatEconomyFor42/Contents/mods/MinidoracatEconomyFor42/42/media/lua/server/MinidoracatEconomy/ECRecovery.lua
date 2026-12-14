@@ -810,6 +810,7 @@ function R.heldCount(username, traceable)
         -- what another account's receipt or letter names is that account's doing, and two objects
         -- under one unit is what the backpack shows: neither is this holder's own request
         if not rec.resolvedAt and not claimedHold(key, rec) and rec.reason ~= "unit_spent_by_other"
+            and rec.reason ~= "board_unverified"
             and rec.reason ~= "duplicate_unit" and rec.detailCode ~= "letter_other_account" then n = n + 1 end
     end
     return n
@@ -1928,7 +1929,11 @@ function R.reclaimClosed(above, downTo)
     for _, r in pairs(md.recovery.ops) do
         local aged = type(r.closed) == "number" and now - r.closed >= R.RECLAIM_MIN_CLOSED_MS
         local verdict = aged and R.transferVerdict(r) or nil
-        if verdict == "survived" or verdict == "unknown" then closed[#closed + 1] = r end
+        -- An older save may have closed a waiting return before its owner can log in to reopen it.
+        if (verdict == "survived" or verdict == "unknown")
+            and (r.kind ~= "return" or R.sourceAlive(r.id) == false) then
+            closed[#closed + 1] = r
+        end
     end
     EC.sortSafe(closed, function(a, b)
         local sa, sb = standing[a.id] == true, standing[b.id] == true

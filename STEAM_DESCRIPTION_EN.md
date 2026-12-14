@@ -28,7 +28,7 @@ An economy system for Build 42 [b]dedicated multiplayer servers[/b]: earn Surviv
 [*] [b]Player market, auctions and buy orders[/b]: list at a fixed price, auction, or post what you want to buy, at any terminal
 [*] [b]Player transfers[/b]: send currency straight to another player when the server allows it
 [*] [b]Guide to the nearest terminal[/b]: direction and distance, a golden arrow that stops on arrival; with MiniMap, terminals and ATMs show on the maps
-[*] [b]Mailbox[/b]: purchases, wins and returns arrive here and survive your character's death
+[*] [b]Mailbox[/b]: claim purchases, auction wins and returned items here. Unclaimed items stay in your mailbox even if your character dies.
 [*] [b]Rewards and seasons[/b]: daily online rewards, survival milestones, holdings and survival leaderboards
 [*] [b]Market radio[/b]: tune a radio to a trade station's market broadcast (server option)
 [*] [b]Admin reports[/b]: inflow and outflow, money supply, top items and shop sales on one page

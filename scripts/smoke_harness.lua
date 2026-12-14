@@ -1287,6 +1287,8 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: large PNG cache verifica
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: unknown existence, torn append and undecodable cache
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: inaccessible inbox masquerading as empty
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: pending clear denied and legacy device paths
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: return receipts across saves (scenario 42: open, pruning, reopening, failed and recovered lookup, claim, repeat, retirement, missing)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 43   -- +43: skateboard delivery, swaps, lost claims, evidence gaps and review (BD)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -6830,6 +6832,63 @@ io.write("scenario 42: provenance across escrow and independent saves\n")
         reconcileNow(seller)
         check(tally(seller, "Base.CannedCorn") == 2 and #M.list(seller:getUsername()) == 1,
             "the mixed-lot return has an idempotent resolution receipt")
+        local login, opId, mailId = seller:getUsername(), mixed.listingId, returns[1].id
+        local R = S.Recovery
+        local receipt = R.receipt(opId)
+        check(receipt.kind == "return" and opId ~= mailId and receipt.ref == mailId
+            and not seller.modData[KEY].pendingOuts[opId] and not receipt.closed,
+            "a saved return keeps its receipt open while the separate letter is unclaimed")
+        local open = R.openReceiptCount(login)
+        assert(R.closeReceipt(login, receipt, nowMs - R.RECLAIM_MIN_CLOSED_MS))
+        assert(R.transferVerdict(receipt) == "survived")
+        R.reclaimClosed(0, 0)
+        check(R.receipt(opId) == receipt and receipt.closed and #M.list(login) == 1,
+            "pruning leaves an older save's closed but unclaimed return alone before login")
+        reconcileNow(seller)
+        reconcileNow(seller)
+        check(not receipt.closed and R.openReceiptCount(login) == open and #M.list(login) == 1
+            and seller.inventory.count("Base.CannedCorn") == 0,
+            "rechecking reopens an early closure once without delivering the return")
+
+        assert(R.closeReceipt(login, receipt, nowMs - R.RECLAIM_MIN_CLOSED_MS))
+        local entryOf = M.entryOf
+        M.entryOf = function(name, id)
+            if id == mailId then error("probe: return lookup failed") end
+            return entryOf(name, id)
+        end
+        R.reclaimClosed(0, 0)
+        reconcileNow(seller)
+        M.entryOf = entryOf
+        local held = R.heldRecord(login, "receipt:" .. opId)
+        check(R.receipt(opId) == receipt and not receipt.closed and held and not held.resolvedAt
+            and held.reason == "source_state_unknown", "an unreadable return survives pruning and waits for review")
+        reconcileNow(seller)
+        check(held and held.resolvedAt and held.note == "source_readable" and not receipt.closed
+            and R.openReceiptCount(login) == open and #M.list(login) == 1 and seller.inventory.count("Base.CannedCorn") == 0,
+            "a readable return clears the lookup failure before the letter is claimed")
+
+        assert(M.claim(seller, mailId).ok)
+        reconcileNow(seller)
+        check(receipt.closed and R.openReceiptCount(login) == open - 1 and #M.list(login) == 0
+            and seller.inventory.count("Base.CannedCorn") == 1, "claiming the return settles its receipt")
+        local closed = receipt.closed
+        nowMs = nowMs + 1000
+        reconcileNow(seller)
+        check(receipt.closed == closed and not M.claim(seller, mailId).ok and tally(seller, "Base.CannedCorn") == 2,
+            "another pass and another claim cannot deliver the return twice")
+        nowMs = closed + R.RECLAIM_MIN_CLOSED_MS
+        R.reclaimClosed(0, 0)
+        check(not R.receipt(opId), "pruning can retire a settled return once the grace period ends")
+
+        -- Independent save: the letter is gone, but the operation receipt remains.
+        local box = saved.mailbox.byOwner[login]
+        box.entries[mailId], box.unclaimed = nil, 0
+        seller.inventory.items, seller.modData = {}, copy(oldPlayer)
+        restart(saved)
+        reconcileNow(seller)
+        check(R.receipt(opId).closed and #M.list(login) == 0 and seller.inventory.count("Base.CannedCorn") == 0
+            and Mk.listingExists(oldId) and tally(seller, "Base.CannedCorn") == 1,
+            "a missing return letter settles its receipt without another delivery")
     end
 
     do
@@ -27509,6 +27568,293 @@ local axeListed = cmd(seller, "market.list", { itemIds = { axe.id }, price = 30 
 check(axeListed.ok == true and #axe.parts == 0 and seller.inventory:contains(scope)
     and modDataStore[EC.MODDATA_KEY].market.listings[axeListed.listingId].snapshot.parts == nil,
     "WP-8: an ordinary weapon's attachment still goes back to the seller and the weapon is listed bare")
+;(function()
+    local R, M, J = S.Recovery, S.Mailbox, S.RecoveryJournal
+    local W, T, D = "SkateboardWheels", "SkateboardTrucks", "SkateboardDeck"
+    local originalCore, version = getCore, "42.22.2"
+    local realSync, syncedBoards = syncHandWeaponFields, {}
+    syncHandWeaponFields = function(player, host)
+        assert(player and host and host:getWeaponPart(D) and itemContainers[host])
+        if player:getCurrentSquare() or itemContainers[host] == player:getInventory() then
+            syncedBoards[#syncedBoards + 1] = host
+        end
+    end
+    getCore = function() return { getVersion = function() return version .. " test" end } end
+    local name, path, inv, before, own, myWheel, b, w, t, mark, order
+    local function buy(deny)
+        modDataStore[EC.MODDATA_KEY] = nil
+        files, sentCommands = {}, {}
+        files[Codec.FILE] = { lines = { '{"categories":["SportsWeapon"],"types":[],"excludeTypes":[]}' }, opens = 0 }
+        nowMs = nowMs + 61000
+        fire("OnServerStarted")
+        name = "sk-buyer"
+        buyer, seller = fakePlayer(name), fakePlayer("sk-seller")
+        buyer.x, buyer.y, seller.x, seller.y = 101, 200, 101, 200
+        onlinePlayers = { boss, seller, buyer }
+        cmd(boss, "terminal.register", { x = 100, y = 200, z = 0, kind = "atm" })
+        L.credit(name, "survivor", 500, "SYSTEM_MINT", { requestId = "buyer", reasonCode = "t" })
+        L.credit("sk-seller", "survivor", 500, "SYSTEM_MINT", { requestId = "seller", reasonCode = "t" })
+        local sale = seller.inventory:AddItem(instanceItem(BOARD))
+        order = cmd(seller, "market.list", { itemIds = { sale.id }, price = 30 }).listingId
+        inv = buyer.inventory
+        own = inv:AddItem(instanceItem(BOARD))
+        myWheel = own:getWeaponPart(W)
+        proofSettle()
+        before = copyOf(S.modData())
+        path = EC.Export.ROOT .. "/recovery/parts/" .. before.meta.epoch .. ".json"
+        writerDeny[path] = deny
+        local saleResult = cmd(buyer, "market.buy", { listingId = order, price = 30 })
+        assert(saleResult.ok and saleResult.delivered, saleResult.error)
+        b = inv.items[2]
+        w, t, mark = b:getWeaponPart(W), b:getWeaponPart(T), R.stampOf(b)
+        proofSettle()
+        writerDeny[path] = nil
+    end
+    local function removePair()
+        b:detachWeaponPart(w); b:detachWeaponPart(t)
+        inv:AddItem(w); inv:AddItem(t)
+    end
+    local function exchange(slot)
+        local a, z = own:getWeaponPart(slot), b:getWeaponPart(slot)
+        own:detachWeaponPart(a); b:detachWeaponPart(z)
+        own:attachWeaponPart(z, true); b:attachWeaponPart(a, true)
+    end
+    local function twice()
+        modDataStore[EC.MODDATA_KEY] = before
+        restart()
+        for _ = 1, 2 do assert(M.reconcile(buyer)); proofPump(name) end
+    end
+    local function held()
+        return inv:contains(b) and #R.heldRecords(name) == 1 and R.heldCount(name, true) == 0
+    end
+    buy()
+    local doc = files[path] and EC.jsonDecode(files[path].lines[1])
+    check(doc and #doc.parts == 3 and doc.boardId == b.id and doc.claimSeq == mark.seq and not R.stampOf(w),
+        "BD-1: the proof names the delivered board and three parts, no part is a separate letter")
+    removePair()
+    restart()
+    check(M.reconcile(buyer) and inv:contains(b) and inv:contains(w) and inv:contains(t) and not R.heldRecord(name, "inventory"),
+        "BD-2: a saved trade keeps the board and both loose parts")
+    buy(); removePair(); twice()
+    check(not inv:contains(b) and not inv:contains(w) and not inv:contains(t) and own:getWeaponPart(W) == myWheel
+        and #R.heldRecords(name) == 0, "BD-3: two passes reclaim only the rolled back delivery")
+    local again = cmd(buyer, "market.buy", { listingId = order, price = 30 })
+    check(again.ok and again.delivered and #inv.items == 2 and loose(inv) == 0 and inv.items[2]:getWeaponPart(W) ~= w
+        and inv.items[2]:getWeaponPart(T) and L.getBalance(name, "survivor").available == 470,
+        "BD-4: one new pair after repurchase, one charge")
+    buy(); exchange(W); sentItemPackets = {}; twice()
+    local announced = 0
+    for _, packet in ipairs(sentItemPackets) do
+        if packet.container == inv and packet.add and packet.add[1] == myWheel then announced = announced + 1 end
+    end
+    check(announced == 1 and #syncedBoards == 1 and syncedBoards[1] == own
+        and not inv:contains(b) and inv:contains(myWheel) and own:getWeaponPart(W) == nil and own:getWeaponPart(T)
+        and own:getWeaponPart(D) and #R.heldRecords(name) == 0, "BD-5: exchanged wheel comes off the other board, replacement stays")
+    buy(); exchange(D); twice()
+    check(held() and own:getWeaponPart(D) and b:getWeaponPart(D), "BD-6: never take a deck off another board")
+    buy(); exchange(W); inv.maxWeight = 1; twice()
+    check(held() and b:getWeaponPart(W) == myWheel and own:getWeaponPart(W) == w, "BD-7: no room for the replacement, no change")
+    buy(); removePair(); files[J.ledgerPath(mark.epoch)] = nil; twice()
+    check(held() and inv:contains(w) and inv:contains(t), "BD-8: no claim journal, no removal")
+    buy(); removePair()
+    if files[path] then table.insert(files[path].lines, "{") end
+    twice()
+    check(held() and inv:contains(w) and inv:contains(t), "BD-9: incomplete part file invalidates earlier rows")
+    buy(); removePair()
+    local twin = part(w:getFullType())
+    twin.modData = copyOf(w.modData)
+    inv:AddItem(twin)
+    twice()
+    check(held() and inv:contains(w) and inv:contains(twin), "BD-10: two candidates for one slot, leave both")
+    buy(); removePair(); w.modData = {}; twice()
+    check(held() and inv:contains(w), "BD-11: even a matching id does not replace the delivery link")
+    buy(); removePair(); w.id = w.id + 100000; twice()
+    check(held() and inv:contains(w), "BD-12: the slot mark alone is insufficient")
+    buy(); exchange(W); files[path] = nil; twice()
+    check(held() and b:getWeaponPart(W) == myWheel, "BD-13: missing details protect a fitted replacement without using a transfer slot")
+    buy(true)
+    check(inv:contains(b) and M.entryOf(name, mark.mailId).state == "claimed" and not cmd(buyer, "mail.claim", { mailId = mark.mailId }).ok,
+        "BD-14: a failed private write never reissues the board")
+    twice()
+    check(held(), "BD-15: failed private write leaves a reviewable board on rollback")
+    buy()
+    local snap = Codec.snapshot(b)
+    local soldBack = cmd(buyer, "market.list", { itemIds = { b.id }, price = 30 })
+    check(soldBack.ok and not inv:contains(b) and not snap.parts[W].modData,
+        "BD-16: no link enters the trade snapshot and the intact board can be resold")
+    local second = cmd(seller, "market.buy", { listingId = soldBack.listingId, price = 30 })
+    restart()
+    check(second.ok and second.delivered and M.reconcile(seller) and M.reconcile(buyer) and #seller.inventory.items == 1
+        and #inv.items == 1 and #R.heldRecords(name) == 0, "BD-17: an ordinary second sale survives a reload")
+    buy()
+    before = copyOf(S.modData())
+    before.mailbox.byOwner[name].entries[mark.mailId] = nil
+    nowMs = nowMs + M.CLAIMED_TTL_MS + 1
+    twice()
+    check(inv:contains(b) and #R.heldRecords(name) == 0, "BD-18: expiry of a saved letter is not rollback")
+    buy()
+    local e = M.add(name, { item = BOARD, kind = "return", qty = 2, snapshot = Codec.snapshot(own) })
+    inv.maxWeight = inv.weight() + 0.5
+    local split = M.claim(buyer, e.id)
+    local child = R.stampOf(inv.items[3])
+    check(split.deliveredQty == 1 and child and child.parentMailId == e.id and files[path] and #files[path].lines == 2,
+        "BD-19: only the fitted unit receives a child proof")
+    inv.maxWeight = 50
+    local rest = M.claim(buyer, e.id)
+    check(rest.ok and rest.deliveredQty == 1 and files[path] and #files[path].lines == 3,
+        "BD-20: claiming the remainder adds just one record")
+    twice()
+    check(#inv.items == 1 and inv:contains(own) and #R.heldRecords(name) == 0,
+        "BD-21: partial delivery and its remainder retain distinct units")
+    buy(); version = "42.99.0"; twice()
+    check(held(), "BD-22: an unverified game version is review only")
+    version = "42.22.2"
+    buy()
+    for _, p in ipairs(b.parts) do p.modData = {} end
+    files[path] = nil
+    twice()
+    local rec = R.heldRecords(name)[1] or {}
+    check(held() and rec.reason == "board_unverified", "BD-23: old boards are held once without retroactive marks")
+    b.favorite = true
+    local row = (cmd(boss, "admin.recovery", { action = "list", username = name }).records or {})[1] or {}
+    local args = { action = "resolve", username = name, key = rec.key, decision = "remove", revision = row.revision, note = "reviewed" }
+    seller.role = "moderator"
+    check(cmd(seller, "admin.recovery", { action = "list", username = name }).ok
+        and not cmd(seller, "admin.recovery", args).ok and inv:contains(b), "BD-24: a reader cannot take the board")
+    args.requestId = nil
+    local removed = cmd(boss, "admin.recovery", args)
+    local kept
+    for _, record in pairs(S.modData().recovery.reclaims) do if record.item == BOARD then kept = record.snapshot end end
+    check(removed.ok and not inv:contains(b) and kept and kept.parts[W] and #R.heldRecords(name) == 0,
+        "BD-25: an authorized removal keeps a returnable board snapshot")
+    buy()
+    buyer.hours = 10
+    local mail = M.add(name, { item = BOARD, kind = "return", qty = 1, snapshot = Codec.snapshot(own) })
+    assert(M.claim(buyer, mail.id).ok)
+    local previous = inv.items[3]
+    local first = R.stampOf(previous)
+    inv:Remove(previous)
+    buyer = newSave(buyer, 8)
+    cmd(buyer, "hello"); proofPump(name)
+    local latest = inv.items[3] and R.stampOf(inv.items[3])
+    local proof = files[path] and files[path].lines[3] and EC.jsonDecode(files[path].lines[3])
+    check(latest and latest.unit == first.unit and latest.seq ~= first.seq and proof and proof.boardId == inv.items[3].id
+        and proof.claimSeq == latest.seq and inv.items[3].id ~= previous.id, "BD-26: actual redelivery has fresh evidence for the same unit")
+    assert(M.reconcile(buyer))
+    check(#inv.items == 3 and files[path] and #files[path].lines == 3, "BD-27: two sightings do not issue another board or proof")
+    buy(); removePair(); t.equipped = true; twice()
+    check(held() and inv:contains(w) and inv:contains(t), "BD-28: equipped part prevents any removal")
+    buy(); exchange(W)
+    local accept = inv.AddItem
+    inv.AddItem = function(self, obj) if obj ~= myWheel then return accept(self, obj) end end
+    twice()
+    check(held() and own:getWeaponPart(W) == w and b:getWeaponPart(W) == myWheel and loose(inv) == 0,
+        "BD-29: failed insertion restores both boards before any other object leaves")
+    buy(); removePair()
+    local erase = inv.Remove
+    inv.Remove = function(self, obj) if obj ~= b then erase(self, obj) end end
+    twice()
+    check(held() and inv:contains(w) and inv:contains(t) and loose(inv) == 2,
+        "BD-30: a refused main removal puts the staged pair back once")
+    buy(); removePair(); files[path].lines[2] = files[path].lines[1]; twice()
+    check(held() and inv:contains(w) and inv:contains(t), "BD-31: duplicate delivery proofs are not authority")
+    buy(); exchange(W); files[path] = nil; twice()
+    local card = cmd(boss, "admin.recovery", { action = "list", username = name }).records[1]
+    exchange(W)
+    local stale = cmd(boss, "admin.recovery", { action = "resolve", username = name, key = card.key,
+        decision = "remove", revision = card.revision, note = "reviewed" })
+    check(stale.error == "recovery_stale" and held() and b:getWeaponPart(W) == w, "BD-32: changing the parts invalidates a removal decision")
+    buy()
+    local empty = M.add(name, { kind = "restore", item = BOARD, qty = 1, snapshot = Codec.withoutParts(Codec.snapshot(own)) })
+    assert(M.claim(buyer, empty.id).ok)
+    local bare = inv.items[3]
+    twice()
+    check(not inv:contains(b) and inv:contains(bare) and #R.heldRecords(name) == 1 and #files[path].lines == 1,
+        "BD-33: an old empty snapshot cannot poison another board's proof")
+    buy(); exchange(W); exchange(T)
+    local myTrucks = b:getWeaponPart(T)
+    twice()
+    check(not inv:contains(b) and inv:contains(myWheel) and inv:contains(myTrucks) and loose(inv) == 2
+        and own:getWeaponPart(D) and not own:getWeaponPart(T) and not own:getWeaponPart(W) and #R.heldRecords(name) == 0,
+        "BD-34: retrieve wheels before trucks on another board; keep both replacements")
+    buy()
+    local e2 = M.add(name, { kind = "return", item = BOARD, qty = 1, snapshot = Codec.snapshot(own) })
+    assert(M.claim(buyer, e2.id).ok)
+    local other = inv.items[3]
+    local pair2 = other:getWeaponPart(W)
+    b:detachWeaponPart(w); other:detachWeaponPart(pair2)
+    b:attachWeaponPart(pair2); other:attachWeaponPart(w)
+    modDataStore[EC.MODDATA_KEY] = before
+    restart()
+    assert(M.reconcile(buyer))
+    check(#inv.items == 1 and inv:contains(own) and #R.heldRecords(name) == 0,
+        "BD-35: two lost boards with exchanged wheels settle in a single scan")
+    buy(); files[path] = nil; b.favorite = true; twice()
+    local favorite = cmd(boss, "admin.recovery", { action = "list", username = name }).records[1]
+    check(held() and favorite.actions.remove, "BD-36: a favorite blocks sale, not an authorized recovery review")
+    buy(); removePair()
+    table.insert(files[J.ledgerPath(mark.epoch)].lines, "{")
+    twice()
+    check(held() and inv:contains(w) and inv:contains(t), "BD-37: incomplete claim history does not justify disassembly")
+    buy(); exchange(T); twice()
+    check(held() and own:getWeaponPart(T) == t and own:getWeaponPart(W) == myWheel,
+        "BD-38: a truck underneath the other board's own wheels must stay in place")
+    buy()
+    local ownBag = inv:AddItem(instanceItem("Base.Bag_ALICEpack"))
+    local nested = fakeInventory(30)
+    ownBag.getInventory = function() return nested end
+    inv:Remove(own); nested:AddItem(own)
+    exchange(W)
+    buyer.current, buyer.square = nil, nil
+    syncedBoards = {}
+    twice()
+    local pending = #syncedBoards == 0
+    buyer.current, buyer.square = {}, {}
+    for i=1,3 do S.flushItemSyncs() end
+    check(pending and #syncedBoards == 1 and syncedBoards[1] == own and inv:contains(myWheel) and nested:contains(own),
+        "BD-39: notify a bagged host once the holder has a square")
+    buy(); inv:Remove(b); seller.inventory:AddItem(b)
+    modDataStore[EC.MODDATA_KEY] = before; restart()
+    assert(M.reconcile(seller))
+    check(seller.inventory:contains(b) and R.heldCount("sk-seller") == 1 and R.heldCount("sk-seller", true) == 0,
+        "BD-40: a different holder is not the original recipient")
+    buy()
+    local bad = EC.Export.ROOT .. "/recovery/parts/" .. before.meta.epoch .. ".json"
+    table.insert(files[bad].lines, "{")
+    restart()
+    before = copyOf(S.modData())
+    local fresh = M.add(name, { kind = "return", item = BOARD, qty = 1, snapshot = Codec.snapshot(own) })
+    assert(M.claim(buyer, fresh.id).ok)
+    local newer = inv.items[3]
+    twice()
+    check(not inv:contains(newer) and inv:contains(b) and #R.heldRecords(name) == 0,
+        "BD-41: a gap before a new delivery cannot invalidate it")
+    buy(); removePair()
+    R.newLife(name, nil)
+    twice()
+    check(R.life(name) == 1 and not inv:contains(b) and not inv:contains(w) and not inv:contains(t)
+        and inv:contains(own) and #R.heldRecords(name) == 0,
+        "BD-42: a death in the lost interval does not transfer the originals to another login")
+    buy(); removePair()
+    local readNormally = getFileReader
+    getFileReader = function(file, create)
+        local f = readNormally(file, create)
+        if file == J.ledgerPath(mark.epoch) and f then
+            local nextLine = f.readLine
+            f.readLine = function() local l = nextLine(); if l ~= nil then return l end end
+        end
+        return f
+    end
+    twice()
+    getFileReader = readNormally
+    local uncertain = held() and inv:contains(w) and inv:contains(t)
+    local review = cmd(boss, "admin.recovery", { action = "list", username = name }).records[1] or {}
+    local decision = cmd(boss, "admin.recovery", { action = "resolve", username = name, key = review.key,
+        decision = "remove", revision = review.revision, note = "verified" })
+    check(uncertain and decision.ok and not inv:contains(b) and inv:contains(w) and inv:contains(t),
+        "BD-43: an interrupted read needs review; only the inspected board is removed")
+    getCore, syncHandWeaponFields = originalCore, realSync
+end)()
 instanceItem = realInstance
 onlinePlayers = {}
 end)()

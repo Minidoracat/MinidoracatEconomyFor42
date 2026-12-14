@@ -9,7 +9,7 @@
                            S.onlineLogin／S.onlineNames／claimedName 的實作），其他檔一律 0；
                            getOnlinePlayers() 只准 ECServer／ECIdentity（在線迭代必須經
                            S.forEachOnline 的身分過濾）
- 12c. recovery 以登入名為範圍 — ECRecovery.lua、ECRecoveryJournal.lua 不准出現 S.principal( 與
+ 12c. recovery 以登入名為範圍 — ECRecovery.lua、ECRecoveryJournal.lua、ECBoardDelivery.lua 不准出現 S.principal( 與
                            S.onlinePlayer(（帳號可能有多個登入名＝多個存檔；用 S.login／S.onlineLogin）。
                            `--self-test-identity` 對 12b／12c 植入違規自證
  12d. 物品 modData 通知入口 — syncItemModData 這個名字（直接呼叫、pcall(syncItemModData, …)、別名都算）只准
@@ -106,7 +106,7 @@ IDENTITY_BASELINE = {"ECServer.lua": 4}
 # ---- recovery 以登入名為範圍（第 12c 項）----
 # receipt／hold／journal／pendingOuts 屬於單一存檔（登入名）；帳號可能有多個登入名，拿帳號去找
 # 在線玩家會用 A 角色的背包判斷 B 存檔的 pending（合併設計 §3、§9-5、§9-9）。
-RECOVERY_LOGIN_FILES = {"ECRecovery.lua", "ECRecoveryJournal.lua"}
+RECOVERY_LOGIN_FILES = {"ECRecovery.lua", "ECRecoveryJournal.lua", "ECBoardDelivery.lua"}
 _RECOVERY_ACCOUNT_CALL = re.compile(r"\bS\s*\.\s*(principal|onlinePlayer)\s*\(")
 _ID_LONG_COMMENT = re.compile(r"--\[(=*)\[.*?\]\1\]", re.DOTALL)
 _ID_LONG_STRING = re.compile(r"\[(=*)\[.*?\]\1\]", re.DOTALL)
@@ -167,6 +167,7 @@ def self_test_identity():
         ("recovery 用登入名", [("ECRecovery.lua", "local p = S.onlineLogin(u)\nlocal l = S.login(p)\n")], False),
         ("recovery 問帳號", [("ECRecovery.lua", "local a = S.principal(p)\n")], True),
         ("journal 以帳號找在線玩家", [("ECRecoveryJournal.lua", "local p = S.onlinePlayer(u)\n")], True),
+        ("滑板回收以帳號找在線玩家", [("ECBoardDelivery.lua", "local p = S.onlinePlayer(u)\n")], True),
         ("recovery 註解與字串不算", [("ECRecovery.lua", "-- S.principal(p)\nlocal s = \"S.onlinePlayer(x)\"\n")], False),
         ("其他檔可問帳號", [("ECMailbox.lua", "local a = S.principal(p)\nlocal q = S.onlinePlayer(a)\n")], False),
     )

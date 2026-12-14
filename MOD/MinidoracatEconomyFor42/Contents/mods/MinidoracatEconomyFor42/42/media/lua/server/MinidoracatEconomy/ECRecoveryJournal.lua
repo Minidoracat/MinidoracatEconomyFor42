@@ -968,7 +968,7 @@ function J.eachLedgerRow(epoch, fn, loadedSeq)
         EC.log("recovery ledger " .. tostring(epoch) .. " read stopped: " .. tostring(err))
         return false, "read_failed"
     end
-    return true
+    return true, nil, torn
 end
 
 S.RecoveryJournal = J
