@@ -47,8 +47,8 @@ export const MOD_STORAGE_ID = "minidoracateconomyfor42";
 export const ECONOMY_SUBDIR = "MinidoracatEconomy";
 export const SWITCH_MARKER = "MinidoracatEconomy.switch";
 
-const LEGACY_SEGMENTS = ["Lua", ECONOMY_SUBDIR] as const;
-const RC4_SEGMENTS = ["mod_storage", MOD_STORAGE_ID, ECONOMY_SUBDIR] as const;
+export const LEGACY_SEGMENTS = ["Lua", ECONOMY_SUBDIR] as const;
+export const RC4_SEGMENTS = ["mod_storage", MOD_STORAGE_ID, ECONOMY_SUBDIR] as const;
 
 function errorCode(err: unknown): string | undefined {
   if (typeof err === "object" && err !== null && "code" in err && typeof err.code === "string") return err.code;

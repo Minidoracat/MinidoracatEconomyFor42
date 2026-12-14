@@ -237,7 +237,7 @@
 
 - **在哪裡查伺服器實際路徑**：管理台「系統」頁的「資料路徑」會顯示目前伺服器實際生效的**根目錄**，以及事件檔、收據目錄、稽核檔、心跳檔與圖示資料夾（並非每一個子檔都會單獨列出；`identity/`、`recovery/ledger/`、`catalog.json`、`whitelist.json`、`wanted-memos.json`、`entitlements-journal.json`、`durable.json`、`epochs.json`、`inbox/` 皆位於同一根目錄下）。
 - **目前出站通道是 `events-YYYYMMDD.json`**：經濟事件直接逐行寫在根目錄下的 `events-YYYYMMDD.json`（NDJSON），沒有早期設計稿裡提到的獨立 `outbox/` 目錄；外部存入訂單仍寫在 `inbox/<orderId>.json`。
-- **不自動搬檔、不自動刪檔，沒有自動搬遷命令**：MOD 與 companion 都不會把舊根資料自動搬到新根，也不會自動刪除舊樹或合併兩根內容；備份、搬移與還原一律使用主機既有工具離線完成。
+- **不自動搬檔、不自動刪檔，沒有自動搬遷命令**：MOD 與 companion 都不會把舊根資料自動搬到新根，也不會自動刪除舊樹或合併兩根內容；備份、搬移與還原一律使用主機既有工具離線完成。兩根都已有檔時，另有離線唯讀的合併工具（見下方「已在 42.23 跑過舊版」）。
 - **啟動防呆（舊根還在或不明就停止）**：MOD 與 companion 啟動前都會檢查舊根 `{cachedir}/Lua/MinidoracatEconomy` 與切換記號 `{cachedir}/MinidoracatEconomy.switch` 都不存在。只要舊根還在、狀態不明或切換記號存在，雙端都會**拒絕啟動／停止寫入**，防止新舊分叉或遮蔽既有歷史。
 
 ### 42.22 → 42.23 具體切換步驟
@@ -253,13 +253,37 @@
    - 檢查交換目錄內的事件、收據、市場、稽核和復原日誌。非空 NDJSON 檔須為完整 UTF-8、每行都是完整 JSON 且末尾有換行。遇到半行、無換行或非空保護檔，先核清再搬，勿直接續寫。
    - 列出舊根 `inbox/`、`receipts/`、`market/`、`recovery/` 下的檔名，比對 Windows 保留名（`CON`、`PRN`、`AUX`、`NUL`、`COM1`–`COM9`、`LPT1`–`LPT9`，不分大小寫）。保留名訂單須在搬移前核清，不能直接改單號。若有保留名帳號目錄，先記下舊名與雜湊；移至新根後只在 `receipts/`、`market/`、`recovery/` 下將該段改成 `acct.` 加原名（如 `CON` → `acct.CON`），保留原大小寫。目標已存在就停止，不能合併。第 7 步設好 `.env` 後，仍保留切換記號時在 `companion/` 執行 `node --env-file=.env src/index.ts --check-storage-names`（只掃新根檔名，不啟動服務），未通過勿解鎖。還原舊版用原名冷備份。
 5. **外移並保留 companion 私有 state**：將原本放在交換目錄內（例如 `Lua/MinidoracatEconomy/companion-state/`）的私有 state 完整移至經濟資料根目錄**之外**的獨立私有目錄，並在 `companion/.env` 設 `COMPANION_STATE_DIR` 指向該目錄。**務必保留既有舊內容**（checkpoint、`orders.json`、hash、身分匯出世代），不可清空重來，否則會遺失訂單去重索引、導致事件重播或匯出世代異常。
-6. **確認目標完全不存在後同卷 rename**：確認 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy` **完全不存在**（切勿預先建立空資料夾），確保父層 `{cachedir}/mod_storage/minidoracateconomyfor42` 存在且權限正確，以同卷 `mv`（rename）將舊 `{cachedir}/Lua/MinidoracatEconomy` 整樹一次移至 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy`。
+6. **確認目標完全不存在後同卷 rename**（新根已經存在、裡面有檔，代表已在 42.23 跑過舊版，改走下方「已在 42.23 跑過舊版」，不要執行這一步）：確認 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy` **完全不存在**（切勿預先建立空資料夾），確保父層 `{cachedir}/mod_storage/minidoracateconomyfor42` 存在且權限正確，以同卷 `mv`（rename）將舊 `{cachedir}/Lua/MinidoracatEconomy` 整樹一次移至 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy`。
 7. **更新 companion 與日報設定**：
    - 更新 companion 程式到本版（舊版 companion 只會讀舊根）。`companion/.env` 的 `ECONOMY_DIR` 留空即新根；若填寫只能是新根的絕對路徑（例：`/path/to/Zomboid/mod_storage/minidoracateconomyfor42/MinidoracatEconomy`）。
    - 確認 `COMPANION_STATE_DIR` 指向第 5 步的獨立私有目錄。
    - 另開新的 `REPORT_OUTPUT_DIR` 供切換後的日報使用，並**保留舊報表目錄**以便處理既有 `pending` 日期，不要把新舊來源混在同一個日報輸出目錄。
 8. **核對完成才清除切換記號**：比對新根的逐檔雜湊與冷備份一致（扣除外移的私有 state），確認舊根 `{cachedir}/Lua/MinidoracatEconomy` 已完全不存在、沒有非空的 `.pending.json` 檔且 `.env` 路徑無誤。**切換記號 `{cachedir}/MinidoracatEconomy.switch` 只在以上核對全部驗證完成、準備啟動雙端前才移除**；只要仍有兩根並存或狀態不明，就保留記號並維持停機排查。
 9. **啟動並驗收**：切換為對應版本的遊戲伺服器、MOD 與 companion 後啟動雙端，逐項走完下方「確認清單」，全部通過後才恢復自動重啟守護、日報排程與外部積分收單。
+
+### 已在 42.23 跑過舊版（兩個根目錄都有檔）
+
+遊戲先升到 42.23、MOD 還是 42.22.2-0.34.0 以前的版本時，伺服器讀得到舊根，新寫入卻落在新根，兩邊的同名檔各缺一段（新根的檔會遮住舊根的同名檔）。這時本版會停用經濟系統、companion 拒絕啟動，兩根都不會被改動。合併前盡量不要再開服或做身分操作（改綁、指定主帳號、手動匯入白名單），也不要手改或刪除任何一根。
+
+**停服到開服請排在同一個維護窗口**：開服時距離最後一次心跳超過 24 小時，所有進行中的拍賣都會取消並退還；5 分鐘到 24 小時之間則全部延長。
+
+1. 照上方第 1–3 步停機、停收單並建立切換記號。
+2. 同一切點冷備份世界存檔、舊根、新根與舊 companion 的私有 state，並記下逐檔雜湊。
+3. 用本版的 companion 執行合併工具（只讀兩根與舊 state，輸出到全新目錄）：
+
+   ```bash
+   cd companion
+   ZOMBOID_DIR=/path/to/Zomboid npm run merge-roots -- --out /path/to/merge-out --state /path/to/old/companion-state
+   ```
+
+   - `--out` 必須不存在，也不能在 `Lua/`、`mod_storage/` 之內，請放在同一顆磁碟以便第 4 步 rename；沒給 `--state` 而舊根有 `companion-state/` 時，會自動檢查它。
+   - 結束碼 `0`：合併結果在 `<out>/MinidoracatEconomy/`，另有 `merge-report.json` 與 `sha256-manifest.txt`。`1`：前提不符（沒有切換記號、只有一根、輸出目錄不合規），什麼都沒寫。`2`：有無法自動判斷的檔（HOLD），只寫報告；**不是 0 就不要搬入**，照報告找原因或聯絡開發者。
+   - 身分綁定以舊根為準：交錯期間新根寫下、和舊根衝突的綁定（例如保留名、不同 SteamID、管理員指定不同主帳號）不帶入，逐筆列在報告的矛盾清單，開服後由管理員在身分頁重新處理。報告含 SteamID，只能存在私有位置。
+   - 報告也列出交錯期間已在新根結案的外部存入訂單：請和外部服務（例如 Watchcord）逐筆核對有沒有人工退點或改號重送。
+4. 把舊根與新根都移到 `Lua/`、`mod_storage/` 之外的備份位置，再把 `<out>/MinidoracatEconomy` 以同卷 rename 移成新根 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy`。
+5. 照第 5 步把舊 companion 的私有 state 移到獨立目錄（內容不改），照第 7 步更新 companion 與 `.env`。
+6. 切換記號還在時執行 `node --env-file=.env src/index.ts --check-storage-names`，通過後對照 `sha256-manifest.txt` 的 `out/` 行確認新根內容，才移除切換記號。
+7. 照第 9 步啟動並走完確認清單，另看報告的 REVIEW 與矛盾清單是否都已處理。
 
 ### 切換後確認清單
 

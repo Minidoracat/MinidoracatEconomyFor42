@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env src/index.ts",
     "report": "node --env-file-if-exists=.env src/report-cli.ts",
+    "merge-roots": "node --env-file-if-exists=.env src/merge-roots.ts",
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc -p tsconfig.json"
   },

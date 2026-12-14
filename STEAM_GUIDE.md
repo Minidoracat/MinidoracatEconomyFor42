@@ -542,6 +542,7 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3801482125
 [list]
 [*] [b]新舊根目錄[/b]：本版需要 42.23.0，資料在 mod_storage/minidoracateconomyfor42/MinidoracatEconomy（實際路徑見「系統」頁「根目錄」）；42.22 的舊目錄 Lua/MinidoracatEconomy 要離線搬過來。沒有自動搬遷命令。
 [*] [b]離線切換[/b]：先阻擋自動重啟、停外部收單並關雙端，建立 MinidoracatEconomy.switch；同切點冷備份並算雜湊、外移並保留私有 state、將舊樹同卷 rename 至不存在的新根、更新 .env；全部驗完才清 .switch 並重啟。
+[*] [b]兩個目錄都有檔[/b]：已在 42.23 跑過舊版就用本版 companion 的 npm run merge-roots 離線合併，結束碼 0 才搬入；停服 24 小時內要開服，否則拍賣會取消退還。
 [*] [b]防呆與回滾[/b]：舊目錄還在、狀態不明或 .switch 存在時雙端拒啟；回滾嚴禁直刪新樹，覆寫中斷留下非空 .pending.json（例 catalog.json.pending.json）須先核對。完整步驟、確認清單與回滾見 GitHub README.md。
 [/list]
 === ⚙️ 外部積分存入

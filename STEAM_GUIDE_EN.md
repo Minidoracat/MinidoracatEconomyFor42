@@ -501,12 +501,12 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [*] [b]Engines that already save are left alone[/b]: with SaveWorldEveryMinutes above 0 the server keeps saving at its own interval. A server saving with a scheduled save command is asked only in the cases above, when no save was seen for that many minutes.
 [*] [b]Hands off once someone else changes it[/b]: while the value is set, turning the option to 0 puts the original value back and another number of minutes is followed; if someone sets it back to 0 or to another value, the admin panel only shows it and the mod leaves it alone until the option is turned off and on. The admin command reloadoptions puts server options back to the settings file's values, which counts as set back.
 [*] [b]If the save never shows[/b]: once the value is set the server saves as soon as it can (a running backup delays it) and the mod puts the value back when it sees that save, usually in under 20 seconds; on a new world that has never been saved, the first request waits for one more save at that interval. When no world save is seen, the value stays and the server saves at that interval until one is seen. While the value is set, any change of a server option writes it into the server settings file; from the next start the server then saves on its own timer and the mod will not set it back to 0. To undo that, set SaveWorldEveryMinutes back to 0 in the settings file yourself.
-[*] [b]Saves pause the server[/b]: saving the whole world stalls the server briefly; past about 0.6 seconds the game shows every player a short pause screen. When Longest stall around saves (estimate) in the admin panel reaches 600 ms: if the mod had asked for that save, raise the minutes (saves further apart), or set 0 and schedule saves yourself; otherwise check the server's own save schedule or other causes of stalls.
-[*] [b]Where to look[/b]: Saves and storage on the System page of Economy Administration shows who confirms saves and why, world saves this run and the last one, the longest stall around saves, the assist state, SaveWorldEveryMinutes, and transfer receipts against their limit.
+[*] [b]Saves pause the server[/b]: a world save stalls the server briefly; past about 0.6 s every player sees a short pause screen. When Longest stall around saves (estimate) in the admin panel reaches 600 ms: if the mod asked for that save, raise the minutes or set 0 and schedule saves yourself; otherwise check the server's own save schedule or other stalls.
+[*] [b]Where to look[/b]: System > Saves and storage in Economy Administration shows who confirms saves and why, world saves this run and the last one, the longest stall around saves, the assist state, SaveWorldEveryMinutes, and transfer receipts against their limit.
 [/list]
 [h3]Limits without companion[/h3]
 [list]
-[*] [b]File time only[/b]: confirmation looks only at when the world save file was written, not at its content. While the server runs, do not overwrite or restore the world save from outside, do not run two server processes on the same save folder (once detected, confirmation stays off until restart), keep the save on a local disk, and shut down with quit.
+[*] [b]File time only[/b]: confirmation only checks when the world save file was written, not its content. While the server runs, do not overwrite or restore the world save from outside, do not run two server processes on the same save folder (once detected, confirmation stays off until restart), keep the save on a local disk, and shut down with quit.
 [*] [b]Worst case[/b]: after one of those and then a crash, items transferred in that time may need an admin to give them back from the recovery records.
 [*] [b]Used companion before[/b]: while its confirmation file (durable.json in the economy folder; see System - Root folder) is still there but has not been accepted this run, the world save time takes over only after 2 world saves and 10 minutes; on a server that no longer uses companion, delete that file to skip the wait. Once it takes over, the admin overview warns that the companion file is not being updated, because mail delivery confirmations and other mods' paid allowances still wait for it.
 [/list]
@@ -540,9 +540,10 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [/list]
 [h3]42.23 storage switch[/h3]
 [list]
-[*] [b]Roots[/b]: this version needs 42.23.0 and keeps data in mod_storage/minidoracateconomyfor42/MinidoracatEconomy (System: Root folder); move the old 42.22 folder Lua/MinidoracatEconomy offline. No auto-migration.
-[*] [b]Cutover[/b]: block auto-restarts, stop deposits and both apps, create MinidoracatEconomy.switch, cold-backup with hashes, move private state out, rename old tree to absent new root, update .env, verify, then clear .switch.
-[*] [b]Safety[/b]: both sides refuse to start while the old folder or .switch exists; never delete the new tree to roll back; reconcile non-empty .pending.json files. Full steps & rollback: GitHub README.md.
+[*] [b]Roots[/b]: needs 42.23.0; data lives in mod_storage/minidoracateconomyfor42/MinidoracatEconomy (System: Root folder). Move the 42.22 folder Lua/MinidoracatEconomy offline yourself.
+[*] [b]Cutover[/b]: block restarts, stop deposits and both apps, create MinidoracatEconomy.switch, cold-backup with hashes, move private state out, rename old tree to the new root, update .env, verify, clear .switch.
+[*] [b]Both used[/b]: old version ran on 42.23? Merge offline (npm run merge-roots), move in only on exit 0, reopen within 24 h or auctions refund.
+[*] [b]Safety[/b]: both sides refuse to start while the old folder or .switch exists; never delete the new tree to roll back; check non-empty .pending.json files. Full steps: GitHub README.md.
 [/list]
 === ⚙️ External point deposits
 [list]

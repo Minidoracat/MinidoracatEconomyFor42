@@ -28,7 +28,7 @@
 
 > 技術要點：已在 42.22.2-0.34.0 確認，回檔復原或管理員退回物品後，伺服器可能過早結清退回紀錄。更新後，清理舊紀錄時也會保留仍待領取的退件。一般取消和到期退件不受影響。
 
-> 技術要點：42.23 起經濟資料改放在 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/`。只要舊目錄 `{cachedir}/Lua/MinidoracatEconomy/` 還在，伺服器就暫停經濟系統、不寫任何檔，companion 也拒絕啟動。既有伺服器更新前請先依 README 停寫、備份並整批搬移資料，同步更新 companion（`ECONOMY_DIR` 與獨立的 `COMPANION_STATE_DIR`）。請勿同時保留兩個活動目錄，或只搬訂單而未搬交易紀錄。已在 42.23 跑過舊版本的伺服器，兩個目錄都會有資料，要照 README 的合併步驟處理後才能恢復。
+> 技術要點：42.23 起經濟資料改放在 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/`。只要舊目錄 `{cachedir}/Lua/MinidoracatEconomy/` 還在，伺服器就暫停經濟系統、不寫任何檔，companion 也拒絕啟動。既有伺服器更新前請先依 README 停寫、備份並整批搬移資料，同步更新 companion（`ECONOMY_DIR` 與獨立的 `COMPANION_STATE_DIR`）。請勿同時保留兩個活動目錄，或只搬訂單而未搬交易紀錄。已在 42.23 跑過舊版本的伺服器，兩個目錄都會有資料，要先用 companion 的離線合併工具（`npm run merge-roots`，只讀兩個目錄、輸出到新目錄）照 README 步驟合併後才能恢復；停服到開服請在 24 小時內完成，否則進行中的拍賣會全部取消並退還。
 
 ## [42.22.2-0.34.0] - 2026-12-13
 
