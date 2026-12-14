@@ -1283,6 +1283,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: prior catalog retained o
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 17   -- +17: dual roots, interrupted reads/writes and opens, compaction, two restarts and icon cache (test_storage.lua)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: damaged memo, missing LF, failed read-back, blocked restarts and live cutover
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: reserved account segments on RC4
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: terminal lookup before the ModData root is bound
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: large PNG cache verification across ticks
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: unknown existence, torn append and undecodable cache
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: inaccessible inbox masquerading as empty
@@ -1527,6 +1528,10 @@ end
 io.write("scenario 1: server start + hello handshake\n")
 check(EC.v1.principalOf(fakePlayer("alice")) == nil,
     "PO-0: v1.principalOf answers nil before the world data loads (outside Steam mode the name would pass otherwise)")
+do  -- the ATM protection hook asks for a terminal even when the ModData root never got bound
+    local okAt, at = pcall(S.Terminal.at, 1, 1, 0)
+    check(okAt and at == nil, "terminal lookup before the ModData root is bound answers nil instead of throwing")
+end
 fire("OnServerStarted")
 local md = S.modData()
 check(md ~= nil and md.schemaVersion == EC.SCHEMA_VERSION, "ModData root created with schemaVersion")

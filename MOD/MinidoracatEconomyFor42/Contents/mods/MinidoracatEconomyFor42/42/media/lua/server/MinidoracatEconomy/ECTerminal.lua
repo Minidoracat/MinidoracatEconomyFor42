@@ -75,6 +75,7 @@ function T.count()
 end
 
 function T.at(x, y, z)
+    if not md then return nil end       -- the ATM protection hook still calls this when ModData init failed
     for id, t in pairs(md.terminals) do
         if t.x == x and t.y == y and t.z == z then return id end
     end

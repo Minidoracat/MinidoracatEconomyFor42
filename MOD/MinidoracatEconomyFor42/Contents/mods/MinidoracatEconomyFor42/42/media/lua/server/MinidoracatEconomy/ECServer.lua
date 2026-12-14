@@ -32,7 +32,7 @@ if S.AUTHORITY then
     local ok, ready = pcall(EC.Storage.ready)
     if not ok or not ready then
         S.AUTHORITY = false
-        EC.log("Economy disabled: check storage roots and MinidoracatEconomy.switch before restarting")
+        EC.log("Economy disabled: check storage roots and MinidoracatEconomy.switch before restarting; if both Lua/MinidoracatEconomy and mod_storage hold files, merge them offline first (companion merge-roots, see the README 42.23 storage section)")
     end
 end
 if not S.AUTHORITY then
