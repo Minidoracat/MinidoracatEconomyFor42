@@ -133,7 +133,7 @@ const NDJSON = new Set(["append", "per-epoch", EPOCHS, BINDINGS, ENTITLEMENTS, M
 const JSON_DOCS = new Set(["catalog.json", "whitelist.json", HEARTBEAT, "durable.json"]);
 const DURABLE = "durable.json";
 const ID_WHITELIST = "identity/whitelist.json";
-const HOLD_HINT = "To resolve a HOLD, copy the whole zomboid layout (both roots and the switch marker) elsewhere, fix the copies, and rerun with --old/--new pointing at them.";
+const HOLD_HINT = "To resolve a HOLD, copy the whole zomboid layout (both roots and the switch marker) elsewhere keeping modification times (cp -a, robocopy /COPY:DAT /DCOPY:T), fix the copies, and rerun with --old/--new pointing at them and a new --out.";
 // Mirrors ECServer.lua S.EPOCHS_KEEP / 2, ECIdentity.lua Id.MAX_LINES, ECEntitlements.lua E.JOURNAL_MAX_LINES.
 const EPOCHS_TRIM_KEEP = 30;
 const BINDINGS_MAX_LINES = 100000;
@@ -249,8 +249,8 @@ function parseEpochs(buf: Buffer): EpochRec[] | null {
  * The chain must read like ECServer wrote it: each epoch once, ascending. Lines without `n` are
  * pre-counter history and can only lead the file. Every start writes n = 1 + the largest n in the
  * file (candidate ECServer.lua:390-395, old :386-391), so the first counted line after pre-counter
- * lines is 1; a trim drops the oldest lines first and keeps the numbers, so a file without
- * pre-counter lines may start above 1. Each later counted line is the previous + 1.
+ * lines is 1; a trim keeps the newest EPOCHS_TRIM_KEEP lines plus the new start with their numbers,
+ * so only a file of more lines than that may start above 1. Each later counted line is the previous + 1.
  */
 function chainProblem(recs: EpochRec[]): string | undefined {
   if (recs.length === 0) return "no epoch line";
@@ -263,7 +263,7 @@ function chainProblem(recs: EpochRec[]): string | undefined {
     if (r.n === undefined) {
       if (prev?.n !== undefined) return `epoch ${r.epoch} has no start number after counted lines`;
     } else if (prev === undefined) {
-      // first line of the file: any number (a trim may have dropped the lines before it)
+      if (r.n !== 1 && recs.length <= EPOCHS_TRIM_KEEP) return `first start number is ${r.n} in a file too short to be trimmed`;
     } else if (prev.n === undefined) {
       if (r.n !== 1) return `first start number after pre-counter lines is ${r.n}, not 1`;
     } else if (r.n !== prev.n + 1) return `start number ${r.n} does not follow ${prev.n}`;

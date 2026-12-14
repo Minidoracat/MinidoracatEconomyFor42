@@ -280,6 +280,13 @@ test("T7b a HOLD is resolved on copies of the roots, which go through every chec
   assert.equal(r.code, 0, r.stdout);
   assert.equal(c.output("mystery.json").toString(), "decided\n");
   assert.equal(fs.readFileSync(path.join(f.newRoot, "mystery.json"), "utf8"), "b\n");
+
+  // a copy that keeps modification times keeps the "old root edited later" HOLD until the file is fixed
+  const cat = fixture();
+  const oldCat = cat.put(cat.oldRoot, "catalog.json", "{\"items\":[1]}\n");
+  cat.put(cat.newRoot, "catalog.json", "{\"items\":[2]}\n");
+  fs.utimesSync(oldCat, new Date(), new Date(Date.now() + 60_000));
+  assertHold(copyFixture(cat), /modified after/);
 });
 
 test("T8 missing switch, --out inside a root, or a single root exits 1 with no output", () => {
@@ -371,7 +378,7 @@ function holdsOf(f: Fixture): string[] {
 function copyFixture(f: Fixture): Fixture {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "merge-roots-copy-"));
   const z = path.join(tmp, "Zomboid");
-  fs.cpSync(f.z, z, { recursive: true });
+  fs.cpSync(f.z, z, { recursive: true, preserveTimestamps: true });
   const oldRoot = path.join(z, "Lua", "MinidoracatEconomy");
   const newRoot = path.join(z, "mod_storage", "minidoracateconomyfor42", "MinidoracatEconomy");
   const out = path.join(tmp, "out");
@@ -639,6 +646,7 @@ test("R5 epochs: pre-counter lines only at the head, the first counted start is 
   const cases: [string, string, string][] = [
     ["counted after pre-counter lines starts at 2", j({ epoch: "1000", loadedSeq: 0 }) + j({ epoch: "1100", loadedSeq: 5, n: 2 }), j({ epoch: "2000", loadedSeq: 9, n: 3 }) + j({ epoch: "2100", loadedSeq: 12, n: 4 })],
     ["pre-counter line after a counted one", j({ epoch: "1000", loadedSeq: 0, n: 1 }) + j({ epoch: "1100", loadedSeq: 5 }), j({ epoch: "2000", loadedSeq: 9, n: 2 }) + j({ epoch: "2100", loadedSeq: 12, n: 3 })],
+    ["a short file missing its first line", j({ epoch: "1100", loadedSeq: 5, n: 2 }), j({ epoch: "2000", loadedSeq: 9, n: 3 }) + j({ epoch: "2100", loadedSeq: 12, n: 4 })],
   ];
   for (const [name, oldText, newText] of cases) {
     const f = fixture();
