@@ -2,7 +2,7 @@
 
 提供雙貨幣、系統商店、玩家市場、拍賣、獎勵與管理查帳的 Project Zomboid Build 42 經濟系統。
 
-**多人 dedicated server 專用，不支援單人或遊戲內 Host／co-op。** 適用 Build 42.20.4 以上（已在 42.22.2 實機驗證）；需搭配 Minidoracat UI Library。
+**多人 dedicated server 專用，不支援單人或遊戲內 Host／co-op。** 適用 Build 42.23.0 以上（已在 42.23.0 實機驗證）；需搭配 Minidoracat UI Library。
 
 ## 發布狀態與功能
 
@@ -263,7 +263,7 @@
 
 ### 已在 42.23 跑過舊版（兩個根目錄都有檔）
 
-遊戲先升到 42.23、MOD 還是 42.22.2-0.34.0 以前的版本時，伺服器讀得到舊根，新寫入卻落在新根，兩邊的同名檔各缺一段（新根的檔會遮住舊根的同名檔）。這時本版會停用經濟系統、companion 拒絕啟動，兩根都不會被改動。合併前盡量不要再開服或做身分操作（改綁、指定主帳號、手動匯入白名單），也不要手改或刪除任何一根。
+遊戲先升到 42.23、MOD 還是 42.22.2 系列（含 42.22.2-0.34.1）時，伺服器讀得到舊根，新寫入卻落在新根，兩邊的同名檔各缺一段（新根的檔會遮住舊根的同名檔）。這時本版會停用經濟系統、companion 拒絕啟動，兩根都不會被改動。合併前盡量不要再開服或做身分操作（改綁、指定主帳號、手動匯入白名單），也不要手改或刪除任何一根。
 
 **停服到開服請排在同一個維護窗口**：開服時距離最後一次心跳超過 24 小時，所有進行中的拍賣都會取消並退還；5 分鐘到 24 小時之間則全部延長。
 
@@ -276,14 +276,14 @@
    ZOMBOID_DIR=/path/to/Zomboid npm run merge-roots -- --out /path/to/merge-out --state /path/to/old/companion-state
    ```
 
-   - `--out` 必須不存在，也不能在 `Lua/`、`mod_storage/` 之內，請放在同一顆磁碟以便第 4 步 rename；沒給 `--state` 而舊根有 `companion-state/` 時，會自動檢查它。
-   - 結束碼 `0`：合併結果在 `<out>/MinidoracatEconomy/`，另有 `merge-report.json` 與 `sha256-manifest.txt`。`1`：前提不符（沒有切換記號、只有一根、輸出目錄不合規），什麼都沒寫。`2`：有無法自動判斷的檔（HOLD），只寫報告；**不是 0 就不要搬入**，照報告找原因或聯絡開發者。
-   - 身分綁定以舊根為準：交錯期間新根寫下、和舊根衝突的綁定（例如保留名、不同 SteamID、管理員指定不同主帳號）不帶入，逐筆列在報告的矛盾清單，開服後由管理員在身分頁重新處理。報告含 SteamID，只能存在私有位置。
+   - `--out` 必須不存在（它的上層資料夾要已存在），也不能在 `Lua/`、`mod_storage/` 或 `--state` 之內，請放在同一顆磁碟以便第 4 步 rename；沒給 `--state` 而舊根有 `companion-state/` 時，會自動檢查它。
+   - 結束碼 `0`：合併結果在 `<out>/MinidoracatEconomy/`，另有 `merge-report.json` 與 `sha256-manifest.txt`。`1`：前提不符（沒有切換記號、只有一根、輸出目錄不合規），什麼都沒寫。`2`：有無法自動判斷的檔（HOLD），只寫報告；**不是 0 就不要搬入**，照報告找原因或聯絡開發者。工具會檢查每個帳本與身分檔完整（每行是完整 JSON、末尾有換行）、外部存入訂單的雜湊、兩根的世代紀錄與分根期間的帳號合併；任一項不符都會 HOLD。
+   - 身分綁定以舊根為準：第一次在 42.23 開服時寫下的綁定照原樣保留（那次伺服器看得到完整舊資料）；之後各次開服在新根寫下、和舊根衝突的綁定（例如保留名、不同 SteamID、管理員指定不同主帳號）不帶入，逐筆列在報告的矛盾清單，開服後由管理員在身分頁重新處理。報告含 SteamID，只能存在私有位置。
    - 報告也列出交錯期間已在新根結案的外部存入訂單：請和外部服務（例如 Watchcord）逐筆核對有沒有人工退點或改號重送。
 4. 把舊根與新根都移到 `Lua/`、`mod_storage/` 之外的備份位置，再把 `<out>/MinidoracatEconomy` 以同卷 rename 移成新根 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy`。
-5. 照第 5 步把舊 companion 的私有 state 移到獨立目錄（內容不改），照第 7 步更新 companion 與 `.env`。
-6. 切換記號還在時執行 `node --env-file=.env src/index.ts --check-storage-names`，通過後對照 `sha256-manifest.txt` 的 `out/` 行確認新根內容，才移除切換記號。
-7. 照第 9 步啟動並走完確認清單，另看報告的 REVIEW 與矛盾清單是否都已處理。
+5. 照上一節第 5 步把舊 companion 的私有 state（`companion-state/` 裡的 checkpoint、`orders.json` 等）移到交換目錄之外的獨立目錄（內容不改），再照上一節第 7 步更新 companion 與 `.env`。
+6. 切換記號還在時（在 `companion/` 目錄）執行 `node --env-file=.env src/index.ts --check-storage-names`，通過後對照 `sha256-manifest.txt` 的 `out/` 行確認新根內容，才移除切換記號。
+7. 照上一節第 9 步啟動並走完確認清單，另看報告的 REVIEW 與矛盾清單是否都已處理。
 
 ### 切換後確認清單
 
@@ -299,7 +299,7 @@
 
 - **絕不可直接刪除新樹或刪除新根內的單一檔案**：在 42.23 上刪新檔會造成舊根回讀或永久失去新產生的紀錄；回滾前必須先留存完整快照。
 - **停機與加鎖**：先阻擋自動重啟、停止外部積分收單、正常關服與停止 companion，建立 `{cachedir}/MinidoracatEconomy.switch`，並冷備份當下新根、世界存檔與私有 state。
-- **尚未產生新資料的切點回滾**：確認切後尚未產生有效交易或訂單時，移離新根，由同一切點的冷備份完整還原世界存檔、舊根 `{cachedir}/Lua/MinidoracatEconomy` 與同切點的私有 state（checkpoint、`orders.json`、hash、匯出世代），將 `companion/.env` 改回舊根設定；核對雜湊與新根不存在後，才清除 `MinidoracatEconomy.switch` 並重啟。
+- **尚未產生新資料的切點回滾**：本版 MOD 與 companion 都不能指回舊根。要退回切換前，必須把遊戲伺服器、MOD 與 companion 一起換回上一版（遊戲回 42.22.2；遊戲留在 42.23 時舊版 MOD 會再次分根），再由同一切點的冷備份完整還原世界存檔、舊根 `{cachedir}/Lua/MinidoracatEconomy` 與同切點的私有 state（checkpoint、`orders.json`、hash、匯出世代），將 `companion/.env` 改回舊版設定；核對雜湊與新根不存在後，才清除 `MinidoracatEconomy.switch` 並重啟。遊戲必須留在 42.23 時，還原冷備份後維持停機，重新走本版的切換步驟，直到新根是唯一的根。
 - **已產生新交易後的回滾**：不可混搭不同切點的世界存檔、經濟資料樹與私有 state。若退回切換前的冷備份，所有切換期間已受理的外部存入訂單、管理操作與餘額變動，必須逐筆與外部系統（例如 Watchcord）**手動核對**，不得重送既有 `orderId` 以防重複入帳。
 
 ### 檔案覆寫保護、零長檔案與訂單安全邊界
@@ -310,7 +310,7 @@
 - **收件目錄**：`inbox/ec-listing.txt` 是伺服器用來確認目錄可列舉的檔案，不是訂單。若伺服器看不到它，會保留已處理的訂單記錄。請檢查目錄權限，修復後重開，勿清空收件匣。
 - **失敗訂單序號、保留名 `orderId` 與拒重複入帳**：
   - 外部存入訂單失敗時，伺服器同樣推進帳本序號（`S.nextSeq()`），讓拒絕結果必須隨世界存檔確認（`durable: true`）；呼叫方在 `exchange.failed` 尚未 `durable: true` 前不得退點，避免回滾重放造成已退點又入帳。
-  - RC4 僅對保留名帳號目錄增加 `acct.` 前綴，其他既有帳號目錄不變。外部存入訂單不接受保留名作為 `orderId`（`CON`、`PRN`、`AUX`、`NUL`、`COM1`–`COM9`、`LPT1`–`LPT9`）。
+  - 42.23 僅對保留名帳號目錄增加 `acct.` 前綴，其他既有帳號目錄不變。外部存入訂單不接受保留名作為 `orderId`（`CON`、`PRN`、`AUX`、`NUL`、`COM1`–`COM9`、`LPT1`–`LPT9`）。
   - `inbox/` 必須支援同目錄硬連結，才能在不覆蓋既有訂單的前提下送出完整檔案。不支援會回 `503 inbox_unavailable`。遇到 `held: true` 時，保留 `conflict`、收件檔和索引，先核對存檔及事件，不自動退款。
   - **外部服務必須永久保存訂單及結果，永不重用單號。** 未結案、有衝突或仍有 inbox 檔的訂單不會因天數淘汰；無衝突、已結案且 inbox 已移除的索引滿 30 天後可被清理。過期、索引遺失或回滾後，不能依賴 companion 擋下重送。結果不明時，先比對扣點紀錄與外部帳戶（`EXTERNAL_<source>_<currency>`），不要自動補發或退款。
 

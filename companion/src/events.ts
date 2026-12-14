@@ -196,7 +196,7 @@ function isNonEmptyString(v: unknown): v is string {
   return typeof v === "string" && v !== "";
 }
 
-function isCheckpoint(v: unknown): v is Checkpoint {
+export function isCheckpoint(v: unknown): v is Checkpoint {
   if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
   const file: unknown = Reflect.get(v, "file");
   const offset: unknown = Reflect.get(v, "offset");

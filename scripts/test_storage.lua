@@ -171,7 +171,6 @@ check(rejected.error == "not_ready" and EC.Ledger.post({}).error == "not_ready" 
     "a mid-session switch stops integrations, money and pending output until a restart")
 
 -- Never accept a marker and PNG from different roots, or a same-length stale image.
-getModStorage = function() end
 function getFileSeparator() return "/" end
 function getServerIP() return "local" end
 function getServerPort() return 1 end

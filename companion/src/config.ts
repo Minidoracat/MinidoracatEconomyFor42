@@ -126,7 +126,7 @@ function matchExactRelativeSegments(base: string, target: string, expected: read
   return true;
 }
 
-function assertNoSymlinkSegments(base: string, segments: readonly string[], label: string): void {
+export function assertNoSymlinkSegments(base: string, segments: readonly string[], label: string): void {
   let cursor = base;
   for (const seg of segments) {
     cursor = path.join(cursor, seg);

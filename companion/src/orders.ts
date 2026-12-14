@@ -266,7 +266,7 @@ export function parseIndex(raw: unknown): Map<string, IndexEntry> {
 }
 
 /** Body of POST /orders -> the typed request, with every field coerced to its expected type. */
-function parseOrderRequest(raw: unknown): OrderRequest | null {
+export function parseOrderRequest(raw: unknown): OrderRequest | null {
   if (!isPlainObject(raw)) return null;
   const orderId = field(raw, "orderId");
   if (typeof orderId !== "string") return null;

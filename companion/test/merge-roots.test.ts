@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { run } from "../src/merge-roots.ts";
+import { payloadHash, type OrderRequest } from "../src/orders.ts";
 
 const REALM = "realm-A";
 const NOW = 3_000_000;
@@ -80,10 +81,11 @@ function assertHold(f: Fixture, pattern: RegExp): void {
 test("T1 append files are old bytes followed by new bytes; sources untouched", () => {
   const f = fixture();
   const oldEv = f.put(f.oldRoot, "events-20251201.json", ev("1100", "file.header") + ev("1100", "tx.committed", { seq: 6 }));
-  f.put(f.newRoot, "events-20251201.json", ev("2000", "file.header") + ev("2000", "exchange.deposited", { orderId: "ord1" }) + "not json\n");
+  f.put(f.newRoot, "events-20251201.json", ev("2000", "file.header") + ev("2000", "exchange.deposited", { orderId: "ord1" }) + ev("2000", "tx.committed", { seq: 10 }));
   f.put(f.oldRoot, "audit/202512.json", ev("1100", "admin.x"));
   f.put(f.newRoot, "audit/202512.json", ev("2100", "admin.y"));
-  f.put(f.oldRoot, "inbox/ord1.json", "{}");
+  const inbox = inboxFile(order("ord1"));
+  f.put(f.oldRoot, "inbox/ord1.json", inbox);
   f.put(f.newRoot, "events-20251202.json", ev("2100", "server.started"));
   const before = [treeHash(f.oldRoot), treeHash(f.newRoot)];
   const r = f.run();
@@ -96,13 +98,13 @@ test("T1 append files are old bytes followed by new bytes; sources untouched", (
     assert.equal(sha(merged.subarray(0, o.length)), sha(o));
   }
   assert.deepEqual(f.output("events-20251202.json"), fs.readFileSync(path.join(f.newRoot, "events-20251202.json")));
-  assert.deepEqual(f.output("inbox/ord1.json"), Buffer.from("{}"));
+  assert.deepEqual(f.output("inbox/ord1.json"), Buffer.from(inbox));
   assert.deepEqual(f.output("heartbeat.json"), fs.readFileSync(path.join(f.newRoot, "heartbeat.json")));
   assert.deepEqual([treeHash(f.oldRoot), treeHash(f.newRoot)], before);
   const report = f.report();
   assert.deepEqual(report.settledOrders, [{ orderId: "ord1", type: "exchange.deposited", epoch: "2000", inboxFileInOldRoot: true }]);
   assert.deepEqual(report.heartbeat, { ts: 2500, ageMs: NOW - 2500 });
-  assert.equal((report.reviews as string[]).length, 1);
+  assert.equal((report.reviews as string[]).length, 0);
   const manifest = fs.readFileSync(path.join(f.out, "sha256-manifest.txt"), "utf8");
   assert.ok(manifest.includes(`${sha(f.output("events-20251201.json"))}  out/MinidoracatEconomy/events-20251201.json`));
   assert.ok(manifest.includes(`${sha(fs.readFileSync(oldEv))}  old/events-20251201.json`));
@@ -337,4 +339,206 @@ test("T10 CRLF files are carried byte for byte", () => {
     assert.deepEqual(f.output(rel), expected, rel);
   }
   assert.ok(f.output("heartbeat.json").equals(fs.readFileSync(path.join(f.newRoot, "heartbeat.json"))));
+});
+
+// ---------- round 1 review (M1-M10) ----------
+
+function order(orderId: string, amount = 100): OrderRequest {
+  return { orderId, steamId64: S1, username: "alice", currency: "survivor", points: amount, amount, rateSnapshot: 1, rateVersion: 1 };
+}
+
+function inboxFile(req: OrderRequest, hash: string | null = payloadHash(req)): string {
+  return JSON.stringify({ ...req, ...(hash === null ? {} : { payloadHash: hash }), createdAt: 1 });
+}
+
+function codeOf(f: Fixture, extra: string[] = []): number {
+  return f.run(extra).code;
+}
+
+function holdsOf(f: Fixture): string[] {
+  return (f.report().holds as { reason: string }[]).map((h) => h.reason);
+}
+
+test("M1 every carried path needs an output; --manual files are checked like any other", () => {
+  const f = fixture();
+  f.put(f.newRoot, "epochs.json", "{broken\n");
+  f.put(f.oldRoot, "identity/bindings.json", b({ k: "bind", name: "alice", sid: S1, src: "LOGIN", at: 500 }));
+  f.put(f.newRoot, "identity/bindings.json", b({ k: "bind", name: "erin", sid: S4, src: "LOGIN", at: 2050 }));
+  const manual = path.join(f.tmp, "manual");
+  f.put(manual, "epochs.json", j({ epoch: "1000", loadedSeq: 0, n: 1 }) + j({ epoch: "1100", loadedSeq: 5, n: 2 }) + j({ epoch: "2000", loadedSeq: 9, n: 3 }));
+  assert.equal(codeOf(f, ["--manual", manual]), 2);
+  assert.ok(holdsOf(f).some((h) => h.includes("identity/bindings.json")), JSON.stringify(holdsOf(f)));
+  assert.ok(!fs.existsSync(path.join(f.out, "MinidoracatEconomy")));
+
+  const cases: [string, string, RegExp][] = [
+    ["companion-state/checkpoint.json", "{}", /excluded/],
+    ["identity/merge-plan.json", "{}\n", /excluded/],
+    ["inbox/CON.json", "{}", /^G4:/],
+    ["events-20251209.json", j({ type: "x", epoch: "2100", realmId: "realm-B" }), /^G3:/],
+    ["events-20251210.json", "not json\n", /not a JSON object/],
+  ];
+  for (const [rel, content, pattern] of cases) {
+    const g = fixture();
+    const m = path.join(g.tmp, "manual");
+    g.put(m, rel, content);
+    assert.equal(codeOf(g, ["--manual", m]), 2, rel);
+    assert.ok(holdsOf(g).some((h) => pattern.test(h)), `${rel}: ${JSON.stringify(holdsOf(g))}`);
+  }
+});
+
+test("M2 an account merge during the later split epochs must agree with the merged bindings", () => {
+  const f = fixture();
+  f.put(f.oldRoot, "identity/bindings.json", b({ k: "import", at: 500, by: "admin", src: "IMPORT" })
+    + b({ k: "bind", name: "alice", sid: S1, exact: true, src: "IMPORT", at: 500 })
+    + b({ k: "bind", name: "bob", sid: S2, exact: true, src: "IMPORT", at: 500 }));
+  f.put(f.newRoot, "identity/bindings.json", b({ k: "bind", name: "erin", sid: S4, exact: true, src: "COMPANION", at: 2050 })
+    + b({ k: "bind", name: "alice", sid: S2, exact: true, src: "COMPANION", at: 2110 }));
+  f.put(f.newRoot, "events-20251202.json", ev("2100", "identity.merged", { mergeId: "m1", alias: "alice", into: "bob", txId: "2100:5", private: { steamId: S2 } }));
+  assert.equal(codeOf(f), 2);
+  assert.ok(holdsOf(f).some((h) => /identity\.merged/.test(h) && h.includes("2100:5")), JSON.stringify(holdsOf(f)));
+
+  const ok = fixture();
+  ok.put(ok.oldRoot, "identity/bindings.json", b({ k: "bind", name: "alice", sid: S2, exact: true, src: "IMPORT", at: 500 })
+    + b({ k: "bind", name: "bob", sid: S2, exact: true, src: "IMPORT", at: 500 }));
+  ok.put(ok.newRoot, "identity/bindings.json", b({ k: "bind", name: "erin", sid: S4, exact: true, src: "COMPANION", at: 2050 }));
+  ok.put(ok.newRoot, "events-20251202.json", ev("2100", "identity.merged", { mergeId: "m1", alias: "alice", into: "bob", txId: "2100:5", private: { steamId: S2 } }));
+  assert.equal(codeOf(ok), 0);
+});
+
+test("M3 every carried NDJSON/JSON file is checked whatever branch it takes", () => {
+  const cases: [string, (f: Fixture) => void, RegExp][] = [
+    ["single-root events without LF", (f) => { f.put(f.newRoot, "events-20251203.json", ev("2000", "a").trimEnd()); }, /does not end with LF/],
+    ["bad JSON line", (f) => { f.put(f.oldRoot, "events-20251201.json", ev("1100", "a")); f.put(f.newRoot, "events-20251201.json", "garbage\n"); }, /not a JSON object/],
+    ["identical but bad", (f) => { f.put(f.oldRoot, "audit/202511.json", "x\n"); f.put(f.newRoot, "audit/202511.json", "x\n"); }, /not a JSON object/],
+    ["newer catalog that does not parse", (f) => { f.put(f.oldRoot, "catalog.json", "{\"items\":[]}\n"); f.put(f.newRoot, "catalog.json", "{\"items\":[\n"); }, /does not parse/],
+    ["empty old bindings", (f) => { f.put(f.oldRoot, "identity/bindings.json", ""); f.put(f.newRoot, "identity/bindings.json", b({ k: "bind", name: "erin", sid: S4, src: "LOGIN", at: 2050 })); }, /old root bindings is empty/],
+    ["old-only receipts from a split epoch", (f) => { f.put(f.oldRoot, "receipts/bob/202512.json", ev("2000", "r")); }, /^G2:/],
+    ["old-only per-epoch file of a split epoch", (f) => { f.put(f.oldRoot, "recovery/ledger/2100000.json", j({ t: "recovery.ledger", v: 1, k: "life", l: "a", s: 1, life: 1 })); }, /^G2:/],
+  ];
+  for (const [name, setup, pattern] of cases) {
+    const f = fixture();
+    setup(f);
+    assert.equal(codeOf(f), 2, name);
+    assert.ok(!fs.existsSync(path.join(f.out, "MinidoracatEconomy")), name);
+    assert.ok(holdsOf(f).some((h) => pattern.test(h)), `${name}: ${JSON.stringify(holdsOf(f))}`);
+  }
+});
+
+test("M4 inbox orders must verify against their payloadHash and the old index", () => {
+  const mismatch = fixture();
+  const state = path.join(mismatch.tmp, "state");
+  mismatch.put(mismatch.oldRoot, "inbox/ord7.json", inboxFile(order("ord7", 200)));
+  mismatch.put(state, "orders.json", JSON.stringify({ ord7: { hash: payloadHash(order("ord7", 100)), at: 1 } }));
+  assert.equal(codeOf(mismatch, ["--state", state]), 2);
+  assert.ok(holdsOf(mismatch).some((h) => /ord7.*index/.test(h)), JSON.stringify(holdsOf(mismatch)));
+
+  // The candidate companion recovers an unindexed file whose recorded payloadHash verifies (reconcileInboxIndex).
+  const unindexed = fixture();
+  const st2 = path.join(unindexed.tmp, "state");
+  unindexed.put(unindexed.oldRoot, "inbox/ord8.json", inboxFile(order("ord8")));
+  unindexed.put(st2, "orders.json", "{}");
+  assert.equal(codeOf(unindexed, ["--state", st2]), 0);
+
+  const cases: [string, string, RegExp][] = [
+    ["inbox/ord9.json", inboxFile(order("ord9"), null), /payloadHash/],
+    ["inbox/ord9.json", inboxFile(order("other")), /orderId/],
+    ["inbox/ord9.json", inboxFile(order("ord9"), "0".repeat(64)), /payloadHash/],
+  ];
+  for (const [rel, content, pattern] of cases) {
+    const f = fixture();
+    f.put(f.oldRoot, rel, content);
+    assert.equal(codeOf(f), 2, content);
+    assert.ok(holdsOf(f).some((h) => pattern.test(h)), JSON.stringify(holdsOf(f)));
+  }
+
+  const probe = fixture();
+  probe.put(probe.newRoot, "inbox/ec-listing.txt", "probe\n");
+  assert.equal(codeOf(probe), 0);
+  assert.equal(probe.output("inbox/ec-listing.txt").toString(), "probe\n");
+});
+
+test("M5 a new append file repeating an old line is a HOLD", () => {
+  const f = fixture();
+  const shared = ev("1100", "tx.committed", { seq: 6 });
+  f.put(f.oldRoot, "events-20251201.json", ev("1100", "file.header") + shared);
+  f.put(f.newRoot, "events-20251201.json", shared + ev("2000", "tx.committed", { seq: 10 }));
+  assert.equal(codeOf(f), 2);
+  assert.ok(holdsOf(f).some((h) => /repeats an old-root line/.test(h)), JSON.stringify(holdsOf(f)));
+});
+
+test("M6 epochs chain must stay unique and ordered; the new root needs realm evidence", () => {
+  const dup = fixture();
+  dup.put(dup.newRoot, "epochs.json", j({ epoch: "2000", loadedSeq: 9, n: 3 }) + j({ epoch: "2000", loadedSeq: 10, n: 4 }));
+  assert.equal(codeOf(dup), 2);
+  assert.ok(holdsOf(dup).some((h) => /epochs\.json/.test(h)), JSON.stringify(holdsOf(dup)));
+
+  const noRealm = fixture();
+  noRealm.put(noRealm.newRoot, "heartbeat.json", j({ ts: 2500, epoch: "2100", seq: 14 }));
+  assert.equal(codeOf(noRealm), 2);
+  assert.ok(holdsOf(noRealm).some((h) => /^G3:/.test(h)), JSON.stringify(holdsOf(noRealm)));
+});
+
+test("M7 a directory where a file is expected is a HOLD", () => {
+  const f = fixture();
+  fs.mkdirSync(path.join(f.oldRoot, "identity", "bindings.json"), { recursive: true });
+  f.put(f.newRoot, "identity/bindings.json", b({ k: "bind", name: "erin", sid: S4, src: "LOGIN", at: 2050 }));
+  assert.equal(codeOf(f), 2);
+  assert.ok(holdsOf(f).some((h) => /directory/.test(h)), JSON.stringify(holdsOf(f)));
+});
+
+test("M8 the old companion state must agree with the old root", () => {
+  const text = ev("1100", "file.header") + ev("1100", "server.started", { loadedSeq: 5 }) + ev("1100", "tx.committed", { seq: 6 });
+  const cp = { file: "events-20251201.json", offset: Buffer.byteLength(text), nextIndex: 2, currentEpoch: "1100", loadedSeq: 5, realmId: REALM };
+  const cases: [string, (f: Fixture) => void, object, RegExp][] = [
+    ["no nextIndex", () => {}, { nextIndex: undefined }, /malformed/],
+    ["other realm", () => {}, { realmId: "realm-B" }, /realm/],
+    ["earlier new events", (f) => { f.put(f.newRoot, "events-20251130.json", ev("2000", "a")); }, {}, /before the checkpoint/],
+    ["bad orders.json", (f) => { f.put(path.join(f.tmp, "state"), "orders.json", "{\"x\":1}"); }, {}, /orders\.json/],
+  ];
+  for (const [name, setup, patch, pattern] of cases) {
+    const f = fixture();
+    f.put(f.oldRoot, "events-20251201.json", text);
+    const state = path.join(f.tmp, "state");
+    f.put(state, "checkpoint.json", JSON.stringify({ ...cp, ...patch }));
+    setup(f);
+    assert.equal(codeOf(f, ["--state", state]), 2, name);
+    assert.ok(holdsOf(f).some((h) => pattern.test(h)), `${name}: ${JSON.stringify(holdsOf(f))}`);
+  }
+  const ok = fixture();
+  ok.put(ok.oldRoot, "events-20251201.json", text);
+  ok.put(path.join(ok.tmp, "state"), "checkpoint.json", JSON.stringify(cp));
+  assert.equal(codeOf(ok, ["--state", path.join(ok.tmp, "state")]), 0);
+});
+
+test("M9 --out inside --state or --manual exits 1 before creating anything", () => {
+  for (const flag of ["--state", "--manual"]) {
+    const f = fixture();
+    const dir = path.join(f.tmp, "side");
+    fs.mkdirSync(dir);
+    const out = path.join(dir, "out");
+    const code = run(["--old", f.oldRoot, "--new", f.newRoot, "--out", out, flag, dir], { env: {}, stdout: () => {}, stderr: () => {} });
+    assert.equal(code, 1, flag);
+    assert.deepEqual(fs.readdirSync(dir), [], flag);
+    assert.deepEqual(fs.readdirSync(f.tmp).sort(), ["Zomboid", "side"], flag);
+  }
+});
+
+test("M10 later bindings follow ECIdentity's own rules", () => {
+  const f = fixture();
+  const oldText = b({ k: "bind", name: "alice", sid: S1, src: "LOGIN", at: 500 })
+    + b({ k: "bind", name: "frank", sid: S5, exact: true, src: "NEWGAME", at: 500 })
+    + b({ k: "bind", name: "gina", sid: S3, exact: true, src: "NEWGAME", at: 500 })
+    + b({ k: "canon", sid: S5, name: "frank", rule: "single", src: "POLICY", at: 600 })
+    + b({ k: "canon", sid: S3, name: "gina", rule: "single", src: "POLICY", at: 600 });
+  const segA = b({ k: "bind", name: "erin", sid: S4, src: "LOGIN", at: 2050 });
+  const altLogin = b({ k: "bind", name: "alt", sid: S1, src: "LOGIN", at: 2110 });
+  const unboundAdmin = b({ k: "primary", sid: S2, name: "nobody", rule: "admin", src: "ADMIN", at: 2120 });
+  const upgradeAdmin = b({ k: "canon", sid: S5, name: "frank", rule: "admin", src: "ADMIN", replace: true, at: 2130 });
+  const noReplace = b({ k: "canon", sid: S3, name: "gina", rule: "admin", src: "ADMIN", at: 2140 });
+  f.put(f.oldRoot, "identity/bindings.json", oldText);
+  f.put(f.newRoot, "identity/bindings.json", segA + altLogin + unboundAdmin + upgradeAdmin + noReplace);
+  assert.equal(codeOf(f), 0);
+  assert.equal(f.output("identity/bindings.json").toString(), oldText + segA + upgradeAdmin);
+  const names = (f.report().bindings as { contradictions: { name: string }[] }).contradictions.map((c) => c.name).sort();
+  assert.deepEqual(names, ["alt", "gina", "nobody"]);
 });
