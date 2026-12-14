@@ -99,10 +99,13 @@ interface IndexEntry {
   conflict?: string;
 }
 
-interface VerifiedInboxFile {
+export interface VerifiedInboxContent {
   req: OrderRequest;
   hash: string;
   hasRecordedHash: boolean;
+}
+
+interface VerifiedInboxFile extends VerifiedInboxContent {
   at: number;
 }
 
@@ -293,6 +296,50 @@ export function payloadHash(o: OrderRequest): string {
   // an order without the source fields hashes exactly as before they existed (resends stay equal)
   if (o.source !== undefined || o.sourceName !== undefined) parts.push(o.source ?? "", o.sourceName ?? "");
   return crypto.createHash("sha256").update(parts.join("\n")).digest("hex");
+}
+
+/**
+ * The request's own shape that the idempotency hash cannot see: the source fields (normalised
+ * before hashing) and the login name (hashed as UTF-8, where a lone surrogate and U+FFFD look
+ * alike). Checked before the index so a malformed resend never matches the order it resembles.
+ */
+function requestShapeError(req: OrderRequest): Reply | null {
+  const orderId = req.orderId;
+  if (req.source !== undefined && !SOURCE_ID.test(req.source)) return { status: 400, body: { error: "invalid_source", orderId } };
+  const name = req.sourceName;
+  if (name !== undefined && (name === "" || name.length > SOURCE_NAME_MAX || SOURCE_NAME_BAD.test(name) || name.trim() !== name || !wellFormed(name))) {
+    return { status: 400, body: { error: "invalid_source", orderId } };
+  }
+  // two external systems numbering their orders independently must not collide on one inbox file
+  const source = req.source ?? SOURCE_DEFAULT;
+  if (source !== SOURCE_DEFAULT && !orderId.startsWith(`${source}-`)) {
+    return { status: 400, body: { error: "invalid_orderId", orderId, expectedPrefix: `${source}-` } };
+  }
+  if (req.username === "" || req.username.length > 64 || /[\u0000-\u001f]/.test(req.username) || !wellFormed(req.username)) {
+    return { status: 400, body: { error: "invalid_username" } };
+  }
+  return null;
+}
+
+/**
+ * The content checks of an inbox file named `orderId` (parsed JSON): a valid OrderRequest and a
+ * matching payloadHash when one is recorded. null where the companion refuses the file.
+ */
+export function verifyInboxContent(orderId: string, raw: unknown): VerifiedInboxContent | null {
+  if (!isValidOrderId(orderId) || !isPlainObject(raw)) return null;
+  const parsed = parseOrderRequest(raw);
+  if (parsed === null || parsed.orderId !== orderId || requestShapeError(parsed) !== null) return null;
+  if (!STEAM_ID.test(parsed.steamId64)) return null;
+  if (!isInt(parsed.points, 1, Number.MAX_SAFE_INTEGER) || !isInt(parsed.amount, 1, Number.MAX_SAFE_INTEGER)) return null;
+  if (!isInt(parsed.rateSnapshot, 1, Number.MAX_SAFE_INTEGER) || !isInt(parsed.rateVersion, 1, Number.MAX_SAFE_INTEGER)) return null;
+  const computedHash = payloadHash(parsed);
+  let hasRecordedHash = false;
+  if (raw.payloadHash !== undefined) {
+    if (typeof raw.payloadHash !== "string" || !SHA256_HEX.test(raw.payloadHash)) return null;
+    if (raw.payloadHash !== computedHash) return null;
+    hasRecordedHash = true;
+  }
+  return { req: parsed, hash: computedHash, hasRecordedHash };
 }
 
 function isValidTombstoneShape(tomb: BinTombstone): boolean {
@@ -873,22 +920,10 @@ export class Orders {
       const st = fs.lstatSync(target);
       if (!st.isFile()) return null;
       const raw: unknown = JSON.parse(UTF8_FATAL.decode(fs.readFileSync(target)));
-      if (!isPlainObject(raw)) return null;
-      const parsed = parseOrderRequest(raw);
-      if (parsed === null || parsed.orderId !== orderId || this.requestShapeError(parsed) !== null) return null;
-      if (!STEAM_ID.test(parsed.steamId64)) return null;
-      if (!isInt(parsed.points, 1, Number.MAX_SAFE_INTEGER) || !isInt(parsed.amount, 1, Number.MAX_SAFE_INTEGER)) return null;
-      if (!isInt(parsed.rateSnapshot, 1, Number.MAX_SAFE_INTEGER) || !isInt(parsed.rateVersion, 1, Number.MAX_SAFE_INTEGER)) return null;
-
-      const computedHash = payloadHash(parsed);
-      let hasRecordedHash = false;
-      if (raw.payloadHash !== undefined) {
-        if (typeof raw.payloadHash !== "string" || !SHA256_HEX.test(raw.payloadHash)) return null;
-        if (raw.payloadHash !== computedHash) return null;
-        hasRecordedHash = true;
-      }
+      const content = verifyInboxContent(orderId, raw);
+      if (content === null || !isPlainObject(raw)) return null;
       const at = isInt(raw.createdAt, 0, Number.MAX_SAFE_INTEGER) ? raw.createdAt : this.now();
-      return { req: parsed, hash: computedHash, hasRecordedHash, at };
+      return { ...content, at };
     } catch {
       return null;
     }
@@ -1078,29 +1113,6 @@ export class Orders {
 
   // ---------- create ----------
 
-  /**
-   * The request's own shape that the idempotency hash cannot see: the source fields (normalised
-   * before hashing) and the login name (hashed as UTF-8, where a lone surrogate and U+FFFD look
-   * alike). Checked before the index so a malformed resend never matches the order it resembles.
-   */
-  private requestShapeError(req: OrderRequest): Reply | null {
-    const orderId = req.orderId;
-    if (req.source !== undefined && !SOURCE_ID.test(req.source)) return { status: 400, body: { error: "invalid_source", orderId } };
-    const name = req.sourceName;
-    if (name !== undefined && (name === "" || name.length > SOURCE_NAME_MAX || SOURCE_NAME_BAD.test(name) || name.trim() !== name || !wellFormed(name))) {
-      return { status: 400, body: { error: "invalid_source", orderId } };
-    }
-    // two external systems numbering their orders independently must not collide on one inbox file
-    const source = req.source ?? SOURCE_DEFAULT;
-    if (source !== SOURCE_DEFAULT && !orderId.startsWith(`${source}-`)) {
-      return { status: 400, body: { error: "invalid_orderId", orderId, expectedPrefix: `${source}-` } };
-    }
-    if (req.username === "" || req.username.length > 64 || /[\u0000-\u001f]/.test(req.username) || !wellFormed(req.username)) {
-      return { status: 400, body: { error: "invalid_username" } };
-    }
-    return null;
-  }
-
   private writeInboxExclusive(orderId: string, content: string): void {
     this.storageGuard?.();
     const target = this.inboxPath(orderId);
@@ -1139,7 +1151,7 @@ export class Orders {
       if (existing === undefined && existingView.status === "unknown") {
         return { status: 400, body: { error: "invalid_orderId" } };
       }
-      if (this.requestShapeError(req) !== null) {
+      if (requestShapeError(req) !== null) {
         return { status: 409, body: { error: "order_conflict", orderId } };
       }
       const hash = payloadHash(req);
@@ -1148,7 +1160,7 @@ export class Orders {
       }
       return { status: 409, body: { error: "order_conflict", orderId } };
     }
-    const shapeError = this.requestShapeError(req);
+    const shapeError = requestShapeError(req);
     if (shapeError !== null) {
       // a known order resent in another shape is the conflict, never a plain refusal: a caller
       // could read a 400 as "never accepted" and refund an order that is already in the inbox.

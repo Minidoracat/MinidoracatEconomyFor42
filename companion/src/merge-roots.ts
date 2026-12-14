@@ -4,9 +4,12 @@
 // deletes them) and builds one tree in a fresh --out directory; anything it cannot decide is a HOLD.
 //
 //   node --env-file-if-exists=.env src/merge-roots.ts --out <dir> [--old <dir>] [--new <dir>]
-//        [--state <old companion state dir>] [--manual <dir>]
+//        [--state <old companion state dir>]
 //
 // Exit 1: precondition failed, nothing written. Exit 2: HOLD, only the report is written.
+// A HOLD is resolved on copies, never through a side channel: copy the whole <zomboid> layout
+// (both roots and the switch marker) elsewhere, fix the copies, and rerun with --old/--new pointing
+// at them, so the fixed files go through every check again.
 // Exit 0: <out>/MinidoracatEconomy, <out>/merge-report.json, <out>/sha256-manifest.txt.
 // Every output file is a byte slice or concatenation of source bytes; nothing is re-serialized.
 import crypto from "node:crypto";
@@ -18,13 +21,11 @@ import {
   assertNoSymlinkSegments, containsPath, ECONOMY_SUBDIR, LEGACY_SEGMENTS, pathsOverlap, RC4_SEGMENTS, realDestination, samePath, SWITCH_MARKER,
 } from "./config.ts";
 import { errorCode, errorMessage, isCheckpoint } from "./events.ts";
-import { isReservedOrderId, parseIndex, parseOrderRequest, payloadHash } from "./orders.ts";
+import { isReservedOrderId, parseIndex, verifyInboxContent } from "./orders.ts";
 
 type Json = Record<string, unknown>;
 
 interface Hold {
-  /** Set for a hold a --manual file at this path resolves; global preconditions have none. */
-  path?: string;
   reason: string;
 }
 
@@ -42,7 +43,6 @@ interface Layout {
   newRoot: string;
   out: string;
   state?: string;
-  manual?: string;
 }
 
 interface EpochRec {
@@ -130,7 +130,10 @@ const ENTITLEMENTS = "entitlements-journal.json";
 const MEMOS = "wanted-memos.json";
 const HEARTBEAT = "heartbeat.json";
 const NDJSON = new Set(["append", "per-epoch", EPOCHS, BINDINGS, ENTITLEMENTS, MEMOS]);
-const JSON_DOCS = new Set(["catalog.json", "whitelist.json", HEARTBEAT, "durable.json", "identity/whitelist.json"]);
+const JSON_DOCS = new Set(["catalog.json", "whitelist.json", HEARTBEAT, "durable.json"]);
+const DURABLE = "durable.json";
+const ID_WHITELIST = "identity/whitelist.json";
+const HOLD_HINT = "To resolve a HOLD, copy the whole zomboid layout (both roots and the switch marker) elsewhere, fix the copies, and rerun with --old/--new pointing at them.";
 // Mirrors ECServer.lua S.EPOCHS_KEEP / 2, ECIdentity.lua Id.MAX_LINES, ECEntitlements.lua E.JOURNAL_MAX_LINES.
 const EPOCHS_TRIM_KEEP = 30;
 const BINDINGS_MAX_LINES = 100000;
@@ -242,17 +245,28 @@ function parseEpochs(buf: Buffer): EpochRec[] | null {
   return out;
 }
 
-/** The chain must read like ECServer wrote it: each epoch once, ascending, start numbers +1. */
+/**
+ * The chain must read like ECServer wrote it: each epoch once, ascending. Lines without `n` are
+ * pre-counter history and can only lead the file. Every start writes n = 1 + the largest n in the
+ * file (candidate ECServer.lua:390-395, old :386-391), so the first counted line after pre-counter
+ * lines is 1; a trim drops the oldest lines first and keeps the numbers, so a file without
+ * pre-counter lines may start above 1. Each later counted line is the previous + 1.
+ */
 function chainProblem(recs: EpochRec[]): string | undefined {
+  if (recs.length === 0) return "no epoch line";
   const seen = new Set<string>();
   let prev: EpochRec | undefined;
   for (const r of recs) {
     if (seen.has(r.epoch)) return `epoch ${r.epoch} appears twice`;
     seen.add(r.epoch);
-    if (prev !== undefined) {
-      if (!(Number(r.epoch) > Number(prev.epoch))) return `epoch ${r.epoch} does not follow ${prev.epoch}`;
-      if (r.n !== undefined && prev.n !== undefined && r.n !== prev.n + 1) return `start number ${r.n} does not follow ${prev.n}`;
-    }
+    if (prev !== undefined && !(Number(r.epoch) > Number(prev.epoch))) return `epoch ${r.epoch} does not follow ${prev.epoch}`;
+    if (r.n === undefined) {
+      if (prev?.n !== undefined) return `epoch ${r.epoch} has no start number after counted lines`;
+    } else if (prev === undefined) {
+      // first line of the file: any number (a trim may have dropped the lines before it)
+    } else if (prev.n === undefined) {
+      if (r.n !== 1) return `first start number after pre-counter lines is ${r.n}, not 1`;
+    } else if (r.n !== prev.n + 1) return `start number ${r.n} does not follow ${prev.n}`;
     prev = r;
   }
   return undefined;
@@ -306,15 +320,23 @@ function planEpochs(oldBuf: Buffer | undefined, newBuf: Buffer | undefined, hold
     hold(`epochs.json: ${chain}`);
     return undefined;
   }
-  if (oldBuf === undefined) return { split, splitNums, out: newBuf, rule: "new only" };
+  // The file the merged tree carries must pass the same chain check on its own.
+  const done = (out: Buffer, rule: string): EpochPlan | undefined => {
+    const recs = parseEpochs(out);
+    const problem = recs === null ? "a line is not an epoch record" : chainProblem(recs);
+    if (problem === undefined) return { split, splitNums, out, rule };
+    hold(`epochs.json: the merged file: ${problem}`);
+    return undefined;
+  };
+  if (oldBuf === undefined) return done(newBuf, "new only");
   if (!endsLF(oldBuf) || !endsLF(newBuf)) {
     hold("epochs.json: a file does not end with LF", EPOCHS);
     return { split, splitNums, rule: "HOLD" };
   }
-  if (k === 0) return { split, splitNums, out: Buffer.concat([oldBuf, newBuf]), rule: "old + new (not trimmed)" };
+  if (k === 0) return done(Buffer.concat([oldBuf, newBuf]), "old + new (not trimmed)");
   if (k === EPOCHS_TRIM_KEEP && oldRecs.length >= 2 * EPOCHS_TRIM_KEEP
     && newRecs.slice(0, k).every((r, i) => { const o = oldRecs[oldRecs.length - k + i]; return o !== undefined && sameEpoch(r, o); })) {
-    return { split, splitNums, out: newBuf, rule: "new (trimmed: first 30 lines are the old tail)" };
+    return done(newBuf, "new (trimmed: first 30 lines are the old tail)");
   }
   hold(`epochs.json: new root starts with ${k} old-root lines (expected 0, or ${EPOCHS_TRIM_KEEP} after a trim)`, EPOCHS);
   return { split, splitNums, rule: "HOLD" };
@@ -474,10 +496,12 @@ function planBindings(o: Buffer, n: Buffer, splitNums: number[], hold: (reason: 
     } else if (r.k === "canon" || r.k === "primary") {
       if (r.rule !== "admin") policy++;
       else {
-        // An admin decision only counts for a name the merged state binds to that SteamID.
+        // An admin decision only counts for a name the merged state binds to that SteamID; a canon
+        // is keyed by the exact SteamID text (ECIdentity.lua settle), never by the rounded number.
         const b = st.names.get(r.name);
         const cur = (r.k === "canon" ? st.canon : st.primaries).get(r.sid);
-        if (b === undefined || b.reserved || !sameSteam(b, r.sid)) clash = "name not bound to this SteamID in the merged bindings";
+        const bound = b !== undefined && !b.reserved && (r.k === "canon" ? b.exact && b.text === r.sid : sameSteam(b, r.sid));
+        if (!bound) clash = r.k === "canon" ? "name has no exact binding to this SteamID in the merged bindings" : "name not bound to this SteamID in the merged bindings";
         else if (cur?.admin === true) {
           if (cur.name === r.name) same++;
           else clash = `${r.k} already decided by an admin as ${cur.name}`;
@@ -554,6 +578,7 @@ function integrity(rel: string, buf: Buffer): string | undefined {
     if (cls === MEMOS && ls.some((l) => !memoOk(record(l.text)))) return "a line the server would refuse";
     return undefined;
   }
+  if (rel === ID_WHITELIST) return whitelistProblem(buf);
   if (JSON_DOCS.has(rel)) {
     let v: unknown;
     try { v = JSON.parse(UTF8.decode(buf)); } catch { return "does not parse as strict UTF-8 JSON"; }
@@ -562,37 +587,53 @@ function integrity(rel: string, buf: Buffer): string | undefined {
   return undefined;
 }
 
+/** The old companion's identity export (d6575480 accounts.ts:253-256): header, `count` {id,u,s} rows, end line. */
+function whitelistProblem(buf: Buffer): string | undefined {
+  if (!endsLF(buf)) return "does not end with LF";
+  const ls = lines(buf);
+  if (ls.some((l) => l.text === null)) return "is not strict UTF-8";
+  const recs = ls.map((l) => record(l.text));
+  const head = recs[0];
+  const end = recs[recs.length - 1];
+  if (recs.length < 2 || head?.type !== "whitelist" || head.v !== 1 || !isInt(head.count, 0)) return "has no whitelist header line";
+  if (end?.type !== "end" || end.count !== head.count) return "has no end line with the header's count (truncated?)";
+  const rows = recs.slice(1, -1);
+  if (rows.length !== head.count) return `has ${rows.length} rows where the header says ${head.count}`;
+  const bad = rows.findIndex((r) => r === null || !Number.isSafeInteger(r.id) || typeof r.u !== "string" || typeof r.s !== "string");
+  return bad < 0 ? undefined : `row ${bad + 1} is not an {id,u,s} record`;
+}
+
+/**
+ * The old companion keeps writing the world save's watermark into the old root after the split
+ * (d6575480 index.ts publishPending), so its epoch may be a split epoch; it must still be this
+ * world's: the old realm, an epoch either root knows, a non-negative integer seq.
+ */
+function durableProblem(buf: Buffer, realm: string | undefined, epochs: Set<string>): string | undefined {
+  let v: unknown;
+  try { v = JSON.parse(UTF8.decode(buf)); } catch { return "does not parse as strict UTF-8 JSON"; }
+  if (!isObj(v)) return "is not a JSON object";
+  if (realm === undefined || v.realmId !== realm) return "realmId is not the old root's realm";
+  if (typeof v.epoch !== "string" || !epochs.has(v.epoch)) return "epoch is not in either root's epochs.json";
+  if (!isInt(v.seq, 0) || !Number.isSafeInteger(v.seq)) return "seq is not a non-negative integer";
+  return undefined;
+}
+
 /**
  * An old-root inbox order must be one the candidate companion verifies (orders.ts
- * readVerifiedInboxFile) and, when the old index knows the order, the same payload.
+ * verifyInboxContent, the content half of readVerifiedInboxFile) with a recorded payloadHash
+ * and, when the old index knows the order, the same payload.
  */
 function inboxProblem(orderId: string, buf: Buffer, index: OrderIndex | undefined): string | undefined {
   let raw: unknown;
   try { raw = JSON.parse(UTF8.decode(buf)); } catch { return "is not strict UTF-8 JSON"; }
-  const req = parseOrderRequest(raw);
-  if (!isObj(raw) || req === null) return "is not an order request";
-  if (req.orderId !== orderId) return "orderId does not match the file name";
-  const hash = payloadHash(req);
-  if (typeof raw.payloadHash !== "string") return "has no recorded payloadHash, so the companion cannot verify it";
-  if (raw.payloadHash !== hash) return "recorded payloadHash does not match its content";
+  const content = verifyInboxContent(orderId, raw);
+  if (content === null) return `is an order file the companion refuses (shape, orderId ${orderId}, fields or payloadHash)`;
+  if (!content.hasRecordedHash) return "has no recorded payloadHash, so the companion cannot verify it";
   const known = index?.get(orderId);
-  if (known !== undefined && known.hash !== hash) {
+  if (known !== undefined && known.hash !== content.hash) {
     return `the old companion index (orders.json) records ${known.hash === "" ? "no" : "another"} payloadHash for ${orderId}`;
   }
   return undefined;
-}
-
-/** Realm ids a file's records name (events realmId, entitlement realm). */
-function realmsOf(rel: string, buf: Buffer): Set<string> {
-  const out = new Set<string>();
-  const cls = classOf(rel);
-  if (!NDJSON.has(cls) && cls !== HEARTBEAT) return out;
-  for (const l of lines(buf)) {
-    const r = record(l.text);
-    if (typeof r?.realmId === "string") out.add(r.realmId);
-    if (cls === ENTITLEMENTS && typeof r?.realm === "string") out.add(r.realm);
-  }
-  return out;
 }
 
 /** G4: what the candidate companion refuses to start with. */
@@ -609,15 +650,23 @@ function g4(label: string, rel: string, size: number, hold: (reason: string) => 
 interface StateCheck {
   info: Json;
   index?: OrderIndex;
+  /** The checkpoint's cursor into the old root, when it is in range. */
+  cursor?: { file: string; offset: number };
 }
 
-/** Strict UTF-8 JSON of a state file, or the reason it is not; ENOENT is undefined. */
+/**
+ * Strict UTF-8 JSON of a state file, or the reason it is not; absent only when lstat says ENOENT.
+ * A link (dangling or not) or a non-file throws: the state must not be redirected (exit 1).
+ */
 function readStateJson(p: string): { value: unknown } | { error: string } | undefined {
-  let bytes: Buffer;
-  try { bytes = fs.readFileSync(p); } catch (err) {
+  let st: fs.Stats;
+  try { st = fs.lstatSync(p); } catch (err) {
     if (errorCode(err) === "ENOENT") return undefined;
-    return { error: errorMessage(err) };
+    throw new Error(`cannot inspect ${p}: ${errorMessage(err)}`, { cause: err });
   }
+  if (!st.isFile()) throw new Error(`${p} is a link or not a regular file; refusing redirected state`);
+  let bytes: Buffer;
+  try { bytes = fs.readFileSync(p); } catch (err) { return { error: errorMessage(err) }; }
   try { return { value: JSON.parse(UTF8.decode(bytes)) as unknown }; } catch (err) { return { error: errorMessage(err) }; }
 }
 
@@ -672,6 +721,7 @@ function checkState(
   if (offset > buf.length) hold(`state: checkpoint offset ${offset} is past the end of ${file} (${buf.length} bytes)`);
   else if (offset > 0 && buf[offset - 1] !== 0x0a) hold(`state: checkpoint offset ${offset} is not at a line boundary of ${file}`);
   else {
+    result.cursor = { file, offset };
     const prefix = buf.subarray(0, offset);
     const recs = lines(prefix).map((l) => record(l.text));
     const bad = recs.findIndex((r) => typeof r?.type !== "string");
@@ -682,9 +732,33 @@ function checkState(
       if (publicCount > cp.nextIndex) hold(`state: checkpoint nextIndex ${cp.nextIndex} is below the ${publicCount} events of its prefix`);
       if (cpRealm !== null && events.some((r) => r.realmId !== undefined && r.realmId !== cpRealm)) hold(`state: the checkpointed prefix of ${file} has another realm`);
       if (typeof cp.prefixSha256 === "string" && cp.prefixSha256 !== sha256(prefix)) hold(`state: checkpoint prefixSha256 does not match ${file}`);
+      startProblems(events, cpEpoch, cp.loadedSeq ?? 0).forEach((p) => hold(`state: ${file}: ${p}`));
     }
   }
   return result;
+}
+
+/**
+ * The start facts of the checkpointed prefix against the checkpoint's epoch/loadedSeq, as
+ * events.ts loadLegacyCheckpointFromFd judges them within the checkpoint file (no projection rebuild).
+ */
+function startProblems(events: Json[], cpEpoch: string | null, cpLoadedSeq: number): string[] {
+  const out: string[] = [];
+  let lastStart: Json | undefined;
+  let trailing: string | undefined;
+  for (const r of events) {
+    const epoch = typeof r.epoch === "string" && r.epoch !== "" ? r.epoch : undefined;
+    if (epoch !== undefined) trailing = epoch;
+    if (r.type === "server.started" && epoch !== undefined && isInt(r.loadedSeq, 0)) lastStart = r;
+    if (cpEpoch === null || epoch !== cpEpoch) continue;
+    if (r.type === "file.header" && isInt(r.startedSeq, 0) && r.startedSeq !== cpLoadedSeq) out.push(`file.header startedSeq ${r.startedSeq} differs from the checkpoint loadedSeq ${cpLoadedSeq}`);
+    if (isInt(r.seq, 0) && r.seq < cpLoadedSeq) out.push(`an event seq ${r.seq} of epoch ${cpEpoch} is below the checkpoint loadedSeq ${cpLoadedSeq}`);
+  }
+  if (lastStart !== undefined && (lastStart.epoch !== cpEpoch || lastStart.loadedSeq !== cpLoadedSeq)) {
+    out.push(`the last server.started (${String(lastStart.epoch)}, loadedSeq ${String(lastStart.loadedSeq)}) differs from the checkpoint (${String(cpEpoch)}, loadedSeq ${cpLoadedSeq})`);
+  }
+  if (cpEpoch !== null && trailing !== undefined && trailing !== cpEpoch) out.push(`the trailing epoch ${trailing} differs from the checkpoint epoch ${cpEpoch}`);
+  return out;
 }
 
 // ---------- the merge ----------
@@ -695,7 +769,6 @@ interface Merge {
   report: Json;
   oldFiles: Map<string, string>;
   newFiles: Map<string, string>;
-  manualFiles: Map<string, string>;
 }
 
 function epochOf(r: Json | null): number | undefined {
@@ -706,7 +779,12 @@ function epochOf(r: Json | null): number | undefined {
 function merge(lay: Layout, now: number): Merge {
   const holds: Hold[] = [];
   const reviews: string[] = [];
-  const hold = (reason: string, p?: string): void => { holds.push(p === undefined ? { reason } : { path: p, reason }); };
+  // Paths whose own hold explains why they have no output (the completeness check below).
+  const heldPaths = new Set<string>();
+  const hold = (reason: string, p?: string): void => {
+    holds.push({ reason });
+    if (p !== undefined) heldPaths.add(p);
+  };
   const oldTree = walk(lay.oldRoot, "old root", hold);
   const newTree = walk(lay.newRoot, "new root", hold);
   const oldFiles = oldTree.files;
@@ -775,7 +853,9 @@ function merge(lay: Layout, now: number): Merge {
       const cls = classOf(rel);
       if (cls === "per-epoch") {
         if (Number(path.posix.basename(rel, ".json")) >= e1) hold(`G2: old root has ${rel}, a file of a split epoch`);
-      } else if (cls !== EPOCHS && cls !== STATE_SUBDIR && cls !== "merge-plan") {
+      } else if (cls !== EPOCHS && cls !== STATE_SUBDIR && cls !== "merge-plan" && cls !== "companion/host") {
+        // companion/host files are written by the old companion, which kept running after the split
+        // (durable.json is checked on its own below); G2 is about the old MOD writing again.
         if (lines(read(abs) as Buffer).some((l) => (epochOf(record(l.text)) ?? -Infinity) >= e1)) {
           hold(`G2: old root ${rel} has a line from the first split epoch or later`);
         }
@@ -783,11 +863,13 @@ function merge(lay: Layout, now: number): Merge {
     }
   }
 
-  const state = lay.state === undefined ? undefined
-    : checkState(lay.state, oldFiles, newFiles, oldRealm, (oldEpochsBuf === undefined ? [] : parseEpochs(oldEpochsBuf)) ?? [], hold);
+  const oldEpochs = (oldEpochsBuf === undefined ? [] : parseEpochs(oldEpochsBuf)) ?? [];
+  const knownEpochs = new Set([...oldEpochs, ...(ep?.split ?? [])].map((r) => r.epoch));
+  const state = lay.state === undefined ? undefined : checkState(lay.state, oldFiles, newFiles, oldRealm, oldEpochs, hold);
   const checkOutput = (rel: string, buf: Buffer): string | undefined => {
     const problem = integrity(rel, buf);
     if (problem !== undefined) return problem;
+    if (rel === DURABLE) return durableProblem(buf, oldRealm, knownEpochs);
     const order = INBOX_ORDER.exec(rel)?.[1];
     return order === undefined ? undefined : inboxProblem(order, buf, state?.index);
   };
@@ -877,32 +959,25 @@ function merge(lay: Layout, now: number): Merge {
     });
   }
 
-  const manualFiles = lay.manual === undefined ? new Map<string, string>() : walk(lay.manual, "manual", hold).files;
-  const manual: Json[] = [];
-  for (const [rel, abs] of manualFiles) {
-    const buf = fs.readFileSync(abs);
-    const cls = classOf(rel);
-    for (let i = holds.length - 1; i >= 0; i--) if (holds[i]?.path === rel) holds.splice(i, 1);
-    // Holds raised by a manual file itself carry no path: another manual file must not clear them.
-    let problem: string | undefined;
-    if (cls === STATE_SUBDIR || cls === "merge-plan") problem = "excluded path (never carried into the merged tree)";
-    else {
-      problem = checkOutput(rel, buf);
-      g4("manual", rel, buf.length, hold);
-      if (oldRealm !== undefined && [...realmsOf(rel, buf)].some((r) => r !== oldRealm)) hold(`G3: manual ${rel} has records of another realm`);
-    }
-    if (problem !== undefined) hold(`manual ${rel}: ${problem}`);
-    else outputs.set(rel, buf);
-    manual.push({ path: rel, bytes: buf.length, sha256: sha256(buf), problem: problem ?? null });
-    const entry = files.find((f) => f.path === rel);
-    if (entry !== undefined) Object.assign(entry, { rule: "manual", outBytes: buf.length, outLines: lineCount(buf) });
-    else files.push({ path: rel, class: cls, rule: "manual", outBytes: buf.length, outLines: lineCount(buf) });
-  }
-
   // Completeness: every carried path of either root ends up in the tree or in a hold.
   for (const rel of rels) {
-    if (excluded.includes(rel) || outputs.has(rel) || holds.some((h) => h.path === rel)) continue;
+    if (excluded.includes(rel) || outputs.has(rel) || heldPaths.has(rel)) continue;
     hold(`${rel}: no output`, rel);
+  }
+
+  // The checkpoint's cursor must still point at the same old bytes in the merged tree.
+  const cursor = state?.cursor;
+  if (cursor !== undefined) {
+    const merged = outputs.get(cursor.file);
+    const old = read(oldFiles.get(cursor.file));
+    if (merged === undefined || old === undefined || merged.length < cursor.offset || !merged.subarray(0, cursor.offset).equals(old.subarray(0, cursor.offset))) {
+      hold(`state: the merged ${cursor.file} does not start with the checkpointed ${cursor.offset} bytes of the old root's file`);
+    }
+    for (const [rel, buf] of outputs) {
+      if (EVENT_FILE.test(rel) && rel < cursor.file && !(read(oldFiles.get(rel))?.equals(buf) ?? false)) {
+        hold(`state: the merged ${rel}, a day file before the checkpoint file, is not the old root's file unchanged`);
+      }
+    }
   }
 
   if (laterMerges.length > 0) {
@@ -910,10 +985,14 @@ function merge(lay: Layout, now: number): Merge {
     for (const r of laterMerges) {
       const alias = typeof r.alias === "string" ? st.names.get(r.alias) : undefined;
       const into = typeof r.into === "string" ? st.names.get(r.into) : undefined;
+      // ECMerge.lua mergeOne: both names bound exactly to the same SteamID text, which the event
+      // carries in private.steamId; a present but unusable steamId is not "absent".
       const priv = r.private;
-      const sidText = isObj(priv) && typeof priv.steamId === "string" ? priv.steamId : alias?.text;
-      const agrees = alias !== undefined && into !== undefined && !alias.reserved && !into.reserved
-        && sidText !== undefined && sameSteam(alias, sidText) && sameSteam(into, sidText);
+      const sid = priv === undefined ? undefined : isObj(priv) ? priv.steamId : null;
+      const sidOk = sid === undefined || (typeof sid === "string" && SID_EXACT.test(sid));
+      const agrees = sidOk && alias !== undefined && into !== undefined
+        && alias.exact && into.exact && !alias.reserved && !into.reserved
+        && alias.text === into.text && (sid === undefined || sid === alias.text);
       if (!agrees) {
         hold(`identity.merged txId ${String(r.txId ?? "?")} (${String(r.alias)} -> ${String(r.into)}, epoch ${String(r.epoch)}) does not match the merged bindings; check the world save before using this tree`);
       }
@@ -939,10 +1018,10 @@ function merge(lay: Layout, now: number): Merge {
     bindings: bindings === undefined ? null : { stats: bindings.stats, contradictions: bindings.contradictions },
     settledOrders,
     identityMerged,
-    manual,
     state: state?.info ?? null,
+    ...(holds.length > 0 ? { onHold: HOLD_HINT } : {}),
   };
-  return { holds, outputs, report, oldFiles, newFiles, manualFiles };
+  return { holds, outputs, report, oldFiles, newFiles };
 }
 
 // ---------- CLI ----------
@@ -950,7 +1029,7 @@ function merge(lay: Layout, now: number): Merge {
 function resolveLayout(argv: string[], env: NodeJS.ProcessEnv): Layout {
   const { values: v } = parseArgs({
     args: argv,
-    options: { old: { type: "string" }, new: { type: "string" }, out: { type: "string" }, state: { type: "string" }, manual: { type: "string" } },
+    options: { old: { type: "string" }, new: { type: "string" }, out: { type: "string" }, state: { type: "string" } },
     strict: true,
     allowPositionals: false,
   });
@@ -967,29 +1046,27 @@ function resolveLayout(argv: string[], env: NodeJS.ProcessEnv): Layout {
   assertNoSymlinkSegments(zomboidDir, LEGACY_SEGMENTS, "old root");
   assertNoSymlinkSegments(zomboidDir, RC4_SEGMENTS, "new root");
   if (pathsOverlap(realDestination(oldRoot), realDestination(newRoot))) throw new Error("the old and new roots resolve to the same or nested directories");
-  if (v.manual !== undefined && !isDir(v.manual)) throw new Error(`--manual ${v.manual} is not a directory`);
-  if (v.state !== undefined && !isDir(v.state)) throw new Error(`--state ${v.state} is not a directory`);
+  if (v.state !== undefined) {
+    // Every segment from the file-system root: a junction anywhere would redirect the state read.
+    const abs = path.resolve(v.state);
+    const fsRoot = path.parse(abs).root;
+    assertNoSymlinkSegments(fsRoot, path.relative(fsRoot, abs).split(path.sep).filter((s) => s !== ""), "--state");
+    if (!isDir(abs)) throw new Error(`--state ${v.state} is not a directory`);
+  }
   const defaultState = path.join(oldRoot, STATE_SUBDIR);
   const state = v.state !== undefined ? path.resolve(v.state) : isDir(defaultState) ? defaultState : undefined;
-  const manual = v.manual === undefined ? undefined : path.resolve(v.manual);
-  for (const [flag, dir] of [["--state", state], ["--manual", manual]] as const) {
-    if (dir !== undefined) assertNoSymlinkSegments(path.dirname(dir), [path.basename(dir)], flag);
-  }
+  if (state !== undefined) assertNoSymlinkSegments(path.dirname(state), [path.basename(state)], "--state");
   const out = path.resolve(v.out);
   if (existsAny(out)) throw new Error(`--out ${out} already exists`);
   // run() builds in a sibling `<out>.partial-<uuid>`; both must stay out of every tree read here.
-  const guarded = [path.join(zomboidDir, LEGACY_SEGMENTS[0]), path.join(zomboidDir, RC4_SEGMENTS[0]), oldRoot, newRoot, state, manual];
+  const guarded = [path.join(zomboidDir, LEGACY_SEGMENTS[0]), path.join(zomboidDir, RC4_SEGMENTS[0]), oldRoot, newRoot, state];
   for (const target of [out, `${out}.partial-`]) {
     const targetReal = realDestination(target);
     for (const g of guarded) {
       if (g !== undefined && (containsPath(g, target) || containsPath(realDestination(g), targetReal))) throw new Error(`--out must be outside ${g}`);
     }
   }
-  return {
-    zomboidDir, oldRoot, newRoot, out,
-    ...(state === undefined ? {} : { state }),
-    ...(manual === undefined ? {} : { manual }),
-  };
+  return { zomboidDir, oldRoot, newRoot, out, ...(state === undefined ? {} : { state }) };
 }
 
 function writeFile(target: string, buf: Buffer | string): void {
@@ -1026,7 +1103,6 @@ export function run(argv: string[], opts: RunOptions = {}): number {
       };
       add("old", m.oldFiles);
       add("new", m.newFiles);
-      add("manual", m.manualFiles);
       for (const rel of [...m.outputs.keys()].sort()) {
         const buf = m.outputs.get(rel) as Buffer;
         writeFile(path.join(tmp, ECONOMY_SUBDIR, ...rel.split("/")), buf);
@@ -1045,6 +1121,7 @@ export function run(argv: string[], opts: RunOptions = {}): number {
   if (m.holds.length > 0) {
     stdout(`merge-roots: HOLD (${m.holds.length}); nothing merged. Private report: ${report}`);
     for (const h of m.holds) stdout(`  HOLD ${h.reason}`);
+    stdout(`  ${HOLD_HINT}`);
     return 2;
   }
   const b = m.report.bindings as { stats: Json } | null;

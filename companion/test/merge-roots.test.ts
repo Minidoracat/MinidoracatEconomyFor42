@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { run } from "../src/merge-roots.ts";
-import { payloadHash, type OrderRequest } from "../src/orders.ts";
+import { parseOrderRequest, payloadHash, type OrderRequest } from "../src/orders.ts";
 
 const REALM = "realm-A";
 const NOW = 3_000_000;
@@ -263,15 +263,23 @@ test("T7 older new heartbeat, newer old catalog, new-root durable.json and unkno
   assertHold(unknown, /unknown file/);
 });
 
-test("T7b a --manual file resolves its path's HOLD and is carried verbatim", () => {
+test("T7b a HOLD is resolved on copies of the roots, which go through every check again", () => {
   const f = fixture();
   f.put(f.oldRoot, "mystery.json", "a\n");
   f.put(f.newRoot, "mystery.json", "b\n");
+  assert.equal(codeOf(f), 2);
   const manual = path.join(f.tmp, "manual");
   f.put(manual, "mystery.json", "decided\n");
-  const r = f.run(["--manual", manual]);
+  fs.rmSync(f.out, { recursive: true });
+  assert.equal(codeOf(f, ["--manual", manual]), 1);
+  assert.ok(!fs.existsSync(f.out));
+  const c = copyFixture(f);
+  fs.rmSync(path.join(c.oldRoot, "mystery.json"));
+  c.put(c.newRoot, "mystery.json", "decided\n");
+  const r = c.run();
   assert.equal(r.code, 0, r.stdout);
-  assert.equal(f.output("mystery.json").toString(), "decided\n");
+  assert.equal(c.output("mystery.json").toString(), "decided\n");
+  assert.equal(fs.readFileSync(path.join(f.newRoot, "mystery.json"), "utf8"), "b\n");
 });
 
 test("T8 missing switch, --out inside a root, or a single root exits 1 with no output", () => {
@@ -359,31 +367,44 @@ function holdsOf(f: Fixture): string[] {
   return (f.report().holds as { reason: string }[]).map((h) => h.reason);
 }
 
-test("M1 every carried path needs an output; --manual files are checked like any other", () => {
+/** The documented way out of a HOLD: copy the whole Zomboid layout elsewhere and fix the copy. */
+function copyFixture(f: Fixture): Fixture {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "merge-roots-copy-"));
+  const z = path.join(tmp, "Zomboid");
+  fs.cpSync(f.z, z, { recursive: true });
+  const oldRoot = path.join(z, "Lua", "MinidoracatEconomy");
+  const newRoot = path.join(z, "mod_storage", "minidoracateconomyfor42", "MinidoracatEconomy");
+  const out = path.join(tmp, "out");
+  return {
+    z, oldRoot, newRoot, out, tmp, put: f.put,
+    run(extra = []) {
+      let stdout = "", stderr = "";
+      const code = run(["--old", oldRoot, "--new", newRoot, "--out", out, ...extra], {
+        env: {}, now: NOW, stdout: (s) => { stdout += `${s}\n`; }, stderr: (s) => { stderr += `${s}\n`; },
+      });
+      return { code, stdout, stderr };
+    },
+    output: (rel) => fs.readFileSync(path.join(out, "MinidoracatEconomy", ...rel.split("/"))),
+    report: () => JSON.parse(fs.readFileSync(path.join(out, "merge-report.json"), "utf8")) as Record<string, unknown>,
+  };
+}
+
+test("M1 every carried path needs an output; a fixed copy is checked like the original", () => {
   const f = fixture();
   f.put(f.newRoot, "epochs.json", "{broken\n");
   f.put(f.oldRoot, "identity/bindings.json", b({ k: "bind", name: "alice", sid: S1, src: "LOGIN", at: 500 }));
   f.put(f.newRoot, "identity/bindings.json", b({ k: "bind", name: "erin", sid: S4, src: "LOGIN", at: 2050 }));
-  const manual = path.join(f.tmp, "manual");
-  f.put(manual, "epochs.json", j({ epoch: "1000", loadedSeq: 0, n: 1 }) + j({ epoch: "1100", loadedSeq: 5, n: 2 }) + j({ epoch: "2000", loadedSeq: 9, n: 3 }));
-  assert.equal(codeOf(f, ["--manual", manual]), 2);
+  assert.equal(codeOf(f), 2);
   assert.ok(holdsOf(f).some((h) => h.includes("identity/bindings.json")), JSON.stringify(holdsOf(f)));
   assert.ok(!fs.existsSync(path.join(f.out, "MinidoracatEconomy")));
 
-  const cases: [string, string, RegExp][] = [
-    ["companion-state/checkpoint.json", "{}", /excluded/],
-    ["identity/merge-plan.json", "{}\n", /excluded/],
-    ["inbox/CON.json", "{}", /^G4:/],
-    ["events-20251209.json", j({ type: "x", epoch: "2100", realmId: "realm-B" }), /^G3:/],
-    ["events-20251210.json", "not json\n", /not a JSON object/],
-  ];
-  for (const [rel, content, pattern] of cases) {
-    const g = fixture();
-    const m = path.join(g.tmp, "manual");
-    g.put(m, rel, content);
-    assert.equal(codeOf(g, ["--manual", m]), 2, rel);
-    assert.ok(holdsOf(g).some((h) => pattern.test(h)), `${rel}: ${JSON.stringify(holdsOf(g))}`);
-  }
+  // A copy fixed into a broken chain still holds: the fix itself is checked.
+  const c = copyFixture(f);
+  c.put(c.newRoot, "epochs.json", j({ epoch: "2000", loadedSeq: 9, n: 3 }) + j({ epoch: "2100", loadedSeq: 12, n: 5 }));
+  assert.equal(codeOf(c), 2);
+  const fixed = copyFixture(f);
+  fixed.put(fixed.newRoot, "epochs.json", j({ epoch: "2000", loadedSeq: 9, n: 3 }) + j({ epoch: "2100", loadedSeq: 12, n: 4 }));
+  assert.equal(codeOf(fixed), 0, JSON.stringify(fs.existsSync(path.join(fixed.out, "merge-report.json")) ? holdsOf(fixed) : []));
 });
 
 test("M2 an account merge during the later split epochs must agree with the merged bindings", () => {
@@ -510,17 +531,15 @@ test("M8 the old companion state must agree with the old root", () => {
   assert.equal(codeOf(ok, ["--state", path.join(ok.tmp, "state")]), 0);
 });
 
-test("M9 --out inside --state or --manual exits 1 before creating anything", () => {
-  for (const flag of ["--state", "--manual"]) {
-    const f = fixture();
-    const dir = path.join(f.tmp, "side");
-    fs.mkdirSync(dir);
-    const out = path.join(dir, "out");
-    const code = run(["--old", f.oldRoot, "--new", f.newRoot, "--out", out, flag, dir], { env: {}, stdout: () => {}, stderr: () => {} });
-    assert.equal(code, 1, flag);
-    assert.deepEqual(fs.readdirSync(dir), [], flag);
-    assert.deepEqual(fs.readdirSync(f.tmp).sort(), ["Zomboid", "side"], flag);
-  }
+test("M9 --out inside --state exits 1 before creating anything", () => {
+  const f = fixture();
+  const dir = path.join(f.tmp, "side");
+  fs.mkdirSync(dir);
+  const out = path.join(dir, "out");
+  const code = run(["--old", f.oldRoot, "--new", f.newRoot, "--out", out, "--state", dir], { env: {}, stdout: () => {}, stderr: () => {} });
+  assert.equal(code, 1);
+  assert.deepEqual(fs.readdirSync(dir), []);
+  assert.deepEqual(fs.readdirSync(f.tmp).sort(), ["Zomboid", "side"]);
 });
 
 test("M10 later bindings follow ECIdentity's own rules", () => {
@@ -541,4 +560,148 @@ test("M10 later bindings follow ECIdentity's own rules", () => {
   assert.equal(f.output("identity/bindings.json").toString(), oldText + segA + upgradeAdmin);
   const names = (f.report().bindings as { contradictions: { name: string }[] }).contradictions.map((c) => c.name).sort();
   assert.deepEqual(names, ["alt", "gina", "nobody"]);
+});
+
+// ---------- round 2 review (R1-R8) ----------
+
+test("R1 identity/whitelist.json is checked as the old companion's header/rows/end export", () => {
+  // Exactly what d6575480 accounts.ts:253-256 writes: header, one {id,u,s} row per whitelist id, end line.
+  const header = { type: "whitelist", v: 1, serverName: "srv", generatedAt: 1700, count: 2, invalidSteamIds: 1 };
+  const rows = `${JSON.stringify({ id: 1, u: "alice", s: S1 })}\n${JSON.stringify({ id: 2, u: "bob", s: "" })}\n`;
+  const full = `${JSON.stringify(header)}\n${rows}${JSON.stringify({ type: "end", count: 2 })}\n`;
+  const ok = fixture();
+  ok.put(ok.oldRoot, "identity/whitelist.json", full);
+  assert.equal(codeOf(ok), 0);
+  assert.equal(ok.output("identity/whitelist.json").toString(), full);
+
+  const cases: [string, string][] = [
+    ["truncated", `${JSON.stringify(header)}\n${rows}`],
+    ["short", `${JSON.stringify(header)}\n${JSON.stringify({ id: 1, u: "alice", s: S1 })}\n${JSON.stringify({ type: "end", count: 2 })}\n`],
+    ["no LF", full.trimEnd()],
+  ];
+  for (const [name, content] of cases) {
+    const f = fixture();
+    f.put(f.oldRoot, "identity/whitelist.json", content);
+    assert.equal(codeOf(f), 2, name);
+    assert.ok(holdsOf(f).some((h) => /whitelist/.test(h)), `${name}: ${JSON.stringify(holdsOf(f))}`);
+  }
+});
+
+test("R2 the old companion's durable.json of a split epoch merges; another realm or an unknown epoch holds", () => {
+  const durable = (rec: object): string => `${JSON.stringify({ realmId: REALM, epoch: "2100", seq: 3, ts: 2600, ...rec })}\n`;
+  const ok = fixture();
+  ok.put(ok.oldRoot, "durable.json", durable({}));
+  ok.put(ok.oldRoot, "inbox/ord1.json", inboxFile(order("ord1")));
+  assert.equal(codeOf(ok), 0, JSON.stringify(fs.existsSync(path.join(ok.out, "merge-report.json")) ? holdsOf(ok) : []));
+  assert.equal(ok.output("durable.json").toString(), durable({}));
+
+  const cases: [string, object][] = [["other realm", { realmId: "realm-B" }], ["unknown epoch", { epoch: "9999" }], ["bad seq", { seq: -1 }]];
+  for (const [name, patch] of cases) {
+    const f = fixture();
+    f.put(f.oldRoot, "durable.json", durable(patch));
+    assert.equal(codeOf(f), 2, name);
+    assert.ok(holdsOf(f).some((h) => /durable\.json/.test(h)), `${name}: ${JSON.stringify(holdsOf(f))}`);
+  }
+});
+
+test("R4 account merges and admin canon need exact bindings with the same SteamID text", () => {
+  const merged = (priv: unknown, bind: (sid: string) => object): Fixture => {
+    const f = fixture();
+    f.put(f.oldRoot, "identity/bindings.json", b({ k: "bind", name: "alice", sid: S2, src: "LOGIN", at: 500, ...bind(S2) })
+      + b({ k: "bind", name: "bob", sid: S2, src: "LOGIN", at: 500, ...bind(S2) }));
+    f.put(f.newRoot, "identity/bindings.json", b({ k: "bind", name: "erin", sid: S4, exact: true, src: "COMPANION", at: 2050 }));
+    f.put(f.newRoot, "events-20251202.json", ev("2100", "identity.merged", { mergeId: "m1", alias: "alice", into: "bob", txId: "2100:5", private: priv }));
+    return f;
+  };
+  for (const [name, f] of [
+    ["steamId of the wrong type", merged({ steamId: 76561198000000002 }, () => ({ exact: true }))],
+    ["steamId not a SteamID64", merged({ steamId: "abc" }, () => ({ exact: true }))],
+    ["rounded bindings", merged({ steamId: S2 }, () => ({}))],
+    ["exact, other SteamID text", merged({ steamId: S3 }, () => ({ exact: true }))],
+  ] as const) {
+    assert.equal(codeOf(f), 2, name);
+    assert.ok(holdsOf(f).some((h) => /identity\.merged/.test(h)), `${name}: ${JSON.stringify(holdsOf(f))}`);
+  }
+  assert.equal(codeOf(merged(undefined, () => ({ exact: true }))), 0);
+
+  const canon = fixture();
+  const oldText = b({ k: "bind", name: "hank", sid: S5, src: "LOGIN", at: 500 });
+  const segA = b({ k: "bind", name: "erin", sid: S4, src: "LOGIN", at: 2050 });
+  canon.put(canon.oldRoot, "identity/bindings.json", oldText);
+  canon.put(canon.newRoot, "identity/bindings.json", segA + b({ k: "canon", sid: S5, name: "hank", rule: "admin", src: "ADMIN", replace: true, at: 2130 }));
+  assert.equal(codeOf(canon), 0);
+  assert.equal(canon.output("identity/bindings.json").toString(), oldText + segA);
+  const names = (canon.report().bindings as { contradictions: { name: string }[] }).contradictions.map((c) => c.name);
+  assert.deepEqual(names, ["hank"]);
+});
+
+test("R5 epochs: pre-counter lines only at the head, the first counted start is 1 after them", () => {
+  const cases: [string, string, string][] = [
+    ["counted after pre-counter lines starts at 2", j({ epoch: "1000", loadedSeq: 0 }) + j({ epoch: "1100", loadedSeq: 5, n: 2 }), j({ epoch: "2000", loadedSeq: 9, n: 3 }) + j({ epoch: "2100", loadedSeq: 12, n: 4 })],
+    ["pre-counter line after a counted one", j({ epoch: "1000", loadedSeq: 0, n: 1 }) + j({ epoch: "1100", loadedSeq: 5 }), j({ epoch: "2000", loadedSeq: 9, n: 2 }) + j({ epoch: "2100", loadedSeq: 12, n: 3 })],
+  ];
+  for (const [name, oldText, newText] of cases) {
+    const f = fixture();
+    f.put(f.oldRoot, "epochs.json", oldText);
+    f.put(f.newRoot, "epochs.json", newText);
+    assert.equal(codeOf(f), 2, name);
+    assert.ok(holdsOf(f).some((h) => /epochs\.json/.test(h)), `${name}: ${JSON.stringify(holdsOf(f))}`);
+  }
+  const legacy = fixture();
+  legacy.put(legacy.oldRoot, "epochs.json", j({ epoch: "1000", loadedSeq: 0 }) + j({ epoch: "1100", loadedSeq: 5 }));
+  legacy.put(legacy.newRoot, "epochs.json", j({ epoch: "2000", loadedSeq: 9, n: 1 }) + j({ epoch: "2100", loadedSeq: 12, n: 2 }));
+  assert.equal(codeOf(legacy), 0);
+});
+
+test("R6 the checkpoint's epoch and loadedSeq must match the last start inside its prefix", () => {
+  const text = ev("1100", "file.header") + ev("1100", "server.started", { loadedSeq: 5 }) + ev("1100", "tx.committed", { seq: 6 });
+  const f = fixture();
+  f.put(f.oldRoot, "events-20251201.json", text);
+  const state = path.join(f.tmp, "state");
+  // epoch 1000 / loadedSeq 0 agrees with epochs.json, but the prefix was written by the 1100 start
+  f.put(state, "checkpoint.json", JSON.stringify({ file: "events-20251201.json", offset: Buffer.byteLength(text), nextIndex: 2, currentEpoch: "1000", loadedSeq: 0, realmId: REALM }));
+  assert.equal(codeOf(f, ["--state", state]), 2);
+  assert.ok(holdsOf(f).some((h) => /server\.started/.test(h)), JSON.stringify(holdsOf(f)));
+});
+
+test("R7 inbox files go through the candidate companion's content checks before the hash", () => {
+  const f = fixture();
+  const raw = { ...order("ord9"), sourceName: null };
+  const parsed = parseOrderRequest(raw);
+  assert.ok(parsed !== null);
+  f.put(f.oldRoot, "inbox/ord9.json", JSON.stringify({ ...raw, payloadHash: payloadHash(parsed), createdAt: 1 }));
+  assert.equal(codeOf(f), 2);
+  assert.ok(holdsOf(f).some((h) => /ord9/.test(h)), JSON.stringify(holdsOf(f)));
+});
+
+test("R8 a linked checkpoint.json or orders.json in --state exits 1, even when dangling", (t) => {
+  const f = fixture();
+  const state = path.join(f.tmp, "state");
+  fs.mkdirSync(state);
+  const link = path.join(state, "orders.json");
+  try {
+    fs.symlinkSync(path.join(f.tmp, "missing.json"), link, "file");
+  } catch {
+    try {
+      fs.symlinkSync(path.join(f.tmp, "missing-dir"), link, "junction");
+    } catch (err) {
+      t.skip(`cannot create a link here: ${String(err)}`);
+      return;
+    }
+  }
+  assert.equal(codeOf(f, ["--state", state]), 1);
+  assert.ok(!fs.existsSync(f.out));
+
+  // a junction higher up the --state path redirects it just the same
+  const g = fixture();
+  const real = path.join(g.tmp, "real");
+  fs.mkdirSync(path.join(real, "sub"), { recursive: true });
+  try {
+    fs.symlinkSync(real, path.join(g.tmp, "linked"), "junction");
+  } catch (err) {
+    t.skip(`cannot create a junction here: ${String(err)}`);
+    return;
+  }
+  assert.equal(codeOf(g, ["--state", path.join(g.tmp, "linked", "sub")]), 1);
+  assert.ok(!fs.existsSync(g.out));
 });
