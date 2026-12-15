@@ -779,6 +779,9 @@ local function snapshot(modId, username, productId)
     local frozenAt = planRow.frozenAt
     local now, shift = frozenAt or clock, frozenAt and math.max(0, clock - frozenAt)
     local row = rowOf(modId, username, productId)
+    if not blocked and row and row.rentals and row.rentals[1] and not S.Identity.account(username) then
+        blocked = "account_unavailable"
+    end
     local env = { ok = true, sourceMod = modId, productId = productId, nameKey = planRow.nameKey,
         instant = instant or nil,
         available = spec ~= nil and blocked ~= "source_disabled" and blocked ~= "unloaded" and not planRow.provisional
@@ -796,7 +799,7 @@ end
 -- Rows belong to login names (the money behind them is the account's, resolved by the ledger).
 local function changed(modId, username, productId)
     local player = S.onlineLogin(username)
-    if player then
+    if player and S.Identity.account(username) then
         local env = snapshot(modId, username, productId)
         if env then S.reply(player, "entitlement.changed", env) end
     end
@@ -903,10 +906,10 @@ local function consumerCheck(spec, username, kind, q, projected)
     local fn = spec.validatePurchase
     if fn == nil then return nil end
     local ok, pass, reason = pcall(fn, username, spec.id, kind, q, projected)
-    if not ok then
-        EC.log("validatePurchase of " .. spec.modId .. "/" .. spec.id .. " failed: " .. tostring(pass))
-        return "validation_failed"
-    end
+    if not ok then EC.log("validatePurchase of " .. spec.modId .. "/" .. spec.id .. " failed: " .. tostring(pass)) end
+    -- Losing access is not a decision by the source and does not decline an unsubmitted quote.
+    if not S.Identity.account(username) then return nil, true end
+    if not ok then return "validation_failed" end
     if pass == true then return nil end
     if type(reason) == "string" and #reason <= 32 and string.match(reason, "^[A-Za-z0-9_]+$") then return reason end
     return "purchase_refused"
@@ -1021,9 +1024,16 @@ local function closeQuote(q, err)
     closed[q.id] = { key = q.key, error = err or q.lastError }
 end
 
+-- The next owner must ask for fresh terms, never accept a previous session's quote.
+function E.invalidateQuotes(name)
+    for _, q in pairs(quotes) do
+        if q.u == name then closeQuote(q, "quote_expired") end
+    end
+end
+
 -- `periods` (rental only, nil: 1): pay that many consecutive periods in this one order.
 function E.quote(modId, username, productId, kind, quantity, rental, periods)
-    if not ent then return fail("not_ready") end
+    if not ent or (type(username) == "string" and not S.Identity.account(username)) then return fail("not_ready") end
     if not validMod(modId) or not validUser(username) or not validProduct(productId)
         or (rental ~= nil and not validId(rental))
         or (periods ~= nil and (kind ~= "rental" or not isInt(periods) or periods < 1 or periods > E.RENTAL_PERIODS_MAX)) then
@@ -1037,8 +1047,9 @@ function E.quote(modId, username, productId, kind, quantity, rental, periods)
     local row = rowOf(modId, username, productId)
     local terms, err = priceOf(modId, planRow, row, username, kind, quantity, now, w, rental, periods)
     if not terms then return withSnapshot(fail(err), modId, username, productId) end
-    local refusal = consumerCheck(spec, username, terms.kind, terms.q,
+    local refusal, lostAccess = consumerCheck(spec, username, terms.kind, terms.q,
         projection(row, terms.kind, terms.q, now, w, terms.rental))
+    if lostAccess then return fail("not_ready") end
     if refusal then return withSnapshot(fail(refusal), modId, username, productId) end
     -- the callback may have changed anything: price again from what is there now
     planRow, row = P.row(modId, productId), rowOf(modId, username, productId)
@@ -1059,7 +1070,7 @@ function E.quote(modId, username, productId, kind, quantity, rental, periods)
 end
 
 function E.purchase(modId, username, orderId)
-    if not ent then return fail("not_ready") end
+    if not ent or (type(username) == "string" and not S.Identity.settlementReady(username)) then return fail("not_ready") end
     if not validMod(modId) or not validUser(username) or not validId(orderId) then return fail("invalid_args") end
     local q = quotes[orderId]
     if q == nil or q.u ~= username or q.m ~= modId then
@@ -1069,6 +1080,7 @@ function E.purchase(modId, username, orderId)
         end
         return fail("quote_unknown")
     end
+    if not S.Identity.account(username) then return fail("not_ready") end
     local productId = q.p
     local now = EC.now()
     if now > q.expiresAt then
@@ -1078,8 +1090,9 @@ function E.purchase(modId, username, orderId)
     local spec = P.product(modId, productId)
     if not spec then return withSnapshot(fail("product_unavailable"), modId, username, productId) end
     local w = S.durableStatus().seq
-    local refusal = consumerCheck(spec, username, q.kind, q.q,
+    local refusal, lostAccess = consumerCheck(spec, username, q.kind, q.q,
         projection(rowOf(modId, username, productId), q.kind, q.q, now, w, q.rental))
+    if lostAccess then return fail("not_ready") end
     if refusal then
         q.lastError = refusal
         return withSnapshot(fail(refusal), modId, username, productId)
@@ -1120,7 +1133,7 @@ end
 -- ---------- reads ----------
 
 function E.getEntitlement(modId, username, productId)
-    if not ent then return fail("not_ready") end
+    if not ent or (type(username) == "string" and not S.Identity.settlementReady(username)) then return fail("not_ready") end
     if not validMod(modId) or not validUser(username) or not validProduct(productId) then return fail("invalid_args") end
     local env = snapshot(modId, username, productId)
     if env then return env end
@@ -1134,7 +1147,7 @@ end
 -- quote, or a missing order across a restart - is unknown. An instant product's reply says so
 -- (`instant`): its paid / refunded orders took effect when committed, there is no save to wait for.
 function E.getOrder(modId, username, productId, orderId)
-    if not ent then return fail("not_ready") end
+    if not ent or (type(username) == "string" and not S.Identity.settlementReady(username)) then return fail("not_ready") end
     if not validMod(modId) or not validUser(username) or not validProduct(productId) or not validId(orderId) then
         return fail("invalid_args")
     end
@@ -1170,7 +1183,8 @@ end
 -- ---------- auto-renew consent ----------
 
 function E.setAutoRenew(modId, username, productId, enabled, expectedRevision, termsRevision, rentalId)
-    if not ent then return fail("not_ready") end
+    if not ent or (type(username) == "string" and (not S.Identity.settlementReady(username)
+        or (enabled and not S.Identity.account(username)))) then return fail("not_ready") end
     if not validMod(modId) or not validUser(username) or not validProduct(productId)
         or type(enabled) ~= "boolean" or not isInt(expectedRevision) or not validId(rentalId) then
         return fail("invalid_args")
@@ -1252,7 +1266,7 @@ end
 -- order (refundBlock / refundEffect). Outside the ring an order needs manual reconciliation.
 -- opts = { reason, actor?, amount? } (actor defaults to the source).
 function E.refund(modId, username, productId, orderId, opts)
-    if not ent then return fail("not_ready") end
+    if not ent or (type(username) == "string" and not S.Identity.settlementReady(username)) then return fail("not_ready") end
     if not validMod(modId) or not validUser(username) or not validProduct(productId) or not validId(orderId) then
         return fail("invalid_args")
     end
@@ -1512,7 +1526,7 @@ end
 local function ownerPlaced(ref, seen)
     if seen.player == nil then seen.player = S.onlineLogin(ref.u) or false end
     local player = seen.player
-    if not player then return nil end
+    if not player or not S.Identity.account(ref.u) then return nil end
     local ok, placed = pcall(function() return player:getCurrentSquare() ~= nil end)
     return ok and placed and player or nil
 end
@@ -1585,7 +1599,8 @@ local function tellEnded(ref, row, now, seen)
     end
     row.ends = #keep > 0 and keep or nil
 end
-local LAPSE_WHY = { limit_reached = "lapsed_limit", terms_changed = "lapsed_terms", autorenew_not_allowed = "lapsed_terms" }
+local LAPSE_WHY = { limit_reached = "lapsed_limit", account_unavailable = "lapsed_account",
+    terms_changed = "lapsed_terms", autorenew_not_allowed = "lapsed_terms" }
 local function lapse(ref, row, r, err, now)
     if LAPSE_WHY[err] == "lapsed_terms" then r.lease.lapsed = err end
     -- journaled like a cancel; owed while it cannot be written
@@ -1630,7 +1645,9 @@ local function tryRenew(ref, row, r, now, w)
     local rev, auto = row.rev, r.auto
     local terms, err = priceOf(ref.m, planRow, row, ref.u, "rental", nil, now, w, id)
     if terms then
-        err = consumerCheck(spec, ref.u, "rental", terms.q, projection(row, "rental", terms.q, now, w, id))
+        local lostAccess
+        err, lostAccess = consumerCheck(spec, ref.u, "rental", terms.q, projection(row, "rental", terms.q, now, w, id))
+        if lostAccess then return end
         if err == nil then
             -- the callback may have changed anything (cancelled and consented again, paid, switched the
             -- source off): charge only the very row revision, consent and terms it was asked about
@@ -1699,6 +1716,7 @@ end
 local function visitLease(ref, now, w)
     local row = rowOf(ref.m, ref.u, ref.p)
     if not row or not row.rentals or (#row.rentals == 0 and row.ends == nil) then return false end
+    if not S.Identity.settlementReady(ref.u) then return true end
     local seen = {}
     if standsStill(ref.m, ref.p) then   -- frozen, or not registered yet: the rentals are kept as is
         if row.ends then tellEnded(ref, row, now, seen) end   -- the notices are not the product's time
@@ -1741,9 +1759,14 @@ local function visitLease(ref, now, w)
             if planRow and r and r.lease then tellPaused(ref, r, planRow, now, seen) end
             local auto = r and r.auto
             local lapsed = planRow ~= nil and r ~= nil and r.lease ~= nil and termsLapse(ref, row, r, planRow, now)
-            if not lapsed and auto and auto.on and not r.pend and r.lease and now >= r.lease.paidUntil
-                and (instant or verdict(auto, w) == "confirmed") then
-                tryRenew(ref, row, r, now, w)
+            if not lapsed and auto and auto.on and not r.pend and r.lease and now >= r.lease.paidUntil then
+                local eligible = S.Identity.account(ref.u)
+                if not eligible and now >= r.lease.paidUntil + r.lease.G then
+                    lapse(ref, row, r, "account_unavailable", now)
+                    changed(ref.m, ref.u, ref.p)
+                elseif eligible and (instant or verdict(auto, w) == "confirmed") then
+                    tryRenew(ref, row, r, now, w)
+                end
             end
         end
     end

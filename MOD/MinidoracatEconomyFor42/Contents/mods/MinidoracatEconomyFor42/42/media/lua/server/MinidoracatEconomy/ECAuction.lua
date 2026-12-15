@@ -146,19 +146,6 @@ function Au.ownerCount(username)
     return s and EC.countKeys(s) or 0
 end
 
--- An account merge (ECMerge) waits while the name sells an auction or has bid on a live one:
--- the seller, the bidders and the held bid all name it. Every auction ends within its hours.
-function Au.mergeBlocker(name)
-    if Au.ownerCount(name) > 0 then return "auction" end
-    for _, a in pairs(md.auctions.items) do
-        if a.seller == name or (type(a.bidders) == "table" and a.bidders[name])
-            or (type(a.highest) == "table" and a.highest.bidder == name) then
-            return "auction"
-        end
-    end
-    return nil
-end
-
 local function add(a)
     md.auctions.items[a.id] = a
     md.auctions.count = md.auctions.count + 1
@@ -467,14 +454,6 @@ end
 
 -- ---------- bidding ----------
 
--- Notify one online player (toast + mailbox badge), same shape as market.notice.
-local function notify(username, fields)
-    local p = S.onlinePlayer(username)
-    if not p then return end
-    fields.unclaimed = M.unclaimed(username)
-    S.reply(p, "market.notice", fields)
-end
-
 -- Release the reservation of `a.highest` in the currency that bid was made in (cancel, downtime,
 -- a settlement the ledger refused). Returns ok: a false is never a line in the log the caller
 -- walks past - the money is still reserved and the auction row is the only thing that names it.
@@ -568,9 +547,9 @@ function Au.bid(player, args)
     X.market(username, { kind = "auction_bid", listingId = a.id, item = a.item, qty = a.qty, price = amount, currency = cur, other = a.seller, txId = res.txId })
     if previous and not same then
         X.market(previous.bidder, { kind = "auction_outbid", listingId = a.id, item = a.item, qty = a.qty, price = previous.amount, currency = cur, other = username })
-        notify(previous.bidder, { kind = "auction_outbid", auctionId = a.id, item = a.item, qty = a.qty, price = amount, currency = cur, bidder = username })
+        Mk.notify(previous.bidder, { kind = "auction_outbid", auctionId = a.id, item = a.item, qty = a.qty, price = amount, currency = cur, bidder = username })
     end
-    notify(a.seller, { kind = "auction_bid", auctionId = a.id, item = a.item, qty = a.qty, price = amount, currency = cur, bidder = username })
+    Mk.notify(a.seller, { kind = "auction_bid", auctionId = a.id, item = a.item, qty = a.qty, price = amount, currency = cur, bidder = username })
     return { ok = true, auctionId = a.id, amount = amount, currency = cur, minNext = Au.minNext(a),
         reserved = L.getBalance(username, cur).reserved, balance = L.getBalance(username, cur).available }
 end
@@ -622,7 +601,7 @@ local function settle(a)
         end
         a.highest = nil
         returnToSeller(a, "unsold", { error = res.error })
-        notify(a.seller, { kind = "auction_unsold", auctionId = a.id, item = a.item, qty = a.qty,
+        Mk.notify(a.seller, { kind = "auction_unsold", auctionId = a.id, item = a.item, qty = a.qty,
             price = a.startPrice, currency = a.currency, error = res.error })
         return
     end
@@ -633,16 +612,18 @@ local function settle(a)
     X.emit("auction.sold", { auctionId = a.id, seller = a.seller, buyer = h.bidder, item = a.item, qty = a.qty, price = h.amount, tax = tax, currency = h.currency, txId = res.txId, mailId = entry.id })
     X.market(a.seller, { kind = "auction_sold", listingId = a.id, item = a.item, qty = a.qty, price = h.amount, tax = tax, currency = h.currency, txId = res.txId, other = h.bidder })
     X.market(h.bidder, { kind = "auction_won", listingId = a.id, item = a.item, qty = a.qty, price = h.amount, currency = h.currency, txId = res.txId, other = a.seller })
-    notify(a.seller, { kind = "auction_sold", auctionId = a.id, item = a.item, qty = a.qty, price = h.amount, tax = tax, currency = h.currency, buyer = h.bidder })
-    -- the winner standing at a terminal gets the item at once. The notice is sampled after that
-    -- claim, so its unclaimed count and its wording say what actually happened (backpack, part
-    -- of it in the backpack, or the mailbox) instead of the state from before the handover.
+    Mk.notify(a.seller, { kind = "auction_sold", auctionId = a.id, item = a.item, qty = a.qty, price = h.amount, tax = tax, currency = h.currency, buyer = h.bidder })
+    -- One character claims the win. Other members need the shared badge, not this character's room.
     local winner = S.onlinePlayer(h.bidder)
-    local claim = nil
+    local claim
     if winner and T.near(winner) then claim = M.claim(winner, entry.id) end
-    local line = { kind = "auction_won", auctionId = a.id, item = a.item, qty = a.qty, price = h.amount,
-        currency = h.currency, mailId = entry.id }
-    notify(h.bidder, M.deliveryFields(line, claim, a.qty or 1))
+    local unclaimed = M.unclaimed(h.bidder)
+    S.forAccount(S.accountOf(h.bidder), function(p)
+        local line = { kind = "auction_won", auctionId = a.id, item = a.item, qty = a.qty, price = h.amount,
+            currency = h.currency, mailId = entry.id, unclaimed = unclaimed }
+        if claim == nil or p == winner then M.deliveryFields(line, claim, a.qty or 1) end
+        S.reply(p, "market.notice", line)
+    end)
 end
 
 local function endAuction(a)
@@ -651,7 +632,7 @@ local function endAuction(a)
         settle(a)
     else
         returnToSeller(a, "unsold")
-        notify(a.seller, { kind = "auction_unsold", auctionId = a.id, item = a.item, qty = a.qty,
+        Mk.notify(a.seller, { kind = "auction_unsold", auctionId = a.id, item = a.item, qty = a.qty,
             price = a.startPrice, currency = a.currency })
     end
 end
@@ -695,9 +676,9 @@ function Au.adminCancel(admin, auctionId, reason)
     returnToSeller(a, "cancelled", { admin = admin, reason = reason })
     X.audit({ action = "auction", admin = admin, target = a.seller, field = auctionId, before = tostring(a.item),
         after = tostring(a.startPrice), currency = a.currency, reason = reason })
-    notify(a.seller, { kind = "auction_cancelled", auctionId = a.id, item = a.item, qty = a.qty,
+    Mk.notify(a.seller, { kind = "auction_cancelled", auctionId = a.id, item = a.item, qty = a.qty,
         price = a.startPrice, currency = a.currency, reason = reason })
-    if bidder then notify(bidder, { kind = "auction_refund", auctionId = a.id, item = a.item, qty = a.qty,
+    if bidder then Mk.notify(bidder, { kind = "auction_refund", auctionId = a.id, item = a.item, qty = a.qty,
         price = amount, currency = a.currency, reason = reason }) end
     return true
 end

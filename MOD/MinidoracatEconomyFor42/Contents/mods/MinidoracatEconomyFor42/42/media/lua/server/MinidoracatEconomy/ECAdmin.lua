@@ -359,22 +359,6 @@ local function ensureBucket(day, ms)     -- write path only
     return t
 end
 
--- An account merge (ECMerge): what the alias adjusted as an administrator counts toward the
--- account's daily limits, add and sub kept apart per currency.
-function A.mergeAccount(alias, into)
-    for _, t in pairs(md.adminDaily) do
-        local mine = type(t) == "table" and t.v == A.DAILY_VERSION and t.admins[alias] or nil
-        if type(mine) == "table" then
-            local target = t.admins[into] or {}
-            for currency, v in pairs(mine) do
-                local sum = target[currency] or { add = 0, sub = 0 }
-                target[currency] = { add = sum.add + (tonumber(v.add) or 0), sub = sum.sub + (tonumber(v.sub) or 0) }
-            end
-            t.admins[into], t.admins[alias] = target, nil
-        end
-    end
-end
-
 local function totalsView(day, admin, currency)
     local t = bucketOf(day)
     if not t then return ZERO, ZERO end
@@ -556,7 +540,10 @@ function A.adjust(player, args)
     local admin = S.principal(player)
     if type(args) ~= "table" then return { ok = false, error = "invalid_args" } end
     local username, currency, delta = args.username, args.currency, args.delta
-    if validUsername(username) then username = S.accountOf(username) end
+    if validUsername(username) then
+        if not S.Identity.settlementReady(username) then return { ok = false, error = "not_ready" } end
+        username = S.accountOf(username)
+    end
     if not validUsername(username) or type(currency) ~= "string"
         or not isFiniteInt(delta) or delta == 0 then
         return { ok = false, error = "invalid_args" }
@@ -599,6 +586,7 @@ function A.adjust(player, args)
         }
     end
 
+    if not S.Identity.account(args.username) then return { ok = false, error = "not_ready" } end
     local rerr, reason = A.reasonError(args.reason)
     if rerr then return { ok = false, error = rerr } end
     -- Adjusting your own account is refused unless this admin's role carries the explicit
@@ -693,10 +681,8 @@ function A.freeze(player, args)
     -- fresh state on login anyway. R.pushState is this build's publisher for that page (the
     -- same one its own handler uses), so it is called plainly: a failure here is a broken
     -- server, not a case to absorb, and it belongs to the command dispatcher like any other.
-    local target = onlinePlayer(username)
-    if target ~= nil then
-        R.pushState(target, EC.now())
-    end
+    local now = EC.now()
+    S.forAccount(username, function(target) R.pushState(target, now) end)
     return { ok = true, frozen = frozen }
 end
 
@@ -1031,6 +1017,16 @@ S.handlers["admin.accounts"] = function(player, args)
     S.reply(player, "admin.accounts", res)
 end
 
+-- An alias may still have pre-merge files. Read them before the shared history, never instead of it.
+local function historyPaths(pathsFor, name)
+    local months, account = W.recentMonths(EC.now()), S.accountOf(name)
+    local paths = pathsFor(name, months)
+    if account ~= name then
+        for _, path in ipairs(pathsFor(account, months)) do paths[#paths + 1] = path end
+    end
+    return paths
+end
+
 -- admin.receipts {username} (read gate): the target's receipt files for the previous and current
 -- month, rolledBack per line - the lookup's 5-entry ring never shows what a crash rolled back.
 S.handlers["admin.receipts"] = function(player, args)
@@ -1040,7 +1036,7 @@ S.handlers["admin.receipts"] = function(player, args)
         S.reply(player, "admin.receipts", { username = tostring(target), entries = {}, error = "invalid_args" })
         return
     end
-    W.tail(player, "admin.receipts", W.receiptPaths(target, W.recentMonths(EC.now())), { username = target })
+    W.tail(player, "admin.receipts", historyPaths(W.receiptPaths, target), { username = target })
 end
 
 -- admin.option {key, value | nil (= back to the sandbox file), reason?, requestId}: runtime
@@ -1071,9 +1067,7 @@ S.handlers["admin.option"] = function(player, args)
             res = { ok = false, error = "invalid_args" }
         else
             local reason = type(args.reason) == "string" and args.reason ~= "" and args.reason or nil
-            -- exempt from the identity gate (S.IDENTITY_EXEMPT): audited as the account, else as the
-            -- login a policy-refused administrator still is, else as the claimed name marked as a claim
-            local actor = S.principal(player) or S.login(player) or ("?" .. S.claimedName(player))
+            local actor = S.principal(player)
             local ok, err, warning = Cfg.setOption(args.key, args.value, actor, reason)
             res = ok and { ok = true, warning = warning } or { ok = false, error = err }
             res.key = args.key
@@ -1374,8 +1368,7 @@ S.handlers["admin.marketHistory"] = function(player, args)
         S.reply(player, "admin.marketHistory", { entries = {}, error = "invalid_args" })
         return
     end
-    local W = EC.Wallet
-    W.tail(player, "admin.marketHistory", W.marketPaths(username, W.recentMonths(EC.now())), { username = username })
+    W.tail(player, "admin.marketHistory", historyPaths(W.marketPaths, username), { username = username })
 end
 
 -- Every audit row a page receives says where it came from and whether it is the whole record:
@@ -1387,6 +1380,9 @@ local function auditRow(rec, key)
     if rec.type ~= "audit" then return nil end
     rec.key = key or X.auditKey(rec)
     rec.month = isFiniteInt(rec.ts) and EC.monthKey(rec.ts) or nil
+    -- These fields belong to the server's private files, not to a reader of the admin log.
+    rec.steamId, rec.oldSteamId, rec.boundSteamId = nil, nil, nil
+    if rec.action == "BIND_MOVE" then rec.approvedBy, rec.reason, rec.caseId = nil, nil, nil end
     rec.full = true
     rec.source = "file"
     return rec
@@ -1467,8 +1463,8 @@ S.handlers["admin.auditDetail"] = function(player, args)
             extra.error = nil
             return auditRow(rec, k), true
         end
+        local sig = EC.jsonEncode(rec)   -- compare original lines, not their redacted projections
         local out = auditRow(rec, k)
-        local sig = EC.jsonEncode(out)
         if firstSig == nil then
             firstSig = sig
             extra.error = nil
@@ -2367,14 +2363,13 @@ function A.recoveryOverview(player, requestId, query, page)
 end
 
 -- The admin overview's counts, carried by admin.system (read gate, so a refusal carries none):
--- how much the reconciliation desk and the identity desk have waiting, as numbers only - no
--- account, no record, no SteamID. The recovery side is the same walk as the overview summary
+-- Summary only. The recovery side is the same walk as the overview summary
 -- above, so the sidebar badge and the reconciliation page never disagree.
 function A.attention()
     local accounts, index, _, held = recoveryRefs()
     local online = recoveryOnline(accounts, index)
     return { recovery = { held = held, accounts = #accounts, online = online },
-        identity = S.Identity and S.Identity.attention() or nil }
+        identity = S.Identity and S.Identity.status() or nil }
 end
 
 
@@ -3024,8 +3019,8 @@ S.handlers["admin.transactions"] = function(player, args)
         if type(args.account) ~= "string" or #args.account > 64 or string.find(args.account, "%c") then
             return fail("invalid_args")
         end
-        account = args.account
-        extra.account = account
+        account = S.accountOf(args.account)
+        extra.account = args.account
     end
     -- A picked item: the exact fullType of the row, never a display name.
     local item = nil
@@ -3047,7 +3042,9 @@ S.handlers["admin.transactions"] = function(player, args)
         -- the daily files are whole UTC days; the window may start and end inside one
         if out.ts < from or out.ts >= to then return nil end
         if group ~= "all" and out.group ~= group then return nil end
-        if account and not txHasAccount(out.accounts, account) then return nil end
+        -- An exact alias lookup includes its own historical postings and its shared wallet.
+        if account and not txHasAccount(out.accounts, account)
+            and (account == extra.account or not txHasAccount(out.accounts, extra.account)) then return nil end
         if item and out.item ~= item then return nil end
         if accountClass and not txHasClass(out.accounts, accountClass) then return nil end
         if currency and out.amounts[currency] == nil then return nil end

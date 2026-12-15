@@ -634,13 +634,6 @@ fire("OnTickEvenPaused")
 local _, plankLettersAfter = letters(bu, "return", "Base.Plank")
 check(order(o3.orderId) == nil and plankLettersAfter - plankLettersBefore == 2 and Wd.stats().held == 0 and reservedInvariant(),
     "W-6d: the minute sweep retries the release and finishes the cancel")
-check(Wd.mergeBlocker(bu) == "live_order" and Wd.mergeBlocker(su) == nil
-    and S.Merge and (function()
-        for _, why in ipairs(S.Merge.blockers(bu, su, {})) do if why == "live_order" then return true end end
-        return false
-    end)(),
-    "W-6f: an open order blocks merging the buyer's name")
-
 -- ---- W-7: admin ----
 local list = cmd(mod, "admin.wanted", { action = "list" })
 check(list.ok and list.total == S.modData().wanted.count and list.rows[1].offerCount ~= nil and list.rows[1].offers == nil
@@ -661,8 +654,8 @@ local o4 = coinOrder(buyer, "Base.Nails", 1, 7)
 advance(EC.sandbox("MarketListingDays", 7) * 86400000 + 1)
 fire("OnTickEvenPaused")
 check(order(o4.orderId) == nil and S.modData().wanted.count == 0 and #notices(buyer, "wanted_expired") >= 1
-    and Wd.mergeBlocker(bu) == nil and reservedInvariant(),
-    "W-6e: expired orders are closed by the sweep, their buyer told, and the name can merge again")
+    and reservedInvariant(),
+    "W-6e: expired orders are closed by the sweep and their buyer told")
 
 -- ---- W-8: reply size at the caps, history ----
 SV.WantedMaxPerPlayer, SV.MailboxPerAccount = 50, 500
@@ -708,10 +701,10 @@ do
     local canon = fakePlayer("wm-canon")
     local o = coinOrder(buyerM, "Base.Nails", 5, 10)
     assert(cmd(aliasP, "wanted.offer", { orderId = o.orderId, option = 1, unitPrice = 12, qty = 2 }).ok)
-    local id = S.modData().identity or {}
-    S.modData().identity = id
-    id.merged = id.merged or {}
-    id.merged[alias] = { into = canon:getUsername() }
+    local md, id = S.modData(), S.newId()
+    md.wallets[canon:getUsername()], md.wallets[alias] = md.wallets[alias], nil
+    md.identity.merged[alias] = { into = canon:getUsername(), mergeId = id, epoch = md.meta.epoch, seq = md.meta.seq, at = ctx.now() }
+    EC.Identity.load()
     ctx.setOnline({ buyerM, canon })
     cmd(canon, "wanted.mine", {})
     local row = nil

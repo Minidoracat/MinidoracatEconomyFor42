@@ -415,8 +415,9 @@ function EC.canManageTerminals(player)
     if type(option) == "table" and (type(option.value) == "string" or type(option.value) == "table") then
         roles = option.value
     else roles = EC.sandbox("AdminRoles", "admin") end
-    if not EC.roleSet(roles)[role:getName()] then return false end
-    return role:hasCapability(Capability.AddItem) == true
+    if not EC.roleSet(roles)[role:getName()] or role:hasCapability(Capability.AddItem) ~= true then return false end
+    -- World builds and removals do not pass through the Economy command dispatcher.
+    return not isServer() or (EC.Server ~= nil and EC.Server.principal(player) ~= nil)
 end
 
 -- ---------- time ----------
@@ -806,11 +807,6 @@ EC.OPTIONS = {
     { key = "AdminAdjustMaxPerTx", group = "admin", kind = "int", min = 1, max = 10000000, default = 5000, unit = "coin", manageOnly = true },
     { key = "AdminAdjustDailyPerAdmin", group = "admin", kind = "int", min = 1, max = 100000000, default = 10000, unit = "coin", manageOnly = true },
     { key = "AdminAdjustServerDaily", group = "admin", kind = "int", min = 1, max = 1000000000, default = 50000, unit = "coin", manageOnly = true },
-    -- false = the merge plan is computed and published, nothing merges (ECMerge)
-    { key = "IdentityAutoMerge", group = "admin", kind = "bool", default = false, manageOnly = true },
-    -- false = one economy account per Steam account: another login of the same SteamID is refused
-    -- unless it was merged into that account (ECIdentity one-account policy)
-    { key = "IdentityMultiAccount", group = "admin", kind = "bool", default = false, manageOnly = true },
     { key = "BalanceMax", group = "currency", kind = "int", min = 1000, max = 1000000000, step = 100000, default = 10000000, unit = "coin", page = "Currencies" },
     { key = "CatRatePointsPerCoin", group = "currency", kind = "int", min = 1, max = 1000000, default = 1, page = "Currencies" },
     { key = "CatPerOrderMin", group = "currency", kind = "int", min = 1, max = 1000000, default = 10, page = "Currencies" },

@@ -337,6 +337,7 @@ local function post(req, internal)
     end
 
     local own = G.account(modId)
+    local unavailable = false
     local postings, modDelta, fingerprint = {}, {}, {}
     for _, p in ipairs(req.postings) do
         if type(p) ~= "table" or type(p.account) ~= "string" or not isInteger(p.amount) or p.amount == 0 then
@@ -345,6 +346,10 @@ local function post(req, internal)
         if not EC.CURRENCIES[p.currency] then return reject(modId, "invalid_args", req) end
         if not source.currencies[p.currency] then return reject(modId, "currency_not_allowed", req) end
         if p.account ~= own and L.isSystemAccount(p.account) then return reject(modId, "invalid_args", req) end
+        if p.account ~= own then
+            if not S.Identity or not S.Identity.settlementReady(p.account) then return reject(modId, "not_ready", req) end
+            if not (internal and internal.reversal) and not S.Identity.account(p.account) then unavailable = true end
+        end
         postings[#postings + 1] = { account = p.account, currency = p.currency, amount = p.amount }
         if p.account == own then modDelta[p.currency] = (modDelta[p.currency] or 0) + p.amount end
         fingerprint[#fingerprint + 1] = p.account .. "|" .. p.currency .. "|" .. tostring(p.amount)
@@ -358,6 +363,7 @@ local function post(req, internal)
         if not prior.meta or prior.meta.fp ~= fp then return reject(modId, "request_conflict", req) end
         return { ok = prior.ok, txId = prior.txId, seq = prior.seq, error = prior.error, duplicate = true }
     end
+    if unavailable then return reject(modId, "not_ready", req) end
 
     -- Daily caps per source, totals across currencies (spec 21.2). A refused call leaves no row.
     local mint, burn, refund = 0, 0, 0
@@ -478,6 +484,7 @@ end
 -- Read-only; never creates a wallet. nil for an unknown currency.
 function G.getBalance(username, currency)
     if not md or type(username) ~= "string" or not EC.CURRENCIES[currency] then return nil end
+    if not S.AUTHORITY or not S.Identity or not S.Identity.account(username) then return nil end
     return L.getBalance(username, currency)
 end
 
@@ -585,17 +592,12 @@ function G.sourceStatus(modId)
     return { enabled = cfg.enabled ~= false, dailyMintCap = cfg.dailyMintCap or 0, mintToday = today and today.mint or 0, day = day }
 end
 
--- The economy account this online player may be paid into (credit's username), or nil: what its
--- own commands act as (S.principal), asked without writing an identity record - no binding, no
--- primary, no alert - and in Steam mode only for a name already bound. nil for a split-screen
--- seat, an animal, a refused return (S.isPhantom), a name the identity rules or the one-account
--- policy keep out, anything that is not a player, and before the world data loads. A merged
--- login answers its account. Never raises; outside the tick budget, not audited.
+-- Online login authorized to use a wallet, or nil while unavailable.
 function G.principalOf(player)
     local Id = S.Identity
-    if not S.AUTHORITY or not md or player == nil or Id == nil then return nil end
+    if not S.AUTHORITY or not md or player == nil or Id == nil or not S.registered(player) then return nil end
     local ok, account = pcall(function()
-        local who = Id.principalOf(player)
+        local who = S.principal(player)
         if who ~= nil and S.isPhantom and S.isPhantom(player) then return nil end
         return who
     end)
@@ -618,7 +620,7 @@ S.addTick(G.onTick)
 EC.v1 = {
     API_MAJOR = G.API_MAJOR,
     API_REVISION = G.API_REVISION,
-    CAPABILITIES = { post = true, transfer = false, subscribe = false, principalOf = true },
+    CAPABILITIES = { post = true, transfer = false, subscribe = false, principalOf = true, loginNameOnly = true },
     registerSource = G.registerSource,
     post = G.post,
     credit = G.credit,

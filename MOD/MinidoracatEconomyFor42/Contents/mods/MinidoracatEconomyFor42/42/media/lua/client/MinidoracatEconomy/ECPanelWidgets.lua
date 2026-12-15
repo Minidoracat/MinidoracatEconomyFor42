@@ -199,6 +199,7 @@ end
 -- market's shared codes and the item menu's refusals end here too, so "not at a terminal" names
 -- the way to the nearest one in this one place (ECNavigate, absent in the offline harness)
 local function shopError(code, recovery, detail)
+    if code == "forbidden" then return getText(T .. "Ent_Error_forbidden") end
     local explained = recoveryError(detail, recovery)
     if explained then return explained end
     if code == nil then code = "unknown" end

@@ -48,10 +48,10 @@ local Cfg = EC.Config
 local md = nil
 local lastTick = 0
 local upOn = false                -- the daily reward was on at the last reward tick
-local sessions = {}               -- username -> { player = IsoPlayer, at = ms of the last sighting }
+local sessions, countedUntil = {}, {} -- object observations, then the shared wallet watermark
 -- IsoPlayer -> what the last rewards.state that object was sent said: { canClaim, day, claimed, counted },
 -- or false for an error. nil: it is owed one (never told, a claim reply since, or left). Per
--- object, not per account: two objects of one account online together swap `sessions` every tick.
+-- object, not per account: two logins can share the same wallet.
 local told = {}
 -- Numbers every reward snapshot this server process sends (rewards.state and the claim reply) and
 -- the refusal notice (ECIdentity, which drops the snapshot shown). The packets are reliable but
@@ -102,7 +102,7 @@ function R.init(root)
     md.rollups = md.rollups or {}
     md.upDays = md.upDays or {}
     lastTick, upOn = 0, false
-    sessions = {}
+    sessions, countedUntil = {}, {}
     told = {}
 end
 
@@ -312,9 +312,8 @@ local function noteUptime(prev, ms, day)
 end
 
 -- Reward-day bucket of one claim record plus the one-shot migration of a pre-N record. Runs at
--- every read boundary (state, check-in, tick), so nobody ever reads a stale day. `count`: the
--- account was just seen online (never a merge), so the day also takes its place in the login streak.
-local function touchDay(username, c, day, count)
+-- every read boundary (state, check-in, tick) is an online sighting for this account.
+local function touchDay(username, c, day)
     local legacy = c.claimedCount == nil
     if type(c.paid) ~= "table" then
         -- Record from before the watermark existed. Whatever it can still prove about a payment
@@ -347,7 +346,7 @@ local function touchDay(username, c, day, count)
         c.checkinDay = nil
     end
     c.claimBasePlayedMs = nil    -- retire the old payment-time anchor without changing progress
-    if count then countDay(username, c, day) end
+    countDay(username, c, day)
 end
 
 -- ---------- milestones ----------
@@ -426,19 +425,17 @@ end
 function R.observe(player, ms)
     if not md then return false, "not_ready" end
     local username = S.principal(player)
-    local session = sessions[username]
-    if session == nil or session.player ~= player then
-        sessions[username] = { player = player, at = ms }
-        return true
-    end
-    local anchor = session.at
-    if ms <= anchor then session.at = ms; return true end
+    if username == nil then return false, "not_ready" end
+    local anchor = sessions[player]
+    if not anchor then sessions[player] = ms; return true end
+    anchor = math.max(anchor, countedUntil[username] or anchor)
+    if ms <= anchor then sessions[player] = ms; return true end
     local c, err = claim(username)
     if c == nil then
         EC.log("reward observation failed for " .. tostring(username) .. ": " .. tostring(err))
         return false, err
     end
-    session.at = ms
+    sessions[player], countedUntil[username] = ms, ms
     local day, start = R.dayKey(ms), R.dayStartMs(ms)
     -- A reward day that flipped inside a gap no longer than UPTIME_GAP_MS: the part before the
     -- reset still belongs to the day it ran in, for that day's place in the login streak (its claims
@@ -447,7 +444,7 @@ function R.observe(player, ms)
         c.playedMs = (tonumber(c.playedMs) or 0) + (start - anchor)
         countDay(username, c, c.day)
     end
-    touchDay(username, c, day, true)
+    touchDay(username, c, day)
     -- The new reward day only gets its own part of the gap.
     local from = math.max(anchor, start)
     if ms > from then c.playedMs = c.playedMs + (ms - from) end
@@ -508,7 +505,7 @@ local function pushIfChanged(player, username, ms, day, cur)
         if last ~= false then R.pushState(player, ms) end
         return
     end
-    touchDay(username, c, day, true)
+    touchDay(username, c, day)
     local can = blockedReason(username, c, cur) == nil
     if last and can == last.canClaim
         and (not can or (c.day == last.day and c.claimedCount == last.claimed))
@@ -541,8 +538,11 @@ function R.onTick()
         seen[username], seen[p] = true, true
     end)
     upOn = on   -- after the scan: R.observe's reset tail asks how it was at the last tick
-    for username in pairs(sessions) do
-        if not seen[username] then sessions[username] = nil end
+    for p in pairs(sessions) do
+        if not seen[p] then sessions[p] = nil end
+    end
+    for account in pairs(countedUntil) do
+        if not seen[account] then countedUntil[account] = nil end
     end
     for p in pairs(told) do
         if not seen[p] then told[p] = nil end
@@ -584,7 +584,7 @@ function R.state(username, ms)
     if not md then return nil, "not_ready" end
     local c, claimErr = claim(username)
     if c == nil then return nil, claimErr end
-    touchDay(username, c, R.dayKey(ms), true)
+    touchDay(username, c, R.dayKey(ms))
     local prog, survivalErr = progressOf(username)
     local day = c.day
     local limit = R.dailyLimit()
@@ -791,58 +791,11 @@ S.handlers.hello = function(player, args)
     if not ok then EC.log("reward session start failed for " .. S.claimedName(player) .. ": " .. tostring(err)) end
 end
 
--- A respawn / new character is a new IsoPlayer instance for the same account: start its session
--- here rather than letting the next tick do it, and let R.observe's identity check drop the old
--- anchor so the time between the two instances is never counted as connected. Nothing about the
--- season happens here - OnNewGame also fires for an orphan instance that never joined the online
--- list (see ECSeasons), so it proves nothing about a life starting and must not reset anything.
+-- An unregistered creation object does not start a clock. The first real sighting does.
 function R.onNewGame(player)
-    if not md or not S.storageActive() then return end
+    if not md or not S.storageActive() or not S.registered(player) then return end
     local ok, err = pcall(R.observe, player, EC.now())
     if not ok then EC.log("reward session restart failed: " .. tostring(err)) end
-end
-
--- ---------- account merge (ECMerge) ----------
-
--- One side's run as it stands on `day`, grown by that day when it stopped before it and the other
--- side already counted it.
-local function grownRun(x, y, day)
-    local n = R.streakOf(x, day)
-    if n > 0 and x.streakDay < day and y.streakDay == day then return n + 1, day end
-    return n, x.streakDay
-end
-
--- Folds the alias's claim record into the account's (design 5). Both are brought to the reward
--- day `ms` falls in first. The paid days add up (then trimmed to PAID_DAYS) and the watermark is
--- the later one; today's claims add up - two logins that each claimed today have used two of
--- the account's claims - and the connected time is the larger. The season part is
--- Se.mergeClaim. The alias's record is deleted. Returns what the merge event reports.
-function R.mergeAccount(alias, into, ms)
-    if not md or md.claims[alias] == nil then return nil end
-    local a, aErr = claim(alias)
-    if a == nil then return nil, aErr end
-    local c, cErr = claim(into)
-    if c == nil then return nil, cErr end
-    local day = R.dayKey(ms)
-    touchDay(alias, a, day, false)   -- a merge is no sighting of either login: it counts no day
-    touchDay(into, c, day, false)
-    local out = { claimedBefore = c.claimedCount, milestonesBefore = c.milestones }
-    for d, n in pairs(a.paid) do c.paid[d] = (c.paid[d] or 0) + (tonumber(n) or 0) end
-    prunePaid(c)
-    if a.paidDay ~= nil and (c.paidDay == nil or a.paidDay > c.paidDay) then c.paidDay = a.paidDay end
-    c.claimedCount = c.claimedCount + a.claimedCount
-    c.playedMs = math.max(tonumber(c.playedMs) or 0, tonumber(a.playedMs) or 0)
-    -- One person's streak is never added up: each side's run, grown by today when the other side
-    -- already counted it, and the longer one stays.
-    local na, la = grownRun(a, c, day)
-    local n, last = grownRun(c, a, day)
-    if na > n then n, last = na, la end
-    c.streak, c.streakDay = n, n > 0 and last or nil
-    c.streakBest = math.max(tonumber(a.streakBest) or 0, tonumber(c.streakBest) or 0, n)
-    out.participantsDelta = Se.mergeClaim(a, c, alias)
-    md.claims[alias], sessions[alias] = nil, nil
-    out.claimedAfter, out.milestonesAfter = c.claimedCount, c.milestones
-    return out
 end
 
 S.Rewards = R

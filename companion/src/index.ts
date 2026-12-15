@@ -52,9 +52,6 @@ const accounts = new Accounts({
   whitelistDb: config.whitelistDb,
   playersDb: config.playersDb,
   stateDir: config.stateDir,
-  identityFile: path.join(config.economyDir, "identity", "whitelist.json"),
-  serverName: config.serverName,
-  economyDir: config.economyDir,
   storageGuard,
   log,
 });

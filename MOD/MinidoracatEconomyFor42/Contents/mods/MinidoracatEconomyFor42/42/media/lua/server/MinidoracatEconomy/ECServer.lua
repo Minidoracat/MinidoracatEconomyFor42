@@ -8,11 +8,7 @@
 --                                       (ServerMap.java:409); transmit() from a client is not
 --                                       validated (GlobalModData.java:112-150) -> this table is never
 --                                       transmitted and the client must never transmit it either
---   player:getUsername()                IsoPlayer.java:6445-6446: the name the client sent. The
---                                       login name counts only as S.login verified it
---                                       (ECIdentity: SteamID binding; split-screen seats have
---                                       none); the account is S.accountOf(login). SteamID64 itself is no key: it loses
---                                       precision as a Lua double (KahluaNumberConverter.java:103-116)
+--   ECIdentity distinguishes a character login from its historical wallet.
 
 if not MinidoracatEconomy or not MinidoracatEconomy.makeId then
     require "MinidoracatEconomy/ECCore"
@@ -129,6 +125,11 @@ end
 -- reply_too_large (the client's pending slot is freed and the page says why), a push is dropped.
 -- Both are logged. The lists that can grow are bounded where they are built; this is the net.
 local function reply(player, command, args)
+    -- Pending jobs can outlive a login or a shared-wallet grant.
+    if command ~= "identity.unverified" and not S.principal(player) then
+        if command ~= "admin.identity" or not args or args.error ~= "write_failed" then return end
+        args = { ok = false, error = "write_failed", requestId = args.requestId }
+    end
     args = args or {}
     local size = S.wireBytes(args)
     if size > S.REPLY_MAX_BYTES then
@@ -142,32 +143,13 @@ S.reply = reply
 
 -- ---------- identity ----------
 
--- getUsername() is whatever name the client sent: a split-screen seat or a respawn may carry any
--- name that is not online at that moment (ConnectCoopPacket.java:72-97 refuses only an empty or
--- an already connected one; GameServer.java:2830, 2848 then names the seat with it). The raw name
--- is never an identity. Three kinds of name:
---   S.login(player)      the login name this player verifiably is, or nil. It keys what belongs
---                        to one character save: recovery receipts/holds/journal, pending outs,
---                        the season survival base, which save claimed a letter, entitlements.
---   S.principal(player)  the ACCOUNT: S.accountOf(S.login(player)), or nil while the one-account
---                        policy (IdentityMultiAccount off) keeps that login out - S.login stays
---                        set then, so the save's own bookkeeping keeps running. Money, caps,
---                        claims, mail, market, auctions, transfers, shop, boards, pushes, throttling.
---   S.claimedName(player) the raw name, for log lines only.
--- ECIdentity installs S.login (family convention "player identity": split-screen seats have
--- none, in Steam mode the name must match its bound SteamID). Until that module has loaded
--- nobody is anyone: a missing identity check must fail closed, never open.
+-- S.login identifies the character save. S.principal authorizes current wallet use.
 S.login = S.login or function() return nil end
 S.principal = S.principal or function() return nil end
 
--- The account a login name belongs to: md.identity.merged[name].into when that name was merged
--- into another, else the name itself. One hop, never chained. The marker lives in Global ModData,
--- so it rolls back together with the data a merge moved (ServerMap.java:373-409 saves both).
+-- This is historical attribution, not permission to act for the account.
 function S.accountOf(name)
-    local merged = md and md.identity and md.identity.merged
-    local rec = merged and type(name) == "string" and merged[name] or nil
-    if type(rec) == "table" and type(rec.into) == "string" and rec.into ~= "" then return rec.into end
-    return name
+    return (S.Identity and S.Identity.route(name)) or name
 end
 
 function S.sameAccount(a, b)
@@ -175,16 +157,14 @@ function S.sameAccount(a, b)
     return a == b or S.accountOf(a) == S.accountOf(b)
 end
 
--- Every name sharing this name's account: the account first, then the names merged into it.
--- The one place other code asks for a group (ECIdentity extends it with the logins bound to
--- the same exact SteamID, so a rolled-back merge still finds what its names hold).
+-- Claims are reconciled against the original login even after its access is disabled.
 function S.groupOf(name)
     local account = S.accountOf(name)
     local out = { account }
-    local merged = md and md.identity and md.identity.merged
+    local merged = md and type(md.identity) == "table" and md.identity.merged
     if type(account) ~= "string" or type(merged) ~= "table" then return out end
-    for alias, rec in pairs(merged) do
-        if alias ~= account and type(rec) == "table" and rec.into == account then out[#out + 1] = alias end
+    for alias in pairs(merged) do
+        if alias ~= account and S.Identity.route(alias) == account then out[#out + 1] = alias end
     end
     return out
 end
@@ -195,21 +175,10 @@ function S.claimedName(player)
     return ok and type(name) == "string" and name or "?"
 end
 
--- Commands a player without a verified identity may still send, each gated on its own terms:
--- the identity page, the settings page and the system overview (where the settings page reads the
--- options) only on the role, which comes from the connection and not from the name
--- (GameServer.java:2841), so an administrator whose own binding is wrong can repair it and one the
--- one-account policy refuses can still change IdentityMultiAccount. admin.system answers
--- server-wide figures only, nothing of the caller's account. Such a caller is throttled under
--- "?<claimed name>" (below); the writers audit it as its login, or that claim.
-S.IDENTITY_EXEMPT = { ["admin.identity"] = true, ["admin.option"] = true, ["admin.system"] = true }
-
 -- Server-side player list (LuaManager.java:4453-4463); the client-side getConnectedPlayers is
 -- unavailable on a dedicated server (AGENTS.md API table).
 -- The one loop every push and lookup goes through: fn(player, account) for each online player
--- with a verified identity, in the engine's order; returning true stops early. A player without
--- one (a split-screen seat, a name that does not match its SteamID) is never visited, so no push
--- meant for an account can reach someone who merely carries its name.
+-- with access, in engine order; returning true stops early.
 function S.forEachOnline(fn)
     local players = getOnlinePlayers()
     if not players then return end
@@ -220,17 +189,23 @@ function S.forEachOnline(fn)
     end
 end
 
--- An online player who IS this account (any of its login names), or nil. The raw name is
--- compared first so a lookup costs one identity check, not one per online player.
-function S.onlinePlayer(account)
+-- The raw name is compared first so unrelated players need no identity check.
+function S.forAccount(account, visit)
     local players = getOnlinePlayers()
-    if not players then return nil end
+    if not players then return end
     for i = 0, players:size() - 1 do
         local p = players:get(i)
         local name = p and p:getUsername()
-        if name ~= nil and (name == account or S.accountOf(name) == account) and S.principal(p) == account then return p end
+        if name ~= nil and (name == account or S.accountOf(name) == account) and S.principal(p) == account then
+            if not visit then return p end
+            visit(p)
+        end
     end
-    return nil
+end
+
+-- Presence checks and single-item delivery need just one member, never a fan-out.
+function S.onlinePlayer(account)
+    return S.forAccount(account, nil)
 end
 
 -- The online player who IS this login name (this very character save), or nil. Recovery and
@@ -246,24 +221,20 @@ function S.onlineLogin(login)
     return nil
 end
 
--- The raw names of every online seat, verified or not, split-screen included: a set.
-function S.onlineNames()
-    local out = {}
-    local players = getOnlinePlayers()
-    if not players then return out end
-    for i = 0, players:size() - 1 do
-        local p = players:get(i)
-        local ok, name = pcall(function() return p:getUsername() end)
-        if ok and type(name) == "string" then out[name] = true end
-    end
-    return out
-end
-
 -- Every online seat as the engine lists it, verified or not: ECRecovery's per-tick first
 -- sighting keys a session by the player object before any name is trusted (it asks S.login
 -- itself before anything is written for a name).
 function S.seats()
     return getOnlinePlayers()
+end
+
+-- Event callbacks can carry an object that has not joined the server yet.
+function S.registered(player)
+    local seats = S.seats()
+    for i = 0, (seats and seats:size() or 0) - 1 do
+        if seats:get(i) == player then return true end
+    end
+    return false
 end
 
 -- Push pattern (spec 19.2): a module that changes player-visible state pushes the fresh snapshot
@@ -1155,6 +1126,11 @@ handlers.hello = function(player, args)
     })
 end
 
+function S.refreshIdentity(player, account)
+    if lastCommandAt[account] then lastCommandAt[account].hello = nil end
+    reply(player, "identity.verified", {})
+end
+
 function S.dispatch(module, command, player, args)
     if module ~= EC.COMMAND_MODULE or not S.storageActive() then return end
     if not md then
@@ -1166,19 +1142,13 @@ function S.dispatch(module, command, player, args)
         EC.log("unknown command " .. tostring(command) .. " from " .. S.claimedName(player))
         return
     end
-    -- Every handler acts for the account S.principal verified, so a player without one is refused
-    -- before any handler runs (ECIdentity.refuse: counted for the audit, a notice at most once a
-    -- minute, nothing at all for a split-screen seat). An exempt command checks its own gate and
-    -- is throttled under the claimed name, apart from the account it claims.
-    local username = S.principal(player)
-    if username == nil then
-        if not S.IDENTITY_EXEMPT[command] then
-            if S.Identity then S.Identity.refuse(player, command) end
-            return
-        end
-        username = "?" .. S.claimedName(player)
+    local login = S.login(player)
+    if not login then
+        if S.Identity then S.Identity.refuse(player) end
+        return
     end
-    if throttled(username, command, EC.now()) then
+    local username = S.accountOf(login)
+    if throttled(login, command, EC.now()) then
         return
     end
     -- An old row brought back from a death is killed on sight (ECRecovery judgeReturn) and is no
@@ -1215,13 +1185,6 @@ function S.onServerStarted()
         end
     end
     S.pollDurable(true)
-    -- the companion's whitelist export and the account merge pass run once every module is
-    -- ready and before any packet: OnServerStarted fires inside startServer (GameServer.java:828,
-    -- 1533), ahead of the first packet processing (:894, 910, 939)
-    if S.Merge and type(S.Merge.onStarted) == "function" then
-        local ok, err = pcall(S.Merge.onStarted)
-        if not ok then EC.log("identity start pass failed: " .. tostring(err)) end
-    end
     EC.log("server ready version=" .. EC.VERSION .. " schema=" .. tostring(md.schemaVersion)
         .. " epoch=" .. md.meta.epoch .. " loadedSeq=" .. tostring(md.meta.loadedSeq)
         .. " remoteReadOnly=" .. tostring(EC.sandbox("RemoteReadOnly", true)))
@@ -1232,7 +1195,7 @@ Events.OnClientCommand.Add(S.dispatch)
 
 -- ---------- hand-edited files ----------
 
--- catalog.json and whitelist.json are also edited by hand on the host. Each is read once every
+-- The host can edit catalog.json and the market whitelist.json. Each is read every
 -- S.WATCH_MS; text that differs from the last text its module took in, and reads the same again
 -- S.WATCH_SETTLE_MS later (so a file caught while it is being saved is normally not judged), is
 -- handed to the module once. A missing file is left alone; one that exists but cannot be read is

@@ -84,6 +84,7 @@ local seq = 0
 local pumping = false
 
 local function resetLanes()
+    lanes = {}
     for _, command in ipairs(COMMANDS) do lanes[command] = { queue = {} } end
 end
 resetLanes()
@@ -236,6 +237,7 @@ pump = function()
 end
 
 local function enqueue(command, args, cb, echo)
+    if C.identityUnverified then return nil, "not_ready" end
     local lane = lanes[command]
     if #lane.queue >= QUEUE_MAX then return nil, "queue_full" end
     local requestId = C.newRequestId()
@@ -307,7 +309,7 @@ end
 -- ---------- pushes ----------
 
 C.handlers["entitlement.changed"] = function(args)
-    if type(args) ~= "table" then return end
+    if C.identityUnverified or type(args) ~= "table" then return end
     local env = envelopeOf(args)
     if env ~= nil then
         seq = seq + 1
@@ -677,7 +679,7 @@ end
 
 -- A new world: nothing learned from the previous server survives, and nothing it owed is waited
 -- for. Listeners are the consumers' own registrations and stay.
-Events.OnGameStart.Add(function()
+local function clearAccount()
     cache, appliedSeq, late, lateOrder = {}, {}, {}, {}
     quotes, quoteOrder = {}, {}
     listKeys, listMore, listErr, listSeq = nil, false, nil, 0
@@ -685,6 +687,24 @@ Events.OnGameStart.Add(function()
     if pumping then
         pumping = false
         Events.OnTick.Remove(pump)
+    end
+end
+Events.OnGameStart.Add(clearAccount)
+C.onIdentity(function(kind)
+    if kind ~= "unverified" then return end
+    local old = lanes
+    clearAccount()
+    for _, command in ipairs(COMMANDS) do
+        local lane = old[command]
+        -- An in-flight payment may have committed; the owner needs its original order ID.
+        if lane.inflight then finish(lane.inflight, timeoutResult(lane.inflight)) end
+        for _, req in ipairs(lane.queue) do
+            finish(req, { ok = false, error = "not_ready", requestId = req.requestId })
+        end
+    end
+    for _, fn in ipairs(pushListeners) do
+        local ok, err = pcall(fn, { invalidated = true })
+        if not ok then EC.log("entitlement push listener failed: " .. tostring(err)) end
     end
 end)
 

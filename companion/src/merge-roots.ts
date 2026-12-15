@@ -52,39 +52,6 @@ interface EpochRec {
   flagged?: string[];
 }
 
-interface IdRec {
-  k: string;
-  at: number | undefined;
-  src: string;
-  name: string;
-  sid: string;
-  sidNum: number;
-  exact: boolean;
-  rule: unknown;
-  replace: boolean;
-}
-
-interface Binding {
-  reserved: boolean;
-  text: string;
-  sid: number;
-  exact: boolean;
-}
-
-interface Decision {
-  name: string;
-  admin: boolean;
-}
-
-interface IdState {
-  names: Map<string, Binding>;
-  /** Names currently bound per SteamID (ECIdentity bySid), for the one-account rule of first sight. */
-  bySid: Map<number, Set<string>>;
-  canon: Map<string, Decision>;
-  primaries: Map<string, Decision>;
-  imported: boolean;
-}
-
 interface Tree {
   files: Map<string, string>;
   dirs: Set<string>;
@@ -134,12 +101,10 @@ const JSON_DOCS = new Set(["catalog.json", "whitelist.json", HEARTBEAT, "durable
 const DURABLE = "durable.json";
 const ID_WHITELIST = "identity/whitelist.json";
 const HOLD_HINT = "To resolve a HOLD, copy the whole zomboid layout (both roots and the switch marker) elsewhere keeping modification times (cp -a, robocopy /COPY:DAT /DCOPY:T), fix the copies, and rerun with --old/--new pointing at them and a new --out.";
-// Mirrors ECServer.lua S.EPOCHS_KEEP / 2, ECIdentity.lua Id.MAX_LINES, ECEntitlements.lua E.JOURNAL_MAX_LINES.
+// Mirrors ECServer.lua S.EPOCHS_KEEP / 2, ECIdentity.lua LIMIT, ECEntitlements.lua E.JOURNAL_MAX_LINES.
 const EPOCHS_TRIM_KEEP = 30;
 const BINDINGS_MAX_LINES = 100000;
 const JOURNAL_MAX_LINES = 10000;
-const SID_EXACT = /^7656119\d{10}$/;
-const SID_DIGITS = /^\d+$/;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -342,206 +307,46 @@ function planEpochs(oldBuf: Buffer | undefined, newBuf: Buffer | undefined, hold
   return { split, splitNums, rule: "HOLD" };
 }
 
-// ---------- identity/bindings.json (ECIdentity.lua apply, old :306-353) ----------
+// Legacy journals are append-only. Only reservations and explicit access decisions are active.
 
 function validName(v: unknown): v is string {
-  return typeof v === "string" && v !== "" && v.length <= 64 && !CONTROL.test(v);
+  return typeof v === "string" && v.trim() !== "" && v.length <= 64 && !CONTROL.test(v);
 }
 
-function sidOf(text: string, exactOnly: boolean): number | undefined {
-  if (text.length > 19 || !(exactOnly ? SID_EXACT : SID_DIGITS).test(text)) return undefined;
-  const v = Number(text);
-  return v > 0 && Number.isFinite(v) && Number.isInteger(v) ? v : undefined;
-}
-
-/** The record ECIdentity's apply() accepts, or null where it returns false. */
-function idRec(r: Json | null): IdRec | null {
-  if (r === null || r.v !== 1) return null;
-  const sid = typeof r.sid === "string" ? r.sid : "";
-  const base: IdRec = {
-    k: typeof r.k === "string" ? r.k : "", at: typeof r.at === "number" ? r.at : undefined,
-    src: typeof r.src === "string" ? r.src : "?", name: "", sid, sidNum: 0,
-    exact: r.exact === true, rule: r.rule, replace: r.replace === true,
-  };
-  if (base.k === "import") return base;
-  if (base.k === "primary" || base.k === "canon") {
-    const sidNum = sidOf(sid, base.k === "canon");
-    return sidNum === undefined || !validName(r.name) ? null : { ...base, name: r.name, sidNum };
+function journalProblem(rows: Line[], split?: number): string | undefined {
+  const reserved = new Set<string>();
+  const disabled = new Map<string, string>();
+  let at = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const r = record(rows[i]?.text ?? null);
+    const bad = `line ${i + 1} is malformed or of an unknown kind`;
+    if (r?.v !== 1) return bad;
+    if (r.k === "transfer") continue; // historical receipt, not a state transition
+    if (!isInt(r.at, 1)) return bad;
+    if (r.at < at) return "journal goes back in time";
+    at = r.at;
+    if (r.k === "import" || r.k === "primary" || r.k === "canon" || r.k === "conflict") continue;
+    if (!validName(r.name)) return bad;
+    if (r.k === "reserve") reserved.add(r.name);
+    else if (r.k === "bind") {
+      if (r.ticket !== undefined || r.src === "TRANSFER") continue;
+      if (typeof r.sid !== "string" || !/^\d{1,19}$/.test(r.sid) || /^0+$/.test(r.sid)) return bad;
+      // A shadowed root cannot silently undo an earlier reservation.
+      if (reserved.has(r.name) && split !== undefined && i >= split) return "conflicting reservation across roots";
+      reserved.delete(r.name);
+    } else if (r.k === "release") {
+      if (!reserved.delete(r.name) || !validName(r.by) || typeof r.reason !== "string" || !r.reason.trim()) return bad;
+    } else if (r.k === "disable") {
+      if (!validName(r.into) || r.into === r.name || !validName(r.by) || typeof r.reason !== "string" || !r.reason.trim()
+          || typeof r.mergeId !== "string" || !/^\d+:[1-9]\d*$/.test(r.mergeId)) return bad;
+      const key = r.into + "/" + r.mergeId;
+      if (disabled.has(r.name) && disabled.get(r.name) !== key) return "contradictory alias decisions";
+      disabled.set(r.name, key);
+    } else return bad;
   }
-  if (!validName(r.name)) return null;
-  const name = r.name;
-  if (base.k === "bind") {
-    const sidNum = sidOf(sid, false);
-    return sidNum === undefined ? null : { ...base, name, sidNum };
-  }
-  if (base.k === "reserve") return { ...base, name };
-  if (base.k === "conflict") {
-    if (r.clear === true) return { ...base, name };
-    return sidOf(sid, true) === undefined || typeof r.reason !== "string" ? null : { ...base, name };
-  }
-  return null;
-}
-
-function newIdState(): IdState {
-  return { names: new Map(), bySid: new Map(), canon: new Map(), primaries: new Map(), imported: false };
-}
-
-function setName(st: IdState, name: string, b: Binding): void {
-  const prev = st.names.get(name);
-  if (prev !== undefined && !prev.reserved) st.bySid.get(prev.sid)?.delete(name);
-  st.names.set(name, b);
-  if (b.reserved) return;
-  let set = st.bySid.get(b.sid);
-  if (set === undefined) { set = new Set(); st.bySid.set(b.sid, set); }
-  set.add(name);
-}
-
-function idApply(st: IdState, r: IdRec): void {
-  const decision = { name: r.name, admin: r.rule === "admin" };
-  if (r.k === "import") st.imported = true;
-  else if (r.k === "primary") st.primaries.set(r.sid, decision);
-  else if (r.k === "canon") { if (!st.canon.has(r.sid) || r.replace) st.canon.set(r.sid, decision); }
-  else if (r.k === "bind") setName(st, r.name, { reserved: false, text: r.sid, sid: r.sidNum, exact: r.exact });
-  else if (r.k === "reserve") setName(st, r.name, { reserved: true, text: "", sid: 0, exact: false });
-}
-
-function replayBindings(buf: Buffer | undefined): IdState {
-  const st = newIdState();
-  for (const l of buf === undefined ? [] : lines(buf)) {
-    const r = idRec(record(l.text));
-    if (r !== null) idApply(st, r);
-  }
-  return st;
-}
-
-/**
- * SteamID64 values exceed 2^53, so neighbouring ids share one double (the "rounded" bindings of
- * ECIdentity): an exact binding is compared by its text, a rounded one by number.
- */
-function sameSteam(b: Binding, text: string): boolean {
-  return b.exact && SID_EXACT.test(text) ? b.text === text : b.sid === sidOf(text, false);
-}
-
-function otherNameOnSid(st: IdState, sid: number, name: string): string | undefined {
-  for (const n of st.bySid.get(sid) ?? []) if (n !== name) return n;
   return undefined;
 }
 
-interface BindingsPlan {
-  out?: Buffer;
-  rule: string;
-  stats: Json;
-  contradictions: Json[];
-}
-
-/**
- * Old root wins (plan 2.3, D2): segment A (the lines of the start that created the new file, which
- * still saw the whole old file) is a continuation; later lines were written against the shadowed
- * new file only and are filtered against the replay of old + A.
- */
-function planBindings(o: Buffer, n: Buffer, splitNums: number[], hold: (reason: string, p?: string) => void): BindingsPlan {
-  const st = newIdState();
-  const contradictions: Json[] = [];
-  const oldLines = lines(o);
-  let oldBad = 0;
-  for (const l of oldLines) {
-    const r = idRec(record(l.text));
-    if (r === null) oldBad++;
-    else idApply(st, r);
-  }
-  const newLines = lines(n);
-  const recs: IdRec[] = [];
-  let lastAt = -Infinity;
-  for (let i = 0; i < newLines.length; i++) {
-    const r = idRec(record(newLines[i]?.text ?? null));
-    if (r === null || r.at === undefined) {
-      hold(`${BINDINGS}: new root line ${i + 1} is malformed or of an unknown kind`, BINDINGS);
-      return { rule: "HOLD", stats: {}, contradictions };
-    }
-    if (r.at < lastAt) {
-      hold(`${BINDINGS}: new root line ${i + 1} goes back in time`, BINDINGS);
-      return { rule: "HOLD", stats: {}, contradictions };
-    }
-    lastAt = r.at;
-    recs.push(r);
-  }
-  if (!endsLF(o) || !endsLF(n)) {
-    hold(`${BINDINGS}: a file does not end with LF`, BINDINGS);
-    return { rule: "HOLD", stats: {}, contradictions };
-  }
-  let aEnd = 0;
-  const firstAt = recs[0]?.at;
-  if (firstAt !== undefined) {
-    const idx = splitNums.findLastIndex((e) => e <= firstAt);
-    if (idx < 0) {
-      hold(`${BINDINGS}: the first new-root line predates the first split epoch`, BINDINGS);
-      return { rule: "HOLD", stats: {}, contradictions };
-    }
-    const next = splitNums[idx + 1] ?? Infinity;
-    while (aEnd < recs.length && (recs[aEnd]?.at ?? Infinity) < next) aEnd++;
-  }
-  for (let i = 0; i < aEnd; i++) idApply(st, recs[i] as IdRec);
-  const damaged = oldBad > 0 && !st.imported;
-  const pieces: Buffer[] = [o, n.subarray(0, newLines[aEnd - 1]?.end ?? 0)];
-  let kept = 0, same = 0, policy = 0;
-  for (let i = aEnd; i < recs.length; i++) {
-    const r = recs[i] as IdRec;
-    let keep = false;
-    let clash: string | undefined;
-    if (r.k === "import") {
-      if (!st.imported) hold(`${BINDINGS}: a later split-epoch start imported while the old root was never imported`, BINDINGS);
-      policy++;
-    } else if (r.k === "conflict") {
-      policy++;
-    } else if (r.k === "canon" || r.k === "primary") {
-      if (r.rule !== "admin") policy++;
-      else {
-        // An admin decision only counts for a name the merged state binds to that SteamID; a canon
-        // is keyed by the exact SteamID text (ECIdentity.lua settle), never by the rounded number.
-        const b = st.names.get(r.name);
-        const cur = (r.k === "canon" ? st.canon : st.primaries).get(r.sid);
-        const bound = b !== undefined && !b.reserved && (r.k === "canon" ? b.exact && b.text === r.sid : sameSteam(b, r.sid));
-        if (!bound) clash = r.k === "canon" ? "name has no exact binding to this SteamID in the merged bindings" : "name not bound to this SteamID in the merged bindings";
-        else if (cur?.admin === true) {
-          if (cur.name === r.name) same++;
-          else clash = `${r.k} already decided by an admin as ${cur.name}`;
-        } else if (r.k === "canon" && cur !== undefined && !r.replace) clash = `canon without replace cannot override ${cur.name}`;
-        else keep = true;
-      }
-    } else if (r.k === "bind") {
-      const b = st.names.get(r.name);
-      if (b === undefined) {
-        // The multi-account sandbox option is not on disk; assume the default (off), as firstSight does.
-        const other = r.src === "LOGIN" ? otherNameOnSid(st, r.sidNum, r.name) : undefined;
-        if (r.src === "LOGIN" && (st.imported || damaged)) clash = "first sight after an import (strict mode)";
-        else if (other !== undefined) clash = `first sight of a SteamID already bound to ${other} (one account)`;
-        else keep = true;
-      } else if (b.reserved) clash = "reserved";
-      else if (b.text === r.sid && b.exact === r.exact) same++;
-      else if (!b.exact && r.exact && b.sid === r.sidNum) keep = true;
-      else clash = `bound to ${b.text}${b.exact ? "" : " (rounded)"}`;
-    } else if (r.k === "reserve") {
-      const b = st.names.get(r.name);
-      if (b === undefined) keep = true;
-      else if (b.reserved) same++;
-      else clash = `bound to ${b.text}`;
-    }
-    if (keep) {
-      idApply(st, r);
-      const l = newLines[i] as Line;
-      pieces.push(n.subarray(l.start, l.end));
-      kept++;
-    }
-    if (clash !== undefined) contradictions.push({ line: i + 1, kind: r.k, name: r.name, sid: r.sid, src: r.src, rule: r.rule ?? null, state: clash });
-  }
-  if (oldLines.length + newLines.length > BINDINGS_MAX_LINES) hold(`${BINDINGS}: more than ${BINDINGS_MAX_LINES} lines`, BINDINGS);
-  const stats = {
-    oldLines: oldLines.length, oldUnusableLines: oldBad, oldImported: damaged || st.imported,
-    newLines: newLines.length, segmentA: aEnd, kept, droppedSameAsOld: same, droppedRecomputed: policy,
-    contradictions: contradictions.length,
-  };
-  return { out: Buffer.concat(pieces), rule: "old + segment A + filtered later lines (old root wins)", stats, contradictions };
-}
 
 // ---------- line formats of the other concatenated files ----------
 
@@ -572,7 +377,11 @@ function integrity(rel: string, buf: Buffer): string | undefined {
     const bad = ls.findIndex((l) => !(cls === ENTITLEMENTS && l.text === "") && record(l.text) === null);
     if (bad >= 0) return `line ${bad + 1} is not a JSON object in strict UTF-8`;
     if (cls === EPOCHS && parseEpochs(buf) === null) return "a line is not an epoch record";
-    if (cls === BINDINGS && ls.length > BINDINGS_MAX_LINES) return `more than ${BINDINGS_MAX_LINES} lines`;
+    if (cls === BINDINGS) {
+      if (!ls.length) return "empty account journal";
+      if (ls.length > BINDINGS_MAX_LINES) return `more than ${BINDINGS_MAX_LINES} lines`;
+      return journalProblem(ls);
+    }
     if (cls === ENTITLEMENTS && ls.length > JOURNAL_MAX_LINES) return `more than ${JOURNAL_MAX_LINES} lines`;
     if (cls === ENTITLEMENTS && ls.some((l) => l.text !== "" && !entitlementOk(record(l.text)))) return "a line the server would refuse";
     if (cls === MEMOS && ls.some((l) => !memoOk(record(l.text)))) return "a line the server would refuse";
@@ -587,7 +396,7 @@ function integrity(rel: string, buf: Buffer): string | undefined {
   return undefined;
 }
 
-/** The old companion's identity export (d6575480 accounts.ts:253-256): header, `count` {id,u,s} rows, end line. */
+/** Integrity check on an archived private file only; it grants no access. */
 function whitelistProblem(buf: Buffer): string | undefined {
   if (!endsLF(buf)) return "does not end with LF";
   const ls = lines(buf);
@@ -811,7 +620,6 @@ function merge(lay: Layout, now: number): Merge {
   const oldEpochsBuf = read(oldFiles.get(EPOCHS));
   const ep = planEpochs(oldEpochsBuf, read(newFiles.get(EPOCHS)), hold);
   const e1 = ep?.splitNums[0];
-  const e2 = ep?.splitNums[1];
 
   // G3 and the split-epoch facts the operator must check by hand
   const hbRealm = record(lines(read(oldFiles.get(HEARTBEAT)) ?? Buffer.alloc(0))[0]?.text ?? null)?.realmId;
@@ -826,7 +634,6 @@ function merge(lay: Layout, now: number): Merge {
   const newRealms = new Set<string>();
   const settledOrders: Json[] = [];
   const identityMerged: Json[] = [];
-  const laterMerges: Json[] = [];
   for (const [rel, abs] of newFiles) {
     if (!APPEND.test(rel) && rel !== HEARTBEAT) continue;
     for (const l of lines(read(abs) ?? Buffer.alloc(0))) {
@@ -838,9 +645,6 @@ function merge(lay: Layout, now: number): Merge {
         settledOrders.push({ orderId: r.orderId, type: r.type, epoch: r.epoch ?? null, inboxFileInOldRoot: oldFiles.has(`inbox/${r.orderId}.json`) });
       } else if (r.type === "identity.merged") {
         identityMerged.push({ epoch: r.epoch ?? null, mergeId: r.mergeId ?? null, txId: r.txId ?? null, alias: r.alias ?? null, into: r.into ?? null });
-        const e = epochOf(r);
-        // Merges in segment A saw the whole old file; later ones may rest on bindings the merge drops.
-        if (e2 !== undefined && !(e !== undefined && e < e2)) laterMerges.push(r);
       }
     }
   }
@@ -877,7 +681,6 @@ function merge(lay: Layout, now: number): Merge {
   const outputs = new Map<string, Buffer>();
   const files: FileEntry[] = [];
   const excluded: string[] = [];
-  let bindings: BindingsPlan | undefined;
   const rels = [...new Set([...oldFiles.keys(), ...newFiles.keys()])].sort();
   for (const rel of rels) {
     const oldAbs = oldFiles.get(rel);
@@ -916,11 +719,14 @@ function merge(lay: Layout, now: number): Merge {
       rule = "HOLD";
       if (ep === undefined) hold(`${rel}: the split epochs are unknown, so the segments cannot be told apart`, rel);
       else if (o.length === 0) hold(`${rel}: the old root bindings is empty while the new root's is not`, rel);
+      else if (!n.length || !endsLF(o) || !endsLF(n)) hold(`${rel}: empty or incomplete journal`, rel);
       else {
-        bindings = planBindings(o, n, ep.splitNums, hold);
-        out = bindings.out;
-        rule = bindings.rule;
-        if (bindings.stats.oldUnusableLines !== 0 && bindings.stats.oldUnusableLines !== undefined) reviews.push(`${rel}: unusable old-root lines kept (both MOD versions skip them)`);
+        const previous = lines(o), next = lines(n);
+        const first = record(next.find((l) => record(l.text)?.k !== "transfer")?.text ?? null);
+        const problem = journalProblem(previous.concat(next), previous.length);
+        if (problem) hold(`${rel}: ${problem}`, rel);
+        else if (!first || !isInt(first.at, 1) || first.at < (e1 ?? Infinity)) hold(`${rel}: new rows predate split`, rel);
+        else { out = Buffer.concat([o, n]); rule = "old + new"; }
       }
     } else if (cls === ENTITLEMENTS || cls === MEMOS) {
       rule = "old + new";
@@ -980,23 +786,17 @@ function merge(lay: Layout, now: number): Merge {
     }
   }
 
-  if (laterMerges.length > 0) {
-    const st = replayBindings(outputs.get(BINDINGS));
-    for (const r of laterMerges) {
-      const alias = typeof r.alias === "string" ? st.names.get(r.alias) : undefined;
-      const into = typeof r.into === "string" ? st.names.get(r.into) : undefined;
-      // ECMerge.lua mergeOne: both names bound exactly to the same SteamID text, which the event
-      // carries in private.steamId; a present but unusable steamId is not "absent".
-      const priv = r.private;
-      const sid = priv === undefined ? undefined : isObj(priv) ? priv.steamId : null;
-      const sidOk = sid === undefined || (typeof sid === "string" && SID_EXACT.test(sid));
-      const agrees = sidOk && alias !== undefined && into !== undefined
-        && alias.exact && into.exact && !alias.reserved && !into.reserved
-        && alias.text === into.text && (sid === undefined || sid === alias.text);
-      if (!agrees) {
-        hold(`identity.merged txId ${String(r.txId ?? "?")} (${String(r.alias)} -> ${String(r.into)}, epoch ${String(r.epoch)}) does not match the merged bindings; check the world save before using this tree`);
-      }
+  // Events are evidence, never a source for reconstructing wallet routes.
+  const routes = new Map<string, string>();
+  const targets = new Set<string>();
+  for (const r of identityMerged) {
+    if (!validName(r.alias) || !validName(r.into) || r.alias === r.into || targets.has(r.alias)
+        || routes.has(r.into) || routes.has(r.alias) || typeof r.mergeId !== "string" || !/^\d+:[1-9]\d*$/.test(r.mergeId)) {
+      hold(`identity.merged txId ${String(r.txId ?? "?")}: inconsistent route; check the world save`);
+      continue;
     }
+    routes.set(r.alias, r.into);
+    targets.add(r.into);
   }
 
   const hbBuf = outputs.get(HEARTBEAT) ?? read(newFiles.get(HEARTBEAT)) ?? read(oldFiles.get(HEARTBEAT));
@@ -1015,7 +815,6 @@ function merge(lay: Layout, now: number): Merge {
     heartbeat: typeof hbTs === "number" ? { ts: hbTs, ageMs: now - hbTs } : null,
     files,
     excluded,
-    bindings: bindings === undefined ? null : { stats: bindings.stats, contradictions: bindings.contradictions },
     settledOrders,
     identityMerged,
     state: state?.info ?? null,
@@ -1124,9 +923,7 @@ export function run(argv: string[], opts: RunOptions = {}): number {
     stdout(`  ${HOLD_HINT}`);
     return 2;
   }
-  const b = m.report.bindings as { stats: Json } | null;
   stdout(`merge-roots: MERGED ${m.outputs.size} files into ${path.join(lay.out, ECONOMY_SUBDIR)}`);
-  if (b !== null) stdout(`  bindings: kept ${String(b.stats.kept)}, same as old ${String(b.stats.droppedSameAsOld)}, contradictions ${String(b.stats.contradictions)} (names in the report)`);
   stdout(`  reviews ${(m.report.reviews as string[]).length}; private report (contains SteamIDs): ${report}`);
   return 0;
 }

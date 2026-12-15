@@ -34,11 +34,11 @@ end
 -- hello.ack and every reply that touches the mailbox (mail.list/claim, shop.buy, market.buy/
 -- cancel/notice) carry the pending count: the float button and the Mail tab paint it as a
 -- bubble without a page of their own being open. A refused name has no mailbox here: one landing
--- after identity.unverified left the server before it (hello.ack lifts the refusal before its
--- handler runs, onServerCommand). ECPanel's updateMailTab, the other writer, refuses it the same.
+-- after identity.unverified left the server before it. Only the new handshake can
+-- restore the count while the old session is still locked.
 local function setUnclaimed(args)
     local n = tonumber(args.unclaimed)
-    if n and not C.identityUnverified then C.unclaimed = math.max(0, math.floor(n)) end
+    if n and (not C.identityUnverified or args == C.session) then C.unclaimed = math.max(0, math.floor(n)) end
 end
 
 local handlers = {}
@@ -159,10 +159,7 @@ handlers["hello.ack"] = function(args)
 end
 
 -- Who this client is to the server (hello.ack): `account` owns the money, the mail and the
--- records; `login` is the name the character came in with. They differ only after the server
--- merged this login into another login of the same Steam account. Before hello.ack arrives (or
--- while the identity is refused, which sends no hello.ack) both fall back to the local name. The
--- server stays the authority: these only keep self checks and labels from lying.
+-- records. Historical aliases may use a different wallet; only the server decides.
 local function localName()
     local ok, value = pcall(function() return getPlayer():getUsername() end)
     if ok and type(value) == "string" and value ~= "" then return value end
@@ -170,7 +167,7 @@ local function localName()
 end
 
 local function sessionName(key)
-    local value = C.session and C.session[key]
+    local value = not C.identityUnverified and C.session and C.session[key]
     if type(value) == "string" and value ~= "" then return value end
     return localName()
 end
@@ -1273,30 +1270,45 @@ function C.toast(message)
     end
 end
 
--- Identity (server ECIdentity): the server answers a player whose name it cannot verify - a
--- name that does not match the SteamID it is bound to - with identity.unverified (at most once a
--- minute) instead of any reply, and with identity.verified once an administrator's import or
--- confirmation fixed it. The flag is what the panel paints; listeners (the panel) repaint on it.
--- Only identity.verified and hello.ack clear it: a login the one-account policy keeps out still
--- receives what belongs to its save (recovery, entitlements) and an administrator's exempt pages,
--- so no other command says the server answers this player as its account. A respawn says hello
--- again while the flag is set (below), which is how a respawn under the right name clears it.
--- C.identityReason is "one_account" when the server refused this login because its Steam account
--- already uses the economy under another login (IdentityMultiAccount off); every other refusal
--- carries no reason.
+-- A suspended login discards account data until the next handshake.
 C.identityUnverified = false
-C.identityReason = nil
 C.identityListeners = {}
 function C.onIdentity(fn) C.identityListeners[#C.identityListeners + 1] = fn end
-local function setIdentity(unverified, reason)
-    local changed = C.identityUnverified ~= unverified or C.identityReason ~= reason
-    C.identityUnverified, C.identityReason = unverified, reason
-    if not changed then return end
+local function setIdentity(unverified)
+    if C.identityUnverified == unverified then return end
+    C.identityUnverified = unverified
     notify(C.identityListeners, "identity", unverified and "unverified" or "verified", {})
 end
 
+local function clearAccount()
+    for _, gate in ipairs(snapshotGates) do
+        gate.query, gate.wanted, gate.pending = nil, nil, nil
+        gate.doneAt, gate.sentId, gate.sentQuery = nil, nil, nil
+        gate.settled, gate.timedOut = nil, nil
+    end
+    if snapshotPumping then
+        snapshotPumping = false
+        Events.OnTick.Remove(snapshotPump)
+    end
+    C.session = nil
+    C.exchangeSources = nil
+    C.unclaimed = 0
+    C.wallet = nil
+    C.rewards = nil
+    C.rewardsError, C.seasonState = nil, nil
+    seasonGeneration, leaderboardSentGeneration = seasonGeneration + 1, nil
+    C.leaderboard, C.leaderboardError = nil, nil
+    C.shop, C.shopError = nil, nil
+    C.mail, C.recoveryHeld = nil, 0
+    C.market = nil
+    C.myListings, C.myListingsError = nil, nil
+    C.candidates = nil
+    C.marketHistory = nil
+    C.auction, C.myAuctions, C.auctionHistory = nil, nil, nil
+    checkinRequestId = nil
+end
+
 handlers["identity.unverified"] = function(args)
-    local reason = args.reason == "one_account" and "one_account" or nil
     -- The server pushes reward states to verified seats only, so a notice numbered below the state
     -- shown is older than a verification that followed it: nothing in it holds any more.
     local seq = tonumber(args.seq)
@@ -1307,24 +1319,13 @@ handlers["identity.unverified"] = function(args)
     -- count still on its way is refused while unverified (setUnclaimed); the notice's number
     -- (ECIdentity) is the floor for reward snapshots: one that left before it cannot bring the
     -- claim back, one sent after a later verification is kept even when it lands ahead of hello.ack.
-    C.rewards, C.unclaimed = nil, 0
+    clearAccount()
     rewardsSeq = math.max(rewardsSeq, seq or 0)
-    setIdentity(true, reason)
-    C.toast(getText(reason and "IGUI_MinidoracatEconomy_Identity_OneAccount" or "IGUI_MinidoracatEconomy_Identity_Unverified"))
+    setIdentity(true)
+    C.toast(getText("IGUI_MinidoracatEconomy_Identity_Unverified"))
 end
 
--- An identity alert (a suspected respawn rename, a bound name worn by another SteamID) the server
--- pushes to the administrators online; it says nothing about this player's own identity.
-handlers["identity.alert"] = function(args)
-    local panel = C.AdminPanel
-    if not (panel and panel.canRead and panel.canRead()) then return end
-    local kind = getTextOrNull("IGUI_MinidoracatEconomy_Admin_Id_Alert_" .. tostring(args.kind))
-        or C.UI.unknownText("identity alert", args.kind)
-    C.toast(getText("IGUI_MinidoracatEconomy_Identity_Alert", tostring(args.name), kind))
-end
-
--- A character that died came back on its old save and the server killed it (ECRecovery
--- judgeReturn); pushed to the administrators online, like an identity alert.
+-- A recovery notice to online administrators.
 handlers["recovery.resurrection"] = function(args)
     local panel = C.AdminPanel
     if not (panel and panel.canRead and panel.canRead()) then return end
@@ -1332,19 +1333,20 @@ handlers["recovery.resurrection"] = function(args)
 end
 
 -- The session this client never received while it was refused: say hello again.
-handlers["identity.verified"] = function()
-    setIdentity(false)
-    send("hello")
-end
+handlers["identity.verified"] = function() send("hello") end
 
 local function onServerCommand(module, command, args)
     if module ~= EC.COMMAND_MODULE then return end
-    if command == "hello.ack" then setIdentity(false) end
+    -- Rewards have their own sequence fence. Only hello can reopen the account.
+    if C.identityUnverified and command ~= "hello.ack" and command ~= "rewards.state"
+        and command ~= "identity.unverified" and command ~= "identity.verified" then return end
     local handler = handlers[command]
     if not handler then return end
     local ok, err = pcall(handler, args or {})
     if not ok then
         EC.log("server command " .. tostring(command) .. " failed: " .. tostring(err))
+    elseif command == "hello.ack" then
+        setIdentity(false)
     end
 end
 
@@ -1358,33 +1360,9 @@ end
 
 local function onGameStart()
     if not isClient() then return end
-    for _, gate in ipairs(snapshotGates) do
-        gate.query, gate.wanted, gate.pending = nil, nil, nil
-        gate.doneAt, gate.sentId, gate.sentQuery = nil, nil, nil
-        gate.settled, gate.timedOut = nil, nil
-    end
-    if snapshotPumping then
-        snapshotPumping = false
-        Events.OnTick.Remove(snapshotPump)
-    end
-    sent = false
-    C.identityUnverified, C.identityReason = false, nil
-    C.session = nil
-    C.exchangeSources = nil
-    C.unclaimed = 0
-    C.wallet = nil
-    C.rewards = nil
-    checkinRequestId, rewardsSeq = nil, 0
-    C.rewardsError, C.seasonState = nil, nil
-    seasonGeneration, leaderboardSentGeneration = seasonGeneration + 1, nil
-    C.leaderboard, C.leaderboardError = nil, nil
-    C.shop = nil
-    C.mail = nil
-    C.market = nil
-    C.myListings = nil
-    C.candidates = nil
-    C.marketHistory = nil
-    C.auctionHistory = nil
+    sent, checkinRequestId, rewardsSeq = false, nil, 0
+    C.identityUnverified = false
+    clearAccount()
     C.terminals = {}
     C.mapAtms = {}
     Events.OnTick.Add(firstTick)
@@ -1392,18 +1370,10 @@ end
 
 Events.OnGameStart.Add(onGameStart)
 Events.OnServerCommand.Add(onServerCommand)
--- A respawn keeps the client past OnGameStart (the new character comes through AddCoopPlayer,
--- which fires OnCreatePlayer, util/AddCoopPlayer.java:162). A refused player says hello again,
--- since the new character may carry the name the server does verify. A verified one asks for its
--- reward state and keeps showing the account's meanwhile: a new character the server refuses is
--- answered identity.unverified (ECIdentity.refuse, at most once a minute per name), which drops
--- it; one it verifies is told its own (the reward tick tells every object it has not told), and
--- setRewards keeps the newest of that push, this answer and anything older still on its way. A
--- login's own OnCreatePlayer comes before OnGameStart (GameLoadingState.java:433), so before
--- hello: it sends nothing.
+-- Re-evaluate a replacement player and refresh both the login and wallet.
 Events.OnCreatePlayer.Add(function(playerNum)
     if playerNum ~= 0 or not isClient() or not sent then return end
-    if C.identityUnverified then send("hello") else C.requestRewards() end
+    send("hello")
 end)
 
 -- Client half of the integration facade (spec 21.1). Other mods that want to move money go

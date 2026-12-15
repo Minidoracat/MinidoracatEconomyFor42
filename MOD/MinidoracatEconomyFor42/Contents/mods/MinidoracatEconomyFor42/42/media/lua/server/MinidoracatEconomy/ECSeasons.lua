@@ -180,36 +180,6 @@ local function orMask(x, y)
     return out
 end
 
--- The season part of an account merge (R.mergeAccount holds both records, already brought to
--- the running season by Se.claim; `a` is the alias's and is dropped afterwards). A milestone is
--- paid once per account and season, so the masks OR. The survival bases sit side by side (they
--- are keyed by login name), the best is the larger, and the running life is the account's own
--- unless it has none. Two lives becoming one record takes one participant away, keeping
--- Se.records' count equal to the records. Returns that delta (0 or -1).
-function Se.mergeClaim(a, c, alias)
-    c.milestones = orMask(c.milestones, a.milestones)
-    if type(c.survivalBase) ~= "table" then c.survivalBase = {} end
-    for login, base in pairs(type(a.survivalBase) == "table" and a.survivalBase or {}) do
-        local mine = c.survivalBase[login]
-        if finite(base) then c.survivalBase[login] = (finite(mine) and mine < base) and mine or base end
-    end
-    c.survivalBest = math.max(tonumber(c.survivalBest) or 0, tonumber(a.survivalBest) or 0)
-    local delta = 0
-    if a.survivalLife ~= nil then
-        if c.survivalLife == nil then
-            c.survivalLife = a.survivalLife
-        else
-            local season = current()
-            if season and a.season == season.id and c.season == season.id then
-                season.participants = season.participants - 1
-                delta = -1
-            end
-        end
-    end
-    if alias ~= nil then seen[alias] = nil end
-    return delta
-end
-
 -- The survival base is per login name (one character save each), the claim per account: two
 -- logins of one account must never share a base, or the older character's hours would be
 -- measured from the younger one's start. seen[account][login] = the instance being tracked.
@@ -418,8 +388,7 @@ end
 local function onDeath(character)
     if not S.modData() or not instanceof(character, "IsoPlayer") or not S.storageActive() then return end
     -- Only the tracked instance gets one final sample, and never after its season's deadline.
-    -- It must still be the login it was tracked as (S.login): a name moved to another SteamID
-    -- since, or a split-screen seat, closes nothing.
+    -- Only the same login on this exact player object may close a sample.
     local ok, login = pcall(S.login, character)
     if not ok or login == nil then return end
     local slots = seen[S.principal(character)]

@@ -147,78 +147,31 @@ test("T3 epochs.json: untrimmed is concatenated, trimmed takes the new root, a g
 });
 
 const S1 = "76561198000000001";
-const S2 = "76561198000000002";
-const S3 = "76561198000000003";
 const S4 = "76561198000000004";
 const S5 = "76561198000000005";
-const ROUNDED = "76561198000000016";
-const EXACT_OF_ROUNDED = "76561198000000017";
 const b = (rec: object): string => j({ v: 1, ...rec });
 
-/** Last-wins replay of the fields the assertions need (ECIdentity.lua apply). */
-function replay(text: string): { names: Map<string, string>; disputes: Map<string, string>; canon: Map<string, string> } {
-  const names = new Map<string, string>(), disputes = new Map<string, string>(), canon = new Map<string, string>();
-  for (const line of text.split("\n").filter((l) => l !== "")) {
-    const r = JSON.parse(line) as Record<string, string | boolean>;
-    if (r.k === "bind") names.set(r.name as string, r.sid as string);
-    if (r.k === "reserve") names.set(r.name as string, "reserved");
-    if (r.k === "conflict") { if (r.clear === true) disputes.delete(r.name as string); else disputes.set(r.name as string, r.sid as string); }
-    if (r.k === "canon" && (!canon.has(r.sid as string) || r.replace === true)) canon.set(r.sid as string, r.name as string);
-  }
-  return { names, disputes, canon };
-}
-
-test("T4 bindings: segment A verbatim, later lines filtered against the old root", () => {
+test("T4 legacy journals retain order, decisions and obsolete rows verbatim", () => {
   const f = fixture();
-  const oldText = b({ k: "import", at: 500, by: "admin", src: "IMPORT" })
-    + b({ k: "bind", name: "alice", sid: S1, exact: true, src: "IMPORT", at: 500 })
-    + b({ k: "reserve", name: "bob", src: "IMPORT", at: 500 })
-    + b({ k: "bind", name: "carol", sid: S2, exact: true, src: "IMPORT", at: 500 })
-    + b({ k: "conflict", name: "carol", sid: S3, reason: "SID_MISMATCH", src: "IMPORT", at: 500 })
-    + b({ k: "canon", sid: S1, name: "alice", rule: "admin", src: "ADMIN", at: 600 })
-    + b({ k: "bind", name: "dave", sid: ROUNDED, src: "NEWGAME", at: 700 });
-  const segA = b({ k: "bind", name: "erin", sid: S4, exact: true, src: "COMPANION", at: 2050 });
-  const same = b({ k: "bind", name: "alice", sid: S1, exact: true, src: "COMPANION", at: 2110 });
-  const fresh = b({ k: "bind", name: "frank", sid: S5, exact: true, src: "COMPANION", at: 2110 });
-  const upgrade = b({ k: "bind", name: "dave", sid: EXACT_OF_ROUNDED, exact: true, src: "COMPANION", from: "NEWGAME", at: 2110 });
-  const reservedClash = b({ k: "bind", name: "bob", sid: S2, exact: true, src: "COMPANION", at: 2110 });
-  const sidClash = b({ k: "bind", name: "carol", sid: S3, exact: true, src: "COMPANION", at: 2110 });
-  const conflictClear = b({ k: "conflict", name: "carol", clear: true, src: "COMPANION", at: 2110 });
-  const reimport = b({ k: "import", at: 2110, by: "companion", src: "COMPANION", gen: 1 });
-  const autoPrimary = b({ k: "primary", sid: S5, name: "frank", rule: "single", src: "POLICY", at: 2120 });
-  const adminClash = b({ k: "canon", sid: S1, name: "zed", rule: "admin", src: "ADMIN", replace: true, at: 2130 });
-  const adminNew = b({ k: "canon", sid: S5, name: "frank", rule: "admin", src: "ADMIN", at: 2140 });
-  f.put(f.oldRoot, "identity/bindings.json", oldText);
-  f.put(f.newRoot, "identity/bindings.json",
-    segA + same + fresh + upgrade + reservedClash + sidClash + conflictClear + reimport + autoPrimary + adminClash + adminNew);
-  const r = f.run();
-  assert.equal(r.code, 0, r.stdout + r.stderr);
-  const merged = f.output("identity/bindings.json").toString();
-  assert.equal(merged, oldText + segA + fresh + upgrade + adminNew);
-  const st = replay(merged);
-  assert.equal(st.names.get("bob"), "reserved");
-  assert.equal(st.names.get("carol"), S2);
-  assert.equal(st.disputes.get("carol"), S3);
-  assert.equal(st.canon.get(S1), "alice");
-  assert.equal(st.names.get("dave"), EXACT_OF_ROUNDED);
-  const bindings = f.report().bindings as { stats: Record<string, number>; contradictions: { name: string; kind: string }[] };
-  assert.deepEqual(bindings.contradictions.map((c) => `${c.kind}:${c.name}`).sort(), ["bind:bob", "bind:carol", "canon:zed"]);
-  assert.equal(bindings.stats.segmentA, 1);
-  assert.equal(bindings.stats.droppedSameAsOld, 1);
-  assert.ok(!r.stdout.includes("7656119"), "stdout must not carry SteamIDs");
+  const old = b({ k: "reserve", name: "alice", at: 500 }) + b({ k: "canon", name: "bob", at: 600 });
+  const current = b({ k: "transfer", ticket: "old-ticket" })
+    + b({ k: "bind", name: "alice", at: 2020, src: "TRANSFER", ticket: "old-ticket", sid: S1 })
+    + b({ k: "release", name: "alice", at: 2050, by: "host", reason: "checked" })
+    + b({ k: "disable", name: "carol", into: "bob", mergeId: "1000:2", at: 2150, by: "host", reason: "checked" });
+  f.put(f.oldRoot, "identity/bindings.json", old);
+  f.put(f.newRoot, "identity/bindings.json", current);
+  assert.equal(f.run().code, 0);
+  assert.equal(f.output("identity/bindings.json").toString(), old + current);
 });
 
-test("T5 bindings: a later import while the old root was never imported, or a bad new line, is a HOLD", () => {
-  const imp = fixture();
-  imp.put(imp.oldRoot, "identity/bindings.json", b({ k: "bind", name: "alice", sid: S1, src: "LOGIN", at: 500 }));
-  imp.put(imp.newRoot, "identity/bindings.json", b({ k: "bind", name: "erin", sid: S4, src: "LOGIN", at: 2050 })
-    + b({ k: "import", at: 2110, by: "companion", src: "COMPANION" }));
-  assertHold(imp, /never imported/);
-
-  const bad = fixture();
-  bad.put(bad.oldRoot, "identity/bindings.json", b({ k: "bind", name: "alice", sid: S1, src: "LOGIN", at: 500 }));
-  bad.put(bad.newRoot, "identity/bindings.json", b({ k: "bind", name: "erin", sid: S4, src: "LOGIN", at: 2050 }) + "{\"v\":1,\"k\":\"bind\"\n");
-  assertHold(bad, /line 2 is malformed/);
+test("T5 ambiguous, partial and conflicting legacy state holds the cutover", () => {
+  for (const row of [b({ k: "bind", name: "alice", sid: S1, at: 2050 }), b({ k: "unknown", name: "alice", at: 2050 }),
+    b({ k: "release", name: "alice", at: 2050 }), b({ k: "reserve", name: "bob", at: 2100 }).trimEnd()]) {
+    const f = fixture();
+    f.put(f.oldRoot, "identity/bindings.json", b({ k: "reserve", name: "alice", at: 500 }));
+    f.put(f.newRoot, "identity/bindings.json", row);
+    assertHold(f, /bindings/);
+  }
 });
 
 test("T6 entitlement journal keeps old lines when the new one is empty; the later memo wins", () => {
@@ -414,23 +367,15 @@ test("M1 every carried path needs an output; a fixed copy is checked like the or
   assert.equal(codeOf(fixed), 0, JSON.stringify(fs.existsSync(path.join(fixed.out, "merge-report.json")) ? holdsOf(fixed) : []));
 });
 
-test("M2 an account merge during the later split epochs must agree with the merged bindings", () => {
+test("M2 legacy wallet evidence does not depend on an identity export", () => {
   const f = fixture();
-  f.put(f.oldRoot, "identity/bindings.json", b({ k: "import", at: 500, by: "admin", src: "IMPORT" })
-    + b({ k: "bind", name: "alice", sid: S1, exact: true, src: "IMPORT", at: 500 })
-    + b({ k: "bind", name: "bob", sid: S2, exact: true, src: "IMPORT", at: 500 }));
-  f.put(f.newRoot, "identity/bindings.json", b({ k: "bind", name: "erin", sid: S4, exact: true, src: "COMPANION", at: 2050 })
-    + b({ k: "bind", name: "alice", sid: S2, exact: true, src: "COMPANION", at: 2110 }));
-  f.put(f.newRoot, "events-20251202.json", ev("2100", "identity.merged", { mergeId: "m1", alias: "alice", into: "bob", txId: "2100:5", private: { steamId: S2 } }));
-  assert.equal(codeOf(f), 2);
-  assert.ok(holdsOf(f).some((h) => /identity\.merged/.test(h) && h.includes("2100:5")), JSON.stringify(holdsOf(f)));
-
-  const ok = fixture();
-  ok.put(ok.oldRoot, "identity/bindings.json", b({ k: "bind", name: "alice", sid: S2, exact: true, src: "IMPORT", at: 500 })
-    + b({ k: "bind", name: "bob", sid: S2, exact: true, src: "IMPORT", at: 500 }));
-  ok.put(ok.newRoot, "identity/bindings.json", b({ k: "bind", name: "erin", sid: S4, exact: true, src: "COMPANION", at: 2050 }));
-  ok.put(ok.newRoot, "events-20251202.json", ev("2100", "identity.merged", { mergeId: "m1", alias: "alice", into: "bob", txId: "2100:5", private: { steamId: S2 } }));
-  assert.equal(codeOf(ok), 0);
+  const row = ev("2100", "identity.merged", { mergeId: "2100:5", alias: "alice", into: "bob", txId: "2100:5" });
+  f.put(f.newRoot, "events-20251202.json", row);
+  assert.equal(f.run().code, 0);
+  assert.equal(f.output("events-20251202.json").toString(), row);
+  const chain = fixture();
+  chain.put(chain.newRoot, "events-20251202.json", row + ev("2100", "identity.merged", { mergeId: "2100:6", alias: "bob", into: "carol" }));
+  assertHold(chain, /identity\.merged/);
 });
 
 test("M3 every carried NDJSON/JSON file is checked whatever branch it takes", () => {
@@ -549,28 +494,6 @@ test("M9 --out inside --state exits 1 before creating anything", () => {
   assert.deepEqual(fs.readdirSync(f.tmp).sort(), ["Zomboid", "side"]);
 });
 
-test("M10 later bindings follow ECIdentity's own rules", () => {
-  const f = fixture();
-  const oldText = b({ k: "bind", name: "alice", sid: S1, src: "LOGIN", at: 500 })
-    + b({ k: "bind", name: "frank", sid: S5, exact: true, src: "NEWGAME", at: 500 })
-    + b({ k: "bind", name: "gina", sid: S3, exact: true, src: "NEWGAME", at: 500 })
-    + b({ k: "canon", sid: S5, name: "frank", rule: "single", src: "POLICY", at: 600 })
-    + b({ k: "canon", sid: S3, name: "gina", rule: "single", src: "POLICY", at: 600 });
-  const segA = b({ k: "bind", name: "erin", sid: S4, src: "LOGIN", at: 2050 });
-  const altLogin = b({ k: "bind", name: "alt", sid: S1, src: "LOGIN", at: 2110 });
-  const unboundAdmin = b({ k: "primary", sid: S2, name: "nobody", rule: "admin", src: "ADMIN", at: 2120 });
-  const upgradeAdmin = b({ k: "canon", sid: S5, name: "frank", rule: "admin", src: "ADMIN", replace: true, at: 2130 });
-  const noReplace = b({ k: "canon", sid: S3, name: "gina", rule: "admin", src: "ADMIN", at: 2140 });
-  f.put(f.oldRoot, "identity/bindings.json", oldText);
-  f.put(f.newRoot, "identity/bindings.json", segA + altLogin + unboundAdmin + upgradeAdmin + noReplace);
-  assert.equal(codeOf(f), 0);
-  assert.equal(f.output("identity/bindings.json").toString(), oldText + segA + upgradeAdmin);
-  const names = (f.report().bindings as { contradictions: { name: string }[] }).contradictions.map((c) => c.name).sort();
-  assert.deepEqual(names, ["alt", "gina", "nobody"]);
-});
-
-// ---------- round 2 review (R1-R8) ----------
-
 test("R1 identity/whitelist.json is checked as the old companion's header/rows/end export", () => {
   // Exactly what d6575480 accounts.ts:253-256 writes: header, one {id,u,s} row per whitelist id, end line.
   const header = { type: "whitelist", v: 1, serverName: "srv", generatedAt: 1700, count: 2, invalidSteamIds: 1 };
@@ -609,37 +532,6 @@ test("R2 the old companion's durable.json of a split epoch merges; another realm
     assert.equal(codeOf(f), 2, name);
     assert.ok(holdsOf(f).some((h) => /durable\.json/.test(h)), `${name}: ${JSON.stringify(holdsOf(f))}`);
   }
-});
-
-test("R4 account merges and admin canon need exact bindings with the same SteamID text", () => {
-  const merged = (priv: unknown, bind: (sid: string) => object): Fixture => {
-    const f = fixture();
-    f.put(f.oldRoot, "identity/bindings.json", b({ k: "bind", name: "alice", sid: S2, src: "LOGIN", at: 500, ...bind(S2) })
-      + b({ k: "bind", name: "bob", sid: S2, src: "LOGIN", at: 500, ...bind(S2) }));
-    f.put(f.newRoot, "identity/bindings.json", b({ k: "bind", name: "erin", sid: S4, exact: true, src: "COMPANION", at: 2050 }));
-    f.put(f.newRoot, "events-20251202.json", ev("2100", "identity.merged", { mergeId: "m1", alias: "alice", into: "bob", txId: "2100:5", private: priv }));
-    return f;
-  };
-  for (const [name, f] of [
-    ["steamId of the wrong type", merged({ steamId: 76561198000000002 }, () => ({ exact: true }))],
-    ["steamId not a SteamID64", merged({ steamId: "abc" }, () => ({ exact: true }))],
-    ["rounded bindings", merged({ steamId: S2 }, () => ({}))],
-    ["exact, other SteamID text", merged({ steamId: S3 }, () => ({ exact: true }))],
-  ] as const) {
-    assert.equal(codeOf(f), 2, name);
-    assert.ok(holdsOf(f).some((h) => /identity\.merged/.test(h)), `${name}: ${JSON.stringify(holdsOf(f))}`);
-  }
-  assert.equal(codeOf(merged(undefined, () => ({ exact: true }))), 0);
-
-  const canon = fixture();
-  const oldText = b({ k: "bind", name: "hank", sid: S5, src: "LOGIN", at: 500 });
-  const segA = b({ k: "bind", name: "erin", sid: S4, src: "LOGIN", at: 2050 });
-  canon.put(canon.oldRoot, "identity/bindings.json", oldText);
-  canon.put(canon.newRoot, "identity/bindings.json", segA + b({ k: "canon", sid: S5, name: "hank", rule: "admin", src: "ADMIN", replace: true, at: 2130 }));
-  assert.equal(codeOf(canon), 0);
-  assert.equal(canon.output("identity/bindings.json").toString(), oldText + segA);
-  const names = (canon.report().bindings as { contradictions: { name: string }[] }).contradictions.map((c) => c.name);
-  assert.deepEqual(names, ["hank"]);
 });
 
 test("R5 epochs: pre-counter lines only at the head, the first counted start is 1 after them", () => {

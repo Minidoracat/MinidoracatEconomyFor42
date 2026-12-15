@@ -96,7 +96,9 @@ end
 -- Known to the economy (the ECStats population plus the accounts seen in hello). Exact match:
 -- case and blanks count. System accounts are never a recipient.
 function Tr.known(username)
-    if not validName(username) or L.isSystemAccount(username) then return false end
+    if not validName(username) then return false end
+    username = S.Identity.account(username)
+    if not username then return false end
     return md.wallets[username] ~= nil or md.claims[username] ~= nil or md.frozen[username] ~= nil
         or md.firstSeen[username] ~= nil or S.onlinePlayer(username) ~= nil
 end
@@ -148,8 +150,8 @@ end
 
 -- ---------- the transfer ----------
 
-local function fail(code, extra)
-    local out = extra or {}
+local function fail(code, ...)
+    local out = (...) or {}
     out.ok, out.error = false, code
     return out
 end
@@ -178,8 +180,8 @@ function Tr.execute(req)
         return fail("invalid_args")
     end
     if not L.validRequestKey(req.key) then return fail("request_too_long") end
-    -- both ends are accounts: a login name merged into another is that account, so paying one of
-    -- your own names is a self transfer and the money never lands on an alias
+    if L.isSystemAccount(to) then return fail("unknown_recipient") end
+    if not S.Identity.settlementReady(from) or not S.Identity.settlementReady(to) then return fail("not_ready") end
     from, to = S.accountOf(from), S.accountOf(to)
     local order = { kind = "transfer", from = from, to = to, currency = currency, amount = amount,
         quoted = req.fee or -1, memoHash = memoDigest(req.memo) }
@@ -192,6 +194,8 @@ function Tr.execute(req)
         return { ok = prior.ok, txId = prior.txId, fee = meta.fee, total = meta.total, duplicate = true }
     end
 
+    -- The receipt above is historical. A new payment needs both original logins to be active.
+    if not S.Identity.account(req.from) or not S.Identity.account(req.to) then return fail("not_ready") end
     local s = Tr.settings()
     if not s.enabled then return fail("transfer_disabled") end
     if not Tr.transferable(currency) then return fail("currency_not_transferable") end
@@ -234,11 +238,10 @@ function Tr.execute(req)
     addSent(day, from, amount)
     noteRecent(from, to)
     noteRecent(to, from)
-    local target = S.onlinePlayer(to)
-    if target ~= nil then
+    S.forAccount(to, function(target)
         S.reply(target, "wallet.transferReceived", { from = from, currency = currency, amount = amount,
             memo = req.memo, txId = res.txId, balance = L.getBalance(to, currency).available })
-    end
+    end)
     return { ok = true, txId = res.txId, fee = fee, total = total, sentToday = sent + amount }
 end
 
@@ -291,8 +294,8 @@ S.handlers["transfer.recipients"] = function(player, args)
         if query ~= "" and Tr.known(query) then add(S.accountOf(query)) end
         -- resolved as read: a counterparty merged since is shown as its account, once, never as me
         for _, u in ipairs(md.transferRecent[me] or {}) do
-            u = S.accountOf(u)
-            if matches(u) then add(u) end
+            local account = S.Identity.account(u)
+            if account and matches(account) then add(account) end
         end
         local names = {}
         for u in pairs(online) do
@@ -376,34 +379,6 @@ function Tr.init(root)
         md.firstSeen = seen
         EC.log("transfer: account age tracking starts; " .. n .. " existing accounts grandfathered")
     end
-end
-
--- ---------- account merge (ECMerge) ----------
-
--- The account is as old as its oldest login (0 = older than the tracking, the earliest), its
--- daily sent totals add up (the cap is per person, it must not widen), and its recent list is
--- its own first, then the alias's, without itself or duplicates, at most RECENT_MAX. Returns
--- the firstSeen before and after.
-function Tr.mergeAccount(alias, into)
-    local fa, fi = md.firstSeen[alias], md.firstSeen[into]
-    if type(fa) == "number" and (type(fi) ~= "number" or fa < fi) then md.firstSeen[into] = fa end
-    md.firstSeen[alias] = nil
-    for _, byDay in pairs(md.transferDaily) do
-        local n = type(byDay) == "table" and byDay[alias] or nil
-        if n then byDay[into], byDay[alias] = (byDay[into] or 0) + n, nil end
-    end
-    local list, seen = {}, { [alias] = true, [into] = true }
-    for _, source in ipairs({ md.transferRecent[into] or {}, md.transferRecent[alias] or {} }) do
-        for _, name in ipairs(source) do
-            if #list < Tr.RECENT_MAX and not seen[name] and S.accountOf(name) ~= into then
-                seen[name] = true
-                list[#list + 1] = name
-            end
-        end
-    end
-    if #list > 0 or md.transferRecent[into] ~= nil then md.transferRecent[into] = list end
-    md.transferRecent[alias] = nil
-    return { firstSeenBefore = fi, firstSeenAfter = md.firstSeen[into] }
 end
 
 S.Transfer = Tr

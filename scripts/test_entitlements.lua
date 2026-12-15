@@ -1,7 +1,7 @@
 --[[
 Generic entitlements (API rev 2) - behaviour scenarios, run by scripts/smoke_harness.lua after every
 other scenario. The harness passes its fake PZ globals, clock and `check`; this file loads nothing of
-its own. Every check counts toward the harness EXPECTED_ASSERTIONS (+156 here).
+its own. Every check counts toward the harness EXPECTED_ASSERTIONS.
 
 Native boundaries faked here (and only these): the companion's durable.json marker. Money, ModData,
 journal file, events and commands all go through the real modules.
@@ -2108,3 +2108,232 @@ do
 end
 
 ctx.setOnline({})
+
+-- Unlike client commands, offline billing cannot start with a player object.
+;(function()
+    local alt, main = "billing-alt", "billing-main"
+    local player = fakePlayer(alt)
+    ctx.store()[EC.MODDATA_KEY] = nil
+    ctx.clearFiles()
+    advance(61000)
+    fire("OnServerStarted")
+    vm.registerProduct({ id = "vehicle_slot", nameKey = "IGUI_Test_Slot", defaults = defaults(), validatePurchase = validate })
+    local late, held, alias = "billing-late", "billing-held", "billing-merged"
+    local function reserve(name, unknown)
+        local path = EC.Identity.FILE
+        local f = ctx.files()[path] or { lines = {}, opens = 0 }
+        ctx.files()[path] = f
+        f.lines[#f.lines + 1] = EC.jsonEncode({ v = 1, k = "reserve", name = name, at = ctx.now() })
+        if unknown then S.modData().identity.merged[unknown] = { into = main } end
+        EC.Identity.load()
+    end
+    local function release(name)
+        local f = ctx.files()[EC.Identity.FILE]
+        f.lines[#f.lines + 1] = EC.jsonEncode({ v = 1, k = "release", name = name, at = ctx.now(), by = "boss", reason = "verified" })
+        EC.Identity.load()
+    end
+    local function balance() return L.getBalance(alt, "survivor").available end
+    local function stored(name) return rent1(E.peek("TestVM", name or alt, "vehicle_slot")) end
+    local function readSlot() return vm.getEntitlement(alt, "vehicle_slot") end
+    local lease = renter(alt, 3000)
+    local before = balance()
+    gate.reenter = function() reserve(alt) end
+    local unavailable = vm.quote(alt, "vehicle_slot", "permanent")
+    check(unavailable.error == "not_ready" and not unavailable.quote and not unavailable.snapshot,
+        "a reservation during validation prevents a new quote")
+    release(alt)
+    local order = vm.quote(alt, "vehicle_slot", "permanent").quote.id
+    gate.reenter = function() reserve(alt) end
+    ctx.setOnline({ player })
+    local raced = vm.purchase(alt, order)
+    check(raced.error == "not_ready" and not raced.snapshot and S.login(player) == nil and V.principalOf(player) == nil
+        and before == 3000 - lease.plan.rentalPrice and balance() == before,
+        "a side login losing its principal during validation cannot pay for the quoted slot")
+    ctx.setOnline({})
+    local calls = gate.calls
+    ctx.clearSent()
+    cmd(player, "entitlement.purchase", with({ quoteId = order }))
+    local denied = vm.purchase(alt, order)
+    local function consent(on)
+        local s = readSlot()
+        return vm.setAutoRenew(alt, "vehicle_slot", on, s.entitlement.revision, s.plan.revision, rent1(s.entitlement).id)
+    end
+    check(lastSent("identity.unverified") and not lastSent("entitlement.purchase") and denied.error == "not_ready"
+        and not denied.snapshot and vm.quote(alt, "vehicle_slot", "permanent").error == "not_ready" and gate.calls == calls
+        and consent(true).error == "not_ready" and balance() == before,
+        "a blocked login reaches neither the command nor the source validator and cannot turn on renewal")
+    advance(121000)
+    fire("OnTickEvenPaused")
+    check(vm.getOrder(alt, "vehicle_slot", order).order.status == "unsubmitted",
+        "loss of eligibility does not make the unsubmitted order a declined order")
+
+    local function setPrice(price)
+        ctx.clearSent()
+        vm.setPlan("vehicle_slot", planValues({ rentalPrice = price }), { expectedRevision = P.row("TestVM", "vehicle_slot").revision,
+            origin = "admin", actor = "boss", reason = "billing terms" })
+        advance(1000)
+        fire("OnTickEvenPaused")
+    end
+    player.current = {}
+    ctx.setOnline({player})
+    setPrice(300)
+    check(not lastSent("entitlement.changed") and not lastSent("entitlement.notice") and not stored().lease.told,
+        "the online but blocked login gets neither an entitlement nor a notice, and the notice is still owed")
+    release(alt)
+    ctx.clearSent()
+    advance(1000)
+    fire("OnTickEvenPaused")
+    local paused = lastSent("entitlement.notice")
+    setPrice(lease.plan.rentalPrice)
+    check(paused and paused.args.code == "paused" and lastSent("entitlement.changed") and lastSent("entitlement.notice")
+        and lastSent("entitlement.notice").args.code == "resumed", "the owner hears the owed pause and the resumed terms")
+    ctx.setOnline({})
+    reserve(alt)
+    local until1 = stored().lease.paidUntil
+    ctx.setNow(until1 + 1000)
+    fire("OnTickEvenPaused")
+    check(balance() == before and not stored().pend and rent1(readSlot().entitlement).autoRenewState == "paused_system",
+        "a saved consent pauses without a charge when the owner loses access")
+    release(alt)
+    advance(61000)
+    fire("OnTickEvenPaused")
+    confirmAll()
+    confirmAll()
+    ctx.setOnline({ player })
+    check(balance() == before - lease.plan.rentalPrice and V.principalOf(player) == alt and stored().lease.paidUntil == until1 + 7 * DAY
+        and not E.peek("TestVM", main, "vehicle_slot"),
+        "restoring access in grace extends the original rental once without moving the slot to the primary")
+    ctx.setOnline({})
+    reserve(alt)
+    check(consent(false).ok, "the server can still stop future payments for a blocked login")
+    local last = stored().lease.last
+    local function refund() return vm.refund(alt, "vehicle_slot", last, { reason = "return last period" }) end
+    check(refund().ok and refund().duplicate and balance() == before and stored().lease.paidUntil == until1 and not stored().auto.on,
+        "a refund while blocked restores the previous period once and does not rearm consent")
+
+    renter(late, 3000)
+    renter(held, 3000)
+    local function funds(name) return L.getBalance(name, "survivor").available end
+    reserve(late, held)
+    local paidSave = proofSnapshot()
+    ctx.setNow(stored(held).lease.paidUntil + stored(held).lease.G)
+    fire("OnTickEvenPaused")
+    check(not stored(late).auto.on and stored(late).auto.why == "lapsed_account" and offLinesOf(late) == 1
+        and funds(late) == before and stored(held).auto.on and offLinesOf(held) == 0 and funds(held) == before,
+        "grace ends consent only on definite refusal, not an incomplete legacy route")
+    proofRestartFrom(paidSave)
+    release(late)
+    advance(21 * DAY)
+    confirmAll()
+    confirmAll()
+    check(not stored(late).lease and funds(late) == before and stored(held).auto.on and funds(held) == before,
+        "replaying the off line removes the expired rental without charging after access returns")
+    S.modData().identity.merged[held] = nil
+    EC.Identity.load()
+    advance(61000)
+    fire("OnTickEvenPaused")
+    confirmAll()
+    confirmAll()
+    check(funds(held) == before - lease.plan.rentalPrice and stored(held).lease.cycle == 2 and funds(late) == before,
+        "only the unlocked active consent resumes after three missed cycles, without back charges")
+
+    local md, id = S.modData(), S.newId()
+    md.identity.merged[alias] = { into = main, epoch = md.meta.epoch, seq = md.meta.seq, at = ctx.now(), mergeId = id }
+    EC.Identity.load()
+    local merged = fakePlayer(alias)
+    ctx.setOnline({ merged })
+    renter(alias, 3000)
+    check(S.login(merged) == alias and V.principalOf(merged) == main and funds(main) == before
+        and vm.getEntitlement(alias, "vehicle_slot").entitlement.usable == 1 and not E.peek("TestVM", main, "vehicle_slot"),
+        "a merged login still holds its own slot but pays from the primary wallet")
+    ctx.setOnline({})
+    reserve(main)
+    ctx.setNow(stored(alias).lease.paidUntil + 1000)
+    fire("OnTickEvenPaused")
+    check(funds(main) == before and vm.quote(alias, "vehicle_slot", "permanent").error == "not_ready",
+        "the wallet owner must also be available to charge a merged login")
+    release(main)
+    advance(61000)
+    fire("OnTickEvenPaused")
+    confirmAll()
+    confirmAll()
+    check(funds(main) == before - lease.plan.rentalPrice and stored(alias).lease.cycle == 2
+        and not E.peek("TestVM", main, "vehicle_slot"), "eligible alias renews against the primary, never a slot in its name")
+end)()
+
+-- A fresh scheduler must not debit saved consents from a previous version's registration.
+;(function()
+    ctx.store()[EC.MODDATA_KEY] = nil
+    ctx.clearFiles()
+    ctx.setOnline({})
+    advance(61000)
+    fire("OnServerStarted")
+    local function boot()
+        local init, ticks = {}, {}
+        local server = setmetatable({ handlers = {}, onInit = function(f) init[#init + 1] = f end,
+            addTick = function(f) ticks[#ticks + 1] = f end }, { __index = S })
+        local ec = setmetatable({ Server = server, Integration = {}, EntitlementPlans = {}, Entitlements = {} }, { __index = EC })
+        local env = setmetatable({ MinidoracatEconomy = ec }, { __index = _G })
+        for _, name in ipairs({ "ECIntegration", "ECEntitlementPlans", "ECEntitlements" }) do
+            assert(loadfile(ctx.media .. "/server/MinidoracatEconomy/" .. name .. ".lua", "t", env))()
+        end
+        for _, f in ipairs(init) do f(S.modData()) end
+        return ec, function(ms)
+            marker(S.modData().meta.seq)
+            advance(ms or 1000)
+            for _, f in ipairs(ticks) do f() end
+        end
+    end
+    local ec, tick = boot()
+    local function register(id)
+        return assert(ec.v1.registerSource({ modId = id, currencies = { "survivor" }, reasonCodes = REASONS }))
+    end
+    local ready, calls = true, 0
+    local function product(handle)
+        assert(handle.registerProduct({ id = "slot", nameKey = "K", defaults = defaults(), validatePurchase = function()
+            calls = calls + 1
+            return ready, "not_ready"
+        end }).ok)
+    end
+    local ids = { "TestSafe", "TestVM", "TestWatch" }
+    for _, id in ipairs(ids) do
+        local src = register(id)
+        product(src)
+        assert(L.credit(id, "survivor", 1000, "SYSTEM_MINT", { requestId = "mixed-" .. id, reasonCode = "test" }).ok)
+        local order = src.purchase(id, src.quote(id, "slot", "rental").quote.id)
+        assert(order.ok)
+        tick(); tick()
+        local s = src.getEntitlement(id, "slot")
+        assert(src.setAutoRenew(id, "slot", true, s.entitlement.revision, s.plan.revision, order.orderId).ok)
+        tick()
+    end
+    local function untouched(id)
+        local row = ec.Entitlements.peek(id, id, "slot")
+        return row.rentals[1].auto.on and #row.orders == 1 and L.getBalance(id, "survivor").available == 750
+    end
+    -- Use the same saved rows, but none of the first process's source or product handles.
+    ec, tick = boot()
+    ready, calls = false, 0
+    tick(7 * DAY + 1000)
+    local retry, handles = ec.Entitlements.SYSTEM_RETRY_MS, {}
+    for _, id in ipairs(ids) do
+        check(not ec.Integration.source(id) and untouched(id), id .. ": no live source, no new payment on the due date")
+        handles[id] = register(id)
+    end
+    tick(retry)
+    for _, id in ipairs(ids) do
+        check(not ec.EntitlementPlans.product(id, "slot") and untouched(id), id .. ": a saved plan alone cannot renew")
+        product(handles[id])
+    end
+    tick(retry)
+    for _, id in ipairs(ids) do
+        check(calls == #ids and untouched(id), id .. ": validation not_ready leaves the saved consent unpaid")
+    end
+    ready = true
+    tick(retry); tick(); tick()
+    for _, id in ipairs(ids) do
+        local row = ec.Entitlements.peek(id, id, "slot")
+        check(row.rentals[1].lease.cycle == 2 and #row.orders == 2 and L.getBalance(id, "survivor").available == 500,
+            id .. ": recovery during grace charges one 250 renewal, not one per attempt")
+    end
+end)()

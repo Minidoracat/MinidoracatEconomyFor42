@@ -30,8 +30,6 @@ W.HISTORY_MAX_JOBS = 8               -- concurrent readers across all players
 
 local jobs = {}                      -- key (username:command) -> { paths, index, reader, ring, head, count, truncated, player, command, extra }
 
-local playerByUsername = S.onlinePlayer
-
 function W.balances(username)
     local out = {}
     for _, id in ipairs(EC.CURRENCY_ORDER) do
@@ -234,13 +232,12 @@ end
 --                      did not parse cannot say the row was intact - for a financial read that
 --                      is the whole question.
 --   owner              a server-side job with no player at all (player = nil): this string is
---                      the throttle key in place of the account. Only meaningful together with
+--                      the throttle key in place of the login name. Only meaningful together with
 --                      onComplete - there is nobody to reply to.
--- One read job per account and command (throttle key); a player without a verified identity
--- only ever gets here through an exempt path and is keyed apart, under its claimed name.
+-- Concurrent users of one wallet still read independently per login and command.
 local function jobOwner(player)
-    local ok, account = pcall(S.principal, player)
-    if ok and type(account) == "string" then return account end
+    local ok, login = pcall(S.login, player)
+    if ok and type(login) == "string" then return login end
     return "?" .. S.claimedName(player)
 end
 
@@ -401,31 +398,42 @@ end
 
 -- ---------- push on change ----------
 
+local function push(username, ev)
+    local state
+    S.forAccount(username, function(player)
+        state = state or { balances = W.balances(username), frozen = L.isFrozen(username),
+            txId = ev and ev.txId, kind = ev and ev.kind }
+        S.reply(player, "wallet.changed", state)
+    end)
+end
+
 local function onCommitted(ev)
     local notified = {}
     for _, p in ipairs(ev.postings) do
         if not L.isSystemAccount(p.account) and not notified[p.account] then
             notified[p.account] = true
-            local player = playerByUsername(p.account)
-            if player then
-                S.reply(player, "wallet.changed", { balances = W.balances(p.account), txId = ev.txId, kind = ev.kind, frozen = L.isFrozen(p.account) })
-            end
+            push(p.account, ev)
         end
     end
 end
 
--- The frozen flag changed for `username`: the player (when online) learns it at once instead of
--- at the next refused transaction.
 function W.pushState(username)
-    local player = playerByUsername(username)
-    if player then
-        S.reply(player, "wallet.changed", { balances = W.balances(username), frozen = L.isFrozen(username) })
-    end
+    push(username, nil)
 end
 
 -- ---------- lifecycle ----------
 
 local listenerRegistered = false
+-- Drop outstanding player reads on a rights change, not the server's reconciliation jobs.
+function W.invalidateSession(name)
+    for key, job in pairs(jobs) do
+        if job.player and not job.onComplete and S.claimedName(job.player) == name then
+            job.player = nil
+            finishJob(key, job)
+        end
+    end
+end
+
 function W.init()
     for key, job in pairs(jobs) do
         if job.reader then pcall(function() job.reader:close() end) end

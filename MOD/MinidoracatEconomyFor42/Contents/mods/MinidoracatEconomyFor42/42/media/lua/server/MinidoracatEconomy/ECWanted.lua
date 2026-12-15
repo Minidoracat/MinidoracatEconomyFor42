@@ -237,11 +237,6 @@ function Wd.ownerCount(username)
     return s and EC.countKeys(s) or 0
 end
 
--- An order names its buyer: a merge waits until the name has none open.
-function Wd.mergeBlocker(name)
-    return Wd.ownerCount(name) > 0 and "live_order" or nil
-end
-
 local function lotOption(order)
     for i, opt in ipairs(order.options) do
         if opt.kind == "item" then return opt, i end
@@ -312,7 +307,7 @@ local function optionView(opt, full)
 end
 
 -- An offer belongs to the account that made it: a login name merged into another account since
--- (ECMerge) is that account's offer - shown to it, deduplicated with it and told through it.
+-- (a historical alias) is that account's offer - shown to it, deduplicated with it and told through it.
 -- The memo comes from the private file; only the buyer's own view and the offer's author see it.
 local function offerView(order, f)
     return { from = S.accountOf(f.from), option = f.option, unitPrice = f.unitPrice, qty = f.qty, memo = memoOf(order.id, f), at = f.at }
@@ -370,13 +365,6 @@ local function view(order, viewer, mode)
         v.myOffer = own and offerView(order, own) or nil
     end
     return v
-end
-
-local function notify(username, fields)
-    local p = S.onlinePlayer(username)
-    if not p then return end
-    fields.unclaimed = M.unclaimed(username)
-    S.reply(p, "market.notice", fields)
 end
 
 local function newestFirst(a, b)
@@ -896,7 +884,7 @@ function Wd.adminCancel(admin, orderId, reason)
     X.audit({ action = "wanted", admin = admin, target = order.owner, field = orderId, before = tostring(order.item),
         after = ok and "closed" or "refund_failed", reason = reason })
     if not ok then return false, "refund_failed" end
-    notify(order.owner, { kind = "wanted_cancelled", orderId = order.id, item = order.item, kinds = kindsOf(order),
+    Mk.notify(order.owner, { kind = "wanted_cancelled", orderId = order.id, item = order.item, kinds = kindsOf(order),
         qty = order.qty, reason = reason })
     return true, refunded
 end
@@ -915,9 +903,9 @@ function Wd.onTick()
         local reason = o.closing or "expired"
         if closeOrder(o, reason, o.closeReason) then
             if reason == "expired" then
-                notify(o.owner, { kind = "wanted_expired", orderId = o.id, item = o.item, kinds = kindsOf(o), qty = o.qty })
+                Mk.notify(o.owner, { kind = "wanted_expired", orderId = o.id, item = o.item, kinds = kindsOf(o), qty = o.qty })
             elseif reason == "admin" then
-                notify(o.owner, { kind = "wanted_cancelled", orderId = o.id, item = o.item, kinds = kindsOf(o), qty = o.qty,
+                Mk.notify(o.owner, { kind = "wanted_cancelled", orderId = o.id, item = o.item, kinds = kindsOf(o), qty = o.qty,
                     reason = o.closeReason })
             end
         end
@@ -1093,7 +1081,7 @@ function Wd.fill(player, args)
     X.market(username, { kind = "wanted_sold", orderId = order.id, item = got, qty = n, price = price,
         tax = coin and tax or nil, currency = currency, payItem = pay and pay.item or nil, payQty = payQty,
         other = order.owner, txId = txId, mailId = pay and pay.id or nil })
-    notify(order.owner, { kind = "wanted_filled", orderId = order.id, item = got, qty = n, price = price,
+    Mk.notify(order.owner, { kind = "wanted_filled", orderId = order.id, item = got, qty = n, price = price,
         unitPrice = coin and opt.unitPrice or nil, currency = currency, payItem = pay and pay.item or nil,
         payQty = payQty, from = username, remainingQty = order.qty })
     local out = { ok = true, txId = txId, orderId = order.id, option = args.option, item = got, qty = n, currency = currency,
@@ -1144,7 +1132,7 @@ function Wd.offer(player, args)
     order.offers[#order.offers + 1] = f
     X.emit("wanted.offered", { orderId = order.id, owner = order.owner, from = username, option = args.option,
         unitPrice = f.unitPrice, qty = f.qty, currency = opt.currency })
-    notify(order.owner, { kind = "wanted_offer", orderId = order.id, item = order.item, kinds = kindsOf(order), qty = f.qty,
+    Mk.notify(order.owner, { kind = "wanted_offer", orderId = order.id, item = order.item, kinds = kindsOf(order), qty = f.qty,
         price = f.unitPrice, currency = opt.currency, from = username, memo = memo })
     return { ok = true, orderId = order.id, offer = offerView(order, f) }
 end
@@ -1218,7 +1206,7 @@ function Wd.raise(player, args)
         local seller = S.accountOf(f.from)
         X.market(seller, { kind = "wanted_offer_met", orderId = order.id, item = order.item, kinds = kindsOf(order),
             qty = order.qty, price = opt.unitPrice, currency = opt.currency, other = username })
-        notify(seller, { kind = "wanted_raised", orderId = order.id, item = order.item, kinds = kindsOf(order),
+        Mk.notify(seller, { kind = "wanted_raised", orderId = order.id, item = order.item, kinds = kindsOf(order),
             qty = order.qty, price = opt.unitPrice, currency = opt.currency, from = username })
     end
     return { ok = true, txId = res.txId, orderId = order.id, option = args.option, currency = opt.currency,

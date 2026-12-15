@@ -91,10 +91,7 @@ local function owner(username, create)
     return o
 end
 
--- The boxes of every name sharing this account (S.groupOf: its merged names and, through the
--- identity module, the other logins of its SteamID), the account's own first. A letter a login
--- claimed follows that login's evidence wherever it stands: a world rollback with merging turned
--- off since puts a letter the account claimed back under its alias (see M.reconcile).
+-- Historical mailbox grouping is independent of current login permissions.
 local function groupBoxes(account)
     local out, seen = {}, {}
     for _, name in ipairs(S.groupOf(account)) do
@@ -147,65 +144,6 @@ function M.findEntry(mailId)
     end
     if not found then return nil, "missing" end
     return found
-end
-
--- ---------- account merge (ECMerge) ----------
-
--- A letter an account merge may move: ready and never touched - no delivery history (claim
--- seq, split parent or child, units a transfer consumed, their proofs) and not a generation
--- zero letter. Anything else stays with the save that knows its history (design 5, 9-1).
-local function movable(entry, parents)
-    return type(entry) == "table" and entry.state == "ready" and entry.gen0 ~= true
-        and entry.claimSeq == nil and entry.parentMailId == nil and entry.outProof == nil
-        and not (type(entry.outUnits) == "table" and EC.countKeys(entry.outUnits) > 0)
-        and not parents[entry.id]
-end
-
-local function parentsIn(o)
-    local parents = {}
-    for _, entry in pairs(o.entries) do
-        if type(entry) == "table" and type(entry.parentMailId) == "string" then parents[entry.parentMailId] = true end
-    end
-    return parents
-end
-
--- mail_pending while the name's box holds any letter that is not movable: claiming, claimed or
--- settled (their TTL clears them), a partial delivery or a generation zero letter (claimed out
--- by that login).
-function M.mergeBlocker(name)
-    local o = md.mailbox.byOwner[name]
-    if o == nil then return nil end
-    local parents = parentsIn(o)
-    for _, entry in pairs(o.entries) do
-        if not movable(entry, parents) then return "mail_pending" end
-    end
-    return nil
-end
-
--- Moves every movable letter of `alias` into the box of `into`, rewriting its owner; the
--- server-wide count stays the same. Returns the ids moved. Safe to run again.
-function M.mergeAccount(alias, into)
-    local o = md.mailbox.byOwner[alias]
-    if o == nil then return {} end
-    local target = md.mailbox.byOwner[into]
-    if target == nil then
-        target = { entries = {}, unclaimed = 0 }
-        md.mailbox.byOwner[into] = target
-    end
-    local parents, moved = parentsIn(o), {}
-    for id, entry in pairs(o.entries) do
-        if movable(entry, parents) and target.entries[id] == nil then moved[#moved + 1] = id end
-    end
-    EC.sortSafe(moved, function(a, b) return a < b end)
-    for _, id in ipairs(moved) do
-        local entry = o.entries[id]
-        o.entries[id], target.entries[id] = nil, entry
-        entry.owner = into
-        o.unclaimed = math.max(0, o.unclaimed - 1)
-        target.unclaimed = target.unclaimed + 1
-    end
-    if EC.countKeys(o.entries) == 0 then md.mailbox.byOwner[alias] = nil end
-    return moved
 end
 
 -- Slots per account (sandbox MailboxPerAccount). A slot is taken by an unclaimed mailbox entry,
@@ -838,7 +776,8 @@ function M.claim(player, mailId, ...)
     local prepared = ...
     -- the account's box; the save that takes the letter is this login's (entry.claimLogin)
     local login = S.login(player)
-    local username = S.accountOf(login)
+    local username = S.principal(player)
+    if not username then return { ok = false, error = "not_ready" } end
     local o = owner(username, false)
     local entry = o and type(mailId) == "string" and o.entries[mailId] or nil
     if not entry then return { ok = false, error = "unknown_mail" } end
@@ -1720,13 +1659,7 @@ local function settleDeath(login, how, session)
     R.newLife(login, session)
 end
 
--- The death of a seat the binding does not vouch for, under the seat's own name (Id.seatName).
--- An existing account can be entered from any Steam account that knows its password
--- (ServerWorldDatabase.authClient :1026-1135, LoginPacket.java:208-209), so such a death must not
--- leave its claims redeliverable; but the name is no proof - a client that delays ConnectCoop
--- past the rename windows can sit under a victim's name unflagged - so nothing is settled and no
--- life starts. The claimed letters are only marked: the character that comes back predates its
--- claims and is refused them, and a save of the victim that holds its claims spends the mark.
+-- An unavailable login may only mark a claim for review, never settle it.
 local function markUnverifiedDeath(login, how)
     local n = markLetters(login, true, "unverified")
     EC.log("mailbox death of " .. login .. " (unverified" .. (how and (", " .. how) or "") .. "): "

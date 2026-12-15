@@ -884,9 +884,7 @@ function R.session(player)
     local s = sessions[player]
     if s == nil then
         local seq = S.nextSeq()
-        local okId, oid = pcall(function() return player:getOnlineID() end)
-        s = { sid = EC.makeId(md.meta.epoch, seq), seq = seq, h0 = hoursOf(player), noted = {},
-            oid = okId and type(oid) == "number" and oid >= 0 and oid or nil, seenAt = EC.now() }
+        s = { sid = EC.makeId(md.meta.epoch, seq), seq = seq, h0 = hoursOf(player), noted = {}, seenAt = EC.now() }
         sessions[player] = s
         local ok, err = pcall(judgeReturn, player, s)
         if not ok then EC.log("return check failed for " .. S.claimedName(player) .. ": " .. tostring(err)) end
@@ -943,38 +941,13 @@ end
 -- knows the character died, is that old row: what it carries is removed and it is killed - the
 -- corpse keeps the character's things - audited (RESURRECTION) and the administrators online are
 -- told. It is no session of anything: no economy command, reconcile or death bookkeeping. The
--- death is known two ways:
---   seat   the object that held the same onlineID (stage 1 keeps it, :93-100) was seen within
---          RESPAWN_MS, is dead and has the same SteamID. A new connection gets its slot at
---          login (GameServer.java:2669-2686) and needs a world load before it has a player.
---   login  in Steam mode, a verified death of this login's newest object is noted, in process
---          memory only (deadNotes); a death of the newest object not processed yet counts too.
---          An object of the login first seen dead (the death was saved) or fresh (a new
---          character) clears the note, and so does the object that died seen alive again. A
---          name the binding does not vouch for is never noted or judged, so no death can be
---          pinned on another login. An object not verified when first seen is judged again by
---          login once it is.
+-- death is remembered for this login only. A different player in the same seat never inherits it.
 -- Memory, not the world: players.db and Global ModData reach the disk on their own clocks, so a
 -- note the world kept could be older than the character players.db kept, and nothing written
 -- elsewhere to clear it is certain to survive a crash. A restart forgets every note.
--- ponytail: a return after a restart passes, and so do (without Steam mode) any return after a
--- reconnect, a split-screen seat after a reconnect, and a seat given back on the same connection
--- after RESPAWN_MS under another name; saving the dead player at stage 1 (engine) closes them all.
-
-local function steamMode()
-    local Id = S.Identity
-    return Id ~= nil and Id.steamMode() == true
-end
-
 local function deadNow(p)
     local ok, dead = pcall(function() return p:isDead() end)
     return ok and dead == true
-end
-
-local function sidOf(p)
-    local Id = S.Identity
-    local ok, v = pcall(function() if Id ~= nil then return Id.sidOf(p) end return p:getSteamID() end)
-    return ok and v or nil
 end
 
 local function onlineNow(p)
@@ -1007,16 +980,6 @@ local function sessionBySid(sid)
         if sq.sid == sid then return q end
     end
     return nil
-end
-
-local function seatDied(p, s, now)
-    if s.oid == nil then return false end
-    local prev, at = nil, nil
-    for q, sq in pairs(sessions) do
-        if q ~= p and sq.oid == s.oid and type(sq.seenAt) == "number" and now - sq.seenAt <= R.RESPAWN_MS
-            and (at == nil or sq.seenAt > at) then prev, at = q, sq.seenAt end
-    end
-    return prev ~= nil and not instanceof(prev, "IsoAnimal") and deadNow(prev) and sidOf(prev) == sidOf(p)
 end
 
 local function loginDied(login, p)
@@ -1068,10 +1031,8 @@ local function refuseReturn(p, s, login, rule)
     local last = returnAudited[name]
     if last == nil or ms - last >= R.RETURN_AUDIT_MS then
         returnAudited[name] = ms
-        local Id, sid = S.Identity, sidOf(p)
-        local text = (Id ~= nil and type(sid) == "number" and sid > 0) and Id.sidText(sid) or nil
         X.audit({ action = "RESURRECTION", admin = "SYSTEM", target = name, field = "carried", before = items, after = 0 },
-            { steamId = text, rule = rule, hours = numText(s.h0) })
+            { rule = rule, hours = numText(s.h0) })
     end
     if ms - returnToastAt >= R.RETURN_TOAST_MS then
         returnToastAt = ms
@@ -1097,10 +1058,9 @@ judgeReturn = function(p, s)
     if login ~= nil and s.resolves then
         -- not when this very object has died since (a re-judgment after its own death)
         if not s.died then clearNote(login) end
-    elseif login ~= nil and s.h0 ~= nil and steamMode() and loginDied(login, p) then
+    elseif login ~= nil and s.h0 ~= nil and loginDied(login, p) then
         rule = "login"
     end
-    if rule == nil and not s.resolves and s.h0 ~= nil and seatDied(p, s, EC.now()) then rule = "seat" end
     if rule ~= nil then
         refuseReturn(p, s, login, rule)
     elseif login ~= nil and (latestSeq[login] or -1) < s.seq then
@@ -1389,9 +1349,7 @@ function R.observeSessions(onFirst)
                         if not done then EC.log("first sighting failed for " .. login .. ": " .. tostring(err)) end
                     end
                 else
-                    -- an object the binding does not vouch for keeps the name its seat may be
-                    -- held to for a death nobody processed (R.unsettledDeaths): the same rules as
-                    -- an unverified death, refreshed with every retry (a rename flag clears it)
+                    -- Keep only the original login for conservative death bookkeeping.
                     local Id = S.Identity
                     local okSeat, name = pcall(function() return Id and Id.seatName(p) or nil end)
                     s.seat = okSeat and type(name) == "string" and name or nil
@@ -1429,10 +1387,7 @@ function R.unsettledDeaths(login, except)
     return out
 end
 
--- On the minute clock: forget the objects that left (RESPAWN_MS later: the seat rule needs the
--- one a new object replaced). A departing object that is dead and whose death nobody processed is
--- handed to `onDeadGone(player, name, session, unverified)` first, so a prune that runs before the
--- login's next object is seen does not lose that death.
+-- Allow late death bookkeeping before forgetting disconnected objects.
 function R.pruneSessions(onDeadGone)
     local players, online, gone, now = S.seats(), {}, {}, EC.now()
     for i = 0, (players and players:size() or 0) - 1 do
@@ -1456,6 +1411,7 @@ function R.pruneSessions(onDeadGone)
         end
         sessions[p] = nil
     end
+    if S.Identity then S.Identity.prune(online) end
 end
 
 -- One event per operation per process for a journal line older than the anchors.

@@ -213,7 +213,8 @@ function Win:layout()
     -- layout from resize(), and the sub tabs are ours to place once it has.
     local admin = self.adminPanel
     -- a page that lists records gives the right of the body to the record pane when there is room
-    local pw = (open and admin and admin:docksRecords()) and D.paneWidth(g.bodyW, g.contentH, true) or 0
+    local pw = (open and admin and admin:docksRecords()) and D.paneWidth(g.bodyW, g.contentH, admin.tab ~= "Identity") or 0
+    self.layoutIdentity = admin and admin.tab == "Identity"
     if admin then
         admin:setX(g.bodyX); admin:setY(g.contentY)
         admin:resize(g.bodyW - (pw > 0 and pw + PAD or 0), g.contentH)
@@ -328,7 +329,8 @@ function Win:prerender()
         return
     end
     if self.width ~= self.layoutW or self.height ~= self.layoutH
-        or self.layoutCollapsed ~= self.isCollapsed or self.layoutDock ~= self.adminPanel:docksRecords() then
+        or self.layoutCollapsed ~= self.isCollapsed or self.layoutDock ~= self.adminPanel:docksRecords()
+        or self.layoutIdentity ~= (self.adminPanel.tab == "Identity") then
         self:layout()
     end
     local modal = self.adminPanel:isModal()
@@ -373,6 +375,9 @@ function Win:render()
         local size = math.max(18, fontH.small + 6)
         for _, b in ipairs(nav.buttons) do
             local n = b.navBadge
+            if b.navUnread and b:getIsVisible() then
+                U.Skin.dot(self, nav.x + b.x + 4, nav.y + b.y + 2, 8, color("warn"), color("well"))
+            end
             if n ~= nil and n > 0 and b:getIsVisible() then
                 local by = nav.collapsed and 1 or math.floor((b.height - size) / 2)
                 drawBadge(self, nav.x + b.x + b.width - (nav.collapsed and 2 or 4), nav.y + b.y + by, n)

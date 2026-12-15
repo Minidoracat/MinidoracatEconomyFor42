@@ -26,21 +26,20 @@ description=[/olist]
 description=
 description=[h2]✨ Features[/h2]
 description=[list]
-description=[*] [b]Two-currency wallet[/b]: Survivor Coin and Cat Coin, with a searchable, filterable statement
-description=[*] [b]System shop[/b]: fixed-price purchases, and sell items back to the server when buyback is on
-description=[*] [b]Player market, auctions and buy orders[/b]: list at a fixed price, auction, or post what you want to buy, at any terminal
-description=[*] [b]Player transfers[/b]: send currency straight to another player when the server allows it
-description=[*] [b]Guide to the nearest terminal[/b]: direction and distance, a golden arrow that stops on arrival; with MiniMap, terminals and ATMs show on the maps
-description=[*] [b]Mailbox[/b]: claim purchases, auction wins and returned items here. Unclaimed items stay in your mailbox even if your character dies.
-description=[*] [b]Rewards and seasons[/b]: daily online rewards, survival milestones, holdings and survival leaderboards
-description=[*] [b]Market radio[/b]: tune a radio to a trade station's market broadcast (server option)
-description=[*] [b]Admin reports[/b]: inflow and outflow, money supply, top items and shop sales on one page
-description=[*] [b]Paid slots for other mods[/b]: buy or rent extra slots in supporting mods with economy currency
+description=[*] [b]Login and wallet[/b]: the same server login keeps both currencies, even if you switch Steam accounts. Merged logins still share a wallet.
+description=[*] [b]Shop and market[/b]: buy and sell items, bid at auctions or place buy orders
+description=[*] [b]Transfers[/b]: send money directly to another player if the server allows it
+description=[*] [b]Terminals and radio[/b]: follow the arrow to a terminal or tune in for market news
+description=[*] [b]Mailbox[/b]: collect purchases and returns, even after your character dies
+description=[*] [b]Rewards and seasons[/b]: earn daily rewards and reach survival milestones
+description=[*] [b]Admin panel[/b]: review trading reports and legacy logins
+description=[*] [b]Paid slots for other mods[/b]: buy or rent extra slots
 description=[/list]
 description=📖 [b]Feature details, server setup & administration, FAQ:[/b] [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817846538]Economy Mod Guide: Player Features, Server Setup & Administration[/url]
 description=
 description=[h2]🔗 More Minidoracat mods[/h2]
 description=All my mods are in the [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3809297109]Minidoracat Mods for B42 collection[/url] — pick what you need.
+description=Author's server: [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3855020552]Minidoracat B42 PVE Server mod collection[/url] (hosted in Taiwan, pure PVE).
 description=
 description=[h2]💬 Feedback and community[/h2]
 description=[list]

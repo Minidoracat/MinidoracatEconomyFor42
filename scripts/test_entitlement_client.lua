@@ -68,7 +68,7 @@ Events = {
 }
 
 local counter = 0
-local walletListeners = {}
+local walletListeners, identityListeners = {}, {}
 MinidoracatEconomy = {
     COMMAND_MODULE = "MinidoracatEconomy",
     now = function() return nowMs end,
@@ -82,6 +82,7 @@ MinidoracatEconomy = {
             return "r" .. counter
         end,
         onWallet = function(fn) walletListeners[#walletListeners + 1] = fn end,
+        onIdentity = function(fn) identityListeners[#identityListeners + 1] = fn end,
     },
 }
 
@@ -281,6 +282,7 @@ end)()
     check(#sent == count + 1 and sent[#sent].command == "entitlement.state"
         and sent[#sent].args.productId == PROD, "refresh signal re-reads the held product")
     check(E.getState(SRC, PROD).entitlement.revision == 7, "a signal is not a snapshot")
+    reply("entitlement.state", envelope(7, 2, { requestId = sent[#sent].args.requestId }))
 end)()
 
 -- ---------- the one reading of an order lookup ----------
@@ -304,8 +306,36 @@ end)()
     check(E.orderOutcome({ ok = false, error = "timeout", unknown = true }) == "unknown", "timeout is unknown")
 end)()
 
--- ---------- a new world forgets the old server ----------
+-- ---------- account revocation finishes accepted work, but never adopts late replies ----------
 ;(function()
+    tick(700)
+    local qid = E.quote(SRC, PROD, "rental", 1)
+    reply("entitlement.quote", { ok = true, requestId = qid, quote = { id = "q-lock", orderId = "paid-or-not" } })
+    local got = {}
+    local function collect(r) got[#got + 1] = r end
+    local buy = E.purchase(SRC, "q-lock", collect)
+    local first = E.requestState(SRC, PROD, collect)
+    local queued = E.requestState(SRC, PROD, collect)
+    local before = #sent
+    C.identityUnverified = true
+    for _, fn in ipairs(identityListeners) do fn("unverified") end
+    local byId = {}
+    for _, r in ipairs(got) do byId[r.requestId] = r end
+    local charge = byId[buy]
+    check(charge and charge.unknown and charge.quoteId == "q-lock" and charge.orderId == "paid-or-not"
+        and byId[first].unknown and byId[queued].error == "not_ready" and not byId[queued].unknown,
+        "revocation distinguishes an unresolved payment and a queued read that was never sent")
+    reply("entitlement.changed", envelope(8, 1))
+    check(E.getState(SRC, PROD) == nil and E.requestState(SRC, PROD) == nil,
+        "a revoked account cannot populate the cache or send another read")
+    C.identityUnverified = false
+    reply("entitlement.purchase", envelope(9, 1, { requestId = buy }))
+    reply("entitlement.state", envelope(9, 1, { requestId = first }))
+    tick(11000)
+    check(#got == 3 and #sent == before and E.getState(SRC, PROD) == nil,
+        "old replies and timeouts cannot refill or repeat a revoked callback")
+    reply("entitlement.changed", envelope(8, 1))
+    check(E.getState(SRC, PROD) ~= nil, "entitlement state can be learned again")
     for _, fn in ipairs(gameStart) do fn() end
     check(E.getState(SRC, PROD) == nil, "session reset drops the cache")
 end)()
@@ -1094,26 +1124,64 @@ end)()
     foot = p:planFooter({ lastChange = { at = 5, origin = "mystery", actor = "x" } })
     check(has(foot[1], T .. "Ent_Origin_other") and not has(foot[1], "mystery"), "an unknown origin is not shown raw")
 
-    -- the identity page words the companion export's refusal from its code and facts
+    -- Legacy actions are bound to the selected record, not a later search.
     package.loaded["MinidoracatEconomy/ECDetailWindow"] = true
     -- (the detail window stub from above stays in place)
     C.UI.unknownText = function(_, code) return T .. "Common_Unknown" end
     C.UI.adminErrorText = function(code) return "ERR:" .. tostring(code) end
     dofile(MEDIA .. "/client/MinidoracatEconomy/ECAdminIdentity.lua")
-    local Ident = C.AdminIdentity
-    for _, k in ipairs({ "rows", "bad_row", "open", "reserved" }) do
-        known[T .. "Admin_Id_ExportDetail_" .. k] = T .. "Admin_Id_ExportDetail_" .. k
+    local transport, seq = {}, 0
+    local owner = { readAllowed = function() return true end, writeAllowed = function() return true end,
+        closeDialog = function(self) self.dialog = nil end, layoutDialog = noop, updateEnabled = noop }
+    local desk = setmetatable({
+        page = 1, generation = 1, status = {}, owner = owner,
+        getIsVisible = function() return true end, layout = noop,
+        newRequestId = function() seq = seq + 1; return "identity-" .. seq end,
+        isPending = function() return transport.pending ~= nil end,
+        send = function(cmd, args)
+            if cmd ~= "admin.identity" or transport.pending or not args.requestId then return false end
+            transport.pending = args
+            return true
+        end,
+    }, classes.MinidoracatEconomyAdminIdentity)
+    local record = { name = "Pine_04", account = "Pine", state = "shared" }
+    owner.openDialog = function(self, mode, info) self.dialog = info; return info end
+    local card = desk:detailCard(record)
+    card.actions[2].run()
+    check(owner.dialog.identityRecord == record and transport.pending == nil,
+        "sharing changes require a confirmed reason before a write")
+    owner:closeDialog()
+    owner.writeAllowed = function() return false end
+    card.actions[2].run()
+    check(not owner.dialog and #desk:detailCard(record).actions == 1, "read-only views cannot act even from an earlier card")
+    owner.writeAllowed = function() return true end
+    check(#desk:detailCard({ name = "locked", state = "disabled" }).actions == 1
+        and desk:detailCard({ name = "old", state = "reserved" }).actions[2].id == "release",
+        "a disabled alias cannot be reopened; reserved logins can be released")
+    desk:refresh()
+    desk.generation = desk.generation + 1
+    desk:onReply({ ok = true, requestId = transport.pending.requestId, status = {}, page = 1, items = { { name = "Pine_40" } } })
+    transport.pending = nil
+    check(desk.data == nil, "an earlier list cannot replace a newer search with a similar name")
+    local function submit()
+        owner.dialog = { identityRecord = record }
+        desk:sendDialog("ownership verified", owner.dialog)
+        local req = transport.pending
+        transport.pending = nil
+        return req
     end
-    check(Ident.exportDetailText({ code = "rows", rows = 8, count = 9 }) == T .. "Admin_Id_ExportDetail_rows|8|9"
-        and Ident.exportDetailText({ code = "bad_row", line = 3, field = "u" }) == T .. "Admin_Id_ExportDetail_bad_row|3|u"
-        and Ident.exportDetailText({ code = "reserved", skipped = 2, dropped = 1 }) == T .. "Admin_Id_ExportDetail_reserved|2|1"
-        and Ident.exportDetailText({ code = "open" }) == T .. "Admin_Id_ExportDetail_open",
-        "an export refusal is worded from its code, with the line, field and row counts as data")
-    check(Ident.exportDetailText({ code = "import_failed", error = "write_failed" })
-        == T .. "Admin_Id_ExportDetail_import_failed|ERR:write_failed"
-        and Ident.exportDetailText({ code = "never_heard_of" }) == T .. "Common_Unknown"
-        and Ident.exportDetailText("no trailer after 3 rows") == nil and Ident.exportDetailText(nil) == nil,
-        "an import failure names its error in words; an unknown code is the unknown word; a sentence is never echoed")
+    local req = submit()
+    desk:onTimeout()
+    desk:pump()
+    check(req.action == "disable" and req.confirm == record.name and req.account == record.account and owner.dialog == nil and has(desk.result.text, T .. "Admin_Id_ResultUnknown|Pine_04")
+        and transport.pending.action == "status" and not desk:matchesReply({ requestId = req.requestId }),
+        "an unanswered decision re-reads rather than sending the write twice")
+    desk:onReply({ ok = true, requestId = transport.pending.requestId, status = {}, page = 1, items = {} })
+    transport.pending = nil
+    req = submit()
+    desk:onReply({ ok = false, requestId = req.requestId, error = "write_failed" })
+    check(owner.dialog == nil and not desk:canWrite() and has(desk.result.text, T .. "Admin_Id_WriteUnconfirmed|Pine_04"),
+        "unconfirmed storage closes the dialog and blocks a second write")
 end)()
 
 -- ---------- another mod's "put these up for sale" (v1.Client.openAdminShop, rev 4) ----------

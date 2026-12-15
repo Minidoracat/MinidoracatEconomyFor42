@@ -99,9 +99,7 @@ local function defaultSize()
     return math.max(320, axisSize(sw, 0.84, MIN_WIDTH)), math.max(240, axisSize(sh, 0.86, MIN_HEIGHT))
 end
 
--- One currency's available amount on the header: "-" until the server sent a wallet. A login it
--- does not answer (identity unconfirmed, one account per Steam account) never gets one, and a 0
--- there reads as money gone.
+-- Display a dash until the server has supplied the balance, never a misleading zero.
 local function headAmount(id)
     local bal = C.wallet and C.wallet.balances and C.wallet.balances[id]
     return bal and amountText(bal.available or 0) or "-"

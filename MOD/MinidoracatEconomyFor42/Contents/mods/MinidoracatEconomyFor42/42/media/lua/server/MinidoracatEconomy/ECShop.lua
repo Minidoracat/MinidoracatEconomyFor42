@@ -662,40 +662,6 @@ local function buybackDay(ms, create)
     return normalizeBuyback(t)
 end
 
--- ---------- account merge (ECMerge) ----------
-
--- Every per-person counter of the alias adds into the account's: daily and lifetime purchases
--- per SKU, and the buyback coins per currency (older day buckets normalised first). The
--- server-wide totals do not change, so the global cache stays valid.
-function Shop.mergeAccount(alias, into)
-    local function addRow(store)
-        local row = store[alias]
-        if type(row) ~= "table" then return end
-        local mine = type(store[into]) == "table" and store[into] or {}
-        for sku, n in pairs(row) do mine[sku] = (mine[sku] or 0) + (tonumber(n) or 0) end
-        store[into], store[alias] = mine, nil
-    end
-    for _, byDay in pairs(md.shopDaily) do
-        if type(byDay) == "table" then addRow(byDay) end
-    end
-    addRow(md.shopLifetime)
-    local prefix = alias .. "\1"
-    for _, t in pairs(md.shopBuyback) do
-        if type(t) == "table" then
-            normalizeBuyback(t)
-            local keys = {}
-            for key in pairs(t.accounts) do
-                if string.sub(key, 1, #prefix) == prefix then keys[#keys + 1] = key end
-            end
-            for _, key in ipairs(keys) do
-                local target = accountKey(into, string.sub(key, #prefix + 1))
-                t.accounts[target] = (t.accounts[target] or 0) + (tonumber(t.accounts[key]) or 0)
-                t.accounts[key] = nil
-            end
-        end
-    end
-end
-
 function Shop.buybackEnabled()
     return EC.sandbox("ShopBuybackEnabled", false) == true
 end
@@ -1229,6 +1195,7 @@ end
 -- both hands one per claim and never by the backpack (M.prepare `heavy`).
 function Shop.buy(player, args)
     local username = S.principal(player)
+    if not username then return { ok = false, error = "forbidden" } end
     if type(args) ~= "table" or not validId(args.id) or type(args.requestId) ~= "string" or args.requestId == "" or #args.requestId > 96 then
         return { ok = false, error = "invalid_args" }
     end
@@ -1285,6 +1252,9 @@ function Shop.buy(player, args)
     if not prepared.fits and args.acceptMail ~= true then
         return { ok = false, error = "mail_confirmation_required", willMail = true, item = sku.item,
             qty = prepared.qty, totalWeight = prepared.totalWeight, total = total, currency = currency, heavy = prepared.heavy }
+    end
+    if S.principal(player) ~= username then
+        return { ok = false, error = "forbidden" }
     end
     local res = L.debit(username, currency, total, Shop.BURN_ACCOUNT, {
         kind = "shop_buy", requestId = requestId, reasonCode = "shop_buy",

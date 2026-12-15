@@ -23,21 +23,20 @@ An economy system for Build 42 [b]dedicated multiplayer servers[/b]: earn Surviv
 
 [h2]✨ Features[/h2]
 [list]
-[*] [b]Two-currency wallet[/b]: Survivor Coin and Cat Coin, with a searchable, filterable statement
-[*] [b]System shop[/b]: fixed-price purchases, and sell items back to the server when buyback is on
-[*] [b]Player market, auctions and buy orders[/b]: list at a fixed price, auction, or post what you want to buy, at any terminal
-[*] [b]Player transfers[/b]: send currency straight to another player when the server allows it
-[*] [b]Guide to the nearest terminal[/b]: direction and distance, a golden arrow that stops on arrival; with MiniMap, terminals and ATMs show on the maps
-[*] [b]Mailbox[/b]: claim purchases, auction wins and returned items here. Unclaimed items stay in your mailbox even if your character dies.
-[*] [b]Rewards and seasons[/b]: daily online rewards, survival milestones, holdings and survival leaderboards
-[*] [b]Market radio[/b]: tune a radio to a trade station's market broadcast (server option)
-[*] [b]Admin reports[/b]: inflow and outflow, money supply, top items and shop sales on one page
-[*] [b]Paid slots for other mods[/b]: buy or rent extra slots in supporting mods with economy currency
+[*] [b]Login and wallet[/b]: the same server login keeps both currencies, even if you switch Steam accounts. Merged logins still share a wallet.
+[*] [b]Shop and market[/b]: buy and sell items, bid at auctions or place buy orders
+[*] [b]Transfers[/b]: send money directly to another player if the server allows it
+[*] [b]Terminals and radio[/b]: follow the arrow to a terminal or tune in for market news
+[*] [b]Mailbox[/b]: collect purchases and returns, even after your character dies
+[*] [b]Rewards and seasons[/b]: earn daily rewards and reach survival milestones
+[*] [b]Admin panel[/b]: review trading reports and legacy logins
+[*] [b]Paid slots for other mods[/b]: buy or rent extra slots
 [/list]
 📖 [b]Feature details, server setup & administration, FAQ:[/b] [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817846538]Economy Mod Guide: Player Features, Server Setup & Administration[/url]
 
 [h2]🔗 More Minidoracat mods[/h2]
 All my mods are in the [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3809297109]Minidoracat Mods for B42 collection[/url] — pick what you need.
+Author's server: [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3855020552]Minidoracat B42 PVE Server mod collection[/url] (hosted in Taiwan, pure PVE).
 
 [h2]💬 Feedback and community[/h2]
 [list]

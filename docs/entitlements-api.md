@@ -99,6 +99,8 @@ local result = source.registerProduct({
 
 Economy 玩家錢包的「名額」分頁會列出名額紀錄：客戶端送 `entitlement.list`（無參數），伺服器回呼叫者登入名下每個商品的 snapshot（上面的格式，另帶來源的 `sourceNameKey?`、`sourceName?`；`sourceName` 只帶 `displayName` 的 `CH`、`EN` 兩個鍵），最多 30 項（`E.LIST_MAX`，超過時 `more = true`）；ModData 未就緒回 `not_ready`。名額照登入名記，同一帳號的其他角色不合併。
 
+名額依原登入名查詢，共用錢包不合併租約。報價、付款及開啟自動續租都須可使用該帳戶，回呼後再次確認；不可用時回 `not_ready`。已受理的退款仍按原交易處理。
+
 舊的頂層 `paidUntil/graceUntil/autoRenew/autoRenewState/termsRevision` 已刪除，改讀各租約的同名欄位。
 
 **消費端只使用 `entitlement.usable` 作為可新增的付費名額。** 不自行將 pending 相加，不從歷史收據、餘額差或過去快取推測名額。
@@ -218,6 +220,7 @@ Economy 玩家錢包的「名額」分頁會列出名額紀錄：客戶端送 `e
 - 自動續租預設關閉，逐張開關。每張租約是一份契約：每一期記下自己的租金、幣別、天數與寬限（`terms`），同意自動續租時記下當下的租金、幣別與每期天數（`autoTerms`）；一般商品的同意未確認保存前不排程扣款。到期時按記下的條款扣該張的租金。
 - 啟用自動續租也會檢查帳戶未凍結、幣別啟用及來源貨幣白名單；取消不受這些付款限制阻擋，但仍驗證授權世代以免舊取消覆蓋新同意。
 - 到期時才嘗試自動續租，事先依 reminderHours 提醒。餘額不足在寬限期間每小時重試，寬限結束關閉該張的自動續租；系統不可用、凍結及來源停用會另外說明，不記成歷史欠債。
+- 登入名被停用共用或為保留名時，暫停自動扣款（`autoRenewState = "paused_system"`）。寬限內恢復可依原同意續期；寬限結束仍確定無法使用，關閉同意並按到期規則移除，`notice.error = "account_unavailable"`。資料未就緒或舊關係不明時，暫停收費並保留名額及同意，不因等待而自動釋出。
 - 寬限時間內租用名額仍有效（`usable` 照算）。寬限結束後不再計入。消費端可另讀 `rentals[i].state` 決定自己的到期處理：VehicleManager 在寬限中不讓這些名額綁新車、把超出名額的車由新到舊鎖定，寬限結束且租約從清單移除後才解除仍超額的車；讀取失敗時不動任何車。
 - 伺服器停機跨過多個周期，不補扣多期；重新開通只收一個明示周期。
 - **到期移除**：寬限結束、沒有待確認付款、自動續租已關閉且已存檔的租約，伺服器自動從清單移除；即時生效商品不必等存檔，關閉的 `off` 日誌行寫入後就移除。因方案變更而失效的租約（見下一點）也一樣，不等擁有者上線；「已失效」通知另外留給擁有者，30 天內上線才送（商品凍結中也照送、照算 30 天），之後就不送。
@@ -302,7 +305,9 @@ Economy 管理頁「整合方案」是唯讀總覽：`admin.entitlements action 
 |---|---|---|---|
 | `rewardDay(ms?)` | 取 Economy 每日獎勵的換日時刻（沙盒 `RewardDayResetHour`、`RewardTimezoneUTC`），讓別的 MOD 的每日重置和簽到同一刻換日。`ms` 省略時用伺服器現在時間；不讀寫 ModData、不計入來源的每 tick 呼叫上限 | `dayKey, nextResetMs`：`ms` 所在獎勵日的當地日期字串（`"YYYYMMDD"`）與下一次換日的 epoch 毫秒（一定大於 `ms`）；`ms` 不是有限數字時回 `nil` | `type(E.rewardDay) == "function"` |
 | `sourceStatus(modId)` | 讀某個來源目前的開關、每日發幣上限與今天已發的量，讓來源 MOD 在規劃會超過上限的發放前先警告管理員。上限由服主在 Economy 管理台設定，來源不能自己改；不建立設定列、不計入每 tick 呼叫上限、不寫稽核 | 新表 `{ enabled, dailyMintCap, mintToday, day }`：`dailyMintCap` 未設定時為 0；`mintToday` 是今天已計入上限的發幣量（退款不算）；`day` 是目前獎勵日的日鍵（同 `rewardDay`，額度在這個時刻歸零）。改這張表不影響 Economy。世界資料還沒載入、`modId` 不合規則、或這個來源沒有設定列（從沒註冊過）時回 `nil` | `type(E.sourceStatus) == "function"` |
-| `principalOf(player)` | 取一位線上玩家的經濟帳戶，讓別的 MOD 把發放對象、每日額度綁在 Economy 驗證過的帳戶，而不是 `player:getUsername()`。回的帳戶就是這位玩家自己送出經濟指令時記帳的那一個，可以直接當 `credit`／`debit`／`getBalance` 的 `username`。只讀：不寫 SteamID 綁定、不決定一人一帳號的主帳號、不發身分警示；不計入每 tick 呼叫上限、不寫稽核；內部自己 pcall，不會拋錯 | 帳戶名字串（併入別的帳戶的登入名回它併入的那個帳戶），或 `nil`：分割畫面的座位、動物、Steam 模式下還沒綁定 SteamID 的登入名（玩家連上後伺服器很快就會綁定，之後就回帳戶）、SteamID 和綁定不符、一人一帳號政策擋下的登入名、伺服器拒絕回歸的死亡角色舊存檔、不是玩家的值、世界資料還沒載入。非 Steam 模式沒有綁定可查，回登入名 | `E.CAPABILITIES.principalOf == true`（或 `type(E.principalOf) == "function"`） |
+| `principalOf(player)` | 取主玩家的記帳帳戶。伺服器使用保留大小寫的登入名；有效舊別名回傳共用錢包帳戶。 | 不可用、非主玩家、同一物件改名、舊關係不明或未就緒時回 `nil` | `E.CAPABILITIES.principalOf == true` |
+
+`API_MAJOR` 仍為 1。需要純登入名語意的整合須另外檢查 `E.CAPABILITIES.loginNameOnly == true`。已裝但缺少能力、`principalOf` 尚無結果或 `credit` 回 `not_ready` 時，保留原單、原帳戶與 `requestId` 待重試，不可當作未安裝、退款或換人結算。`principalOf` 不授予管理或消費權。
 
 ```lua
 local E = MinidoracatEconomy and MinidoracatEconomy.v1

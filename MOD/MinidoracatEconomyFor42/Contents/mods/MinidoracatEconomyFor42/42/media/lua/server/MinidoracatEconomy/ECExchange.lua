@@ -66,6 +66,7 @@ Ex.SOURCES_MAX = 16
 local md = nil
 local lastPoll, lastPrune = 0, 0
 local lastSeen = 0          -- .json files in the directory at the last poll (health)
+local resumeAfter = ""
 
 -- ---------- helpers ----------
 
@@ -162,26 +163,6 @@ local function dailyRow(day, create)
     return t
 end
 
--- An account merge (ECMerge): the alias's deposits of each day count toward the account's cap.
--- The server totals do not change.
-function Ex.mergeAccount(alias, into)
-    local prefix = alias .. "\1"
-    for _, t in pairs(md.exchange.daily) do
-        local accounts = type(t) == "table" and t.accounts or nil
-        if type(accounts) == "table" then
-            local keys = {}
-            for key in pairs(accounts) do
-                if string.sub(key, 1, #prefix) == prefix then keys[#keys + 1] = key end
-            end
-            for _, key in ipairs(keys) do
-                local target = into .. "\1" .. string.sub(key, #prefix + 1)
-                accounts[target] = (accounts[target] or 0) + (tonumber(accounts[key]) or 0)
-                accounts[key] = nil
-            end
-        end
-    end
-end
-
 local function tombstone(orderId, fields)
     fields.ts = EC.now()
     fields.seq = md.meta.seq
@@ -192,7 +173,7 @@ end
 
 -- ---------- one order ----------
 
--- Returns "deposited" | "failed" | "skipped".
+-- Returns "deposited" | "failed" | "skipped" | "deferred".
 function Ex.process(order, orderId)
     if md.exchange.tombstones[orderId] then return "skipped" end
     local function fail(reason, extra)
@@ -239,7 +220,8 @@ function Ex.process(order, orderId)
     if type(currency) ~= "string" or not EC.CURRENCIES[currency] then return fail("unknown_currency") end
     if L.isSystemAccount(username) then return fail("invalid_order") end
     -- the order names a login; its caps, its money and its notice are that login's account
-    local account = S.accountOf(username)
+    local account = S.Identity.account(username)
+    if not account then return "deferred", "not_ready" end
     local cur = Cfg.currency(currency)
     local ex = cur and cur.exchange
     if type(ex) ~= "table" then return fail("not_exchangeable") end
@@ -278,11 +260,10 @@ function Ex.process(order, orderId)
     EC.log("deposit " .. orderId .. " [" .. source .. "]: " .. account .. " +" .. tostring(order.amount) .. " " .. currency)
     -- the player hears about it when online; offline, the statement shows the receipt at the next login
     W.pushState(account)
-    local p = S.onlinePlayer(account)
-    if p then
+    S.forAccount(account, function(p)
         S.reply(p, "exchange.notice", { orderId = orderId, currency = currency, amount = order.amount, points = order.points,
             source = source, sourceName = sourceName })
-    end
+    end)
     return "deposited"
 end
 
@@ -313,12 +294,24 @@ function Ex.poll()
         return
     end
     lastSeen = #names
-    local processed = 0
-    local present = {}
-    for _, name in ipairs(names) do
+    -- Reserve the first slot for the next pending name regardless of listing order or removals.
+    -- The rest use directory order, so a large inbox needs no full sort.
+    local present, first, after = {}, nil, nil
+    for i, name in ipairs(names) do
         local orderId = string.sub(name, 1, #name - 5)
         present[orderId] = true
-        if not md.exchange.tombstones[orderId] and processed < Ex.FILES_PER_POLL then
+        if not md.exchange.tombstones[orderId] then
+            if not first or name < names[first] then first = i end
+            if name > resumeAfter and (not after or name < names[after]) then after = i end
+        end
+    end
+    local start, processed = after or first, 0
+    resumeAfter = start and names[start] or ""
+    for offset = 0, #names - 1 do
+        if not start or processed >= Ex.FILES_PER_POLL then break end
+        local name = names[(start + offset - 1) % #names + 1]
+        local orderId = string.sub(name, 1, #name - 5)
+        if not md.exchange.tombstones[orderId] then
             processed = processed + 1
             local order, err = readOrder(name)
             if order == nil then
@@ -393,7 +386,7 @@ function Ex.init(root)
     if md.exchange.sources[EC.EXCHANGE_SOURCE_DEFAULT] == nil then md.exchange.sources[EC.EXCHANGE_SOURCE_DEFAULT] = "Discord" end
     local n = EC.countKeys(md.exchange.tombstones)
     md.exchange.count = n
-    lastPoll, lastPrune = 0, 0
+    lastPoll, lastPrune, resumeAfter = 0, 0, ""
     if EC.Storage.exists(probePath) == false and not EC.Storage.write(probePath, { "MinidoracatEconomy" }) then
         EC.log("cannot create inbox listing probe; check inbox permissions")
     end

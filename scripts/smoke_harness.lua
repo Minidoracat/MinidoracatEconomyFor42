@@ -1062,8 +1062,6 @@ local function fakePlayer(username)
     p.getZ = function() return p.z end
     p.getHoursSurvived = function() return p.hours end
     p.getPlayerNum = function() return p.playerNum end
-    -- getSteamID 在引擎是 long，進 Lua 變 double（KahluaNumberConverter.java:103-116）：情境一律給
-    -- 「已捨入的 double」（例如 76561198000000024 寫成 76561198000000032.0），與實機同一個數。
     p.getSteamID = function() return p.steamId end
     p.getOnlineID = function() return p.onlineId end
     p.isDead = function() return p.dead == true end
@@ -1153,7 +1151,6 @@ require("MinidoracatEconomy/ECAdmin")
 require("MinidoracatEconomy/ECEntitlements")
 require("MinidoracatEconomy/ECTransfer")
 require("MinidoracatEconomy/ECIdentity")
-require("MinidoracatEconomy/ECMerge")
 require("MinidoracatEconomy/ECReports")
 require("MinidoracatEconomy/ECWanted")
 local EC = MinidoracatEconomy
@@ -1166,22 +1163,14 @@ local W = EC.Wallet
 local A = EC.Admin
 -- ===== 測試工具 =====
 local failures, assertions = 0, 0
-local EXPECTED_ASSERTIONS = 1448 + 78 + 2 + 25 + 5 + 23 + 60 + 21 + 3 + 2 + 8 + 2 + 1 + 15 + 3 + 6 + 25 + 7   -- +78: generic entitlements (scripts/test_entitlements.lua); +2: no chunk-load hook, orphan found by class; +25: version from mod.info (1), start counter (3), item state across the market (21); +5: radio orphan sweep (class skip, per-tick budget, cursor after removal, no radio instance x2); +23: mailbox claim by count (scenario MC); +60: player-to-player transfer; +21: clothing state, battery, device media and the buyer preview (28d); +3: packet size (wireBytes, reply guard, auction.mine cap); +2: an empty container is rebuilt empty, a fluid mixture is refused; +8: market/auction refusals that move nothing (scenario EC: item_not_found x2, market_full x2, too_many_auctions, unknown_auction bid/cancel, auction_ended).; +2: heartbeat.json is not rewritten during a start, auction downtime measured across a real restart (scenario DT).; +1: the client admin check reads the player's role, not the connection (scenario RL). +14: stale copies an older player save brought back are reclaimed from any holder with records, held when unsafe, and can be restored once by an administrator (scenario 42: 18 new, 3 hold-only checks of the old policy replaced). +3: the fee rides on the payer's receipt only (transfer sender, market and auction seller). +6: a split-screen seat is not an economy identity (scenario SP; scenario 89's three split-slot checks now say the seat is never observed). +25: the identity bound to the SteamID (scenario ID: principal matrix, OnNewGame, import, confirmation, refusals, replay). +7: the market radio goes out as data and every client words it in its own language (scenario 31).
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 16   -- +16: two login names sharing one account (scenario MA, identity v2 step 2a)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 77   -- +77: companion export, SteamID groups and the account merge (scenario MG, identity v2 steps 2b/2c)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 11   -- +11: review fixes: EXACT_MISMATCH fails closed, a merge stopped in a store keeps the money with the alias and resumes (2), a rollback with merging off closes, redelivers and settles the alias's letter by the account's login (5), a torn import marker stays strict (2), per-generation export marker (2); one old duplicate-key check replaced
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 27   -- +27: first-sight binding, rename evidence, one account per Steam account, identity alerts (scenario FS)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 20   -- +20: identity review fixes, three rounds (scenario FS2)
+local EXPECTED_ASSERTIONS = 1469 + 78 + 2 + 25 + 5 + 23 + 60 + 21 + 3 + 2 + 8 + 2 + 1 + 15 + 3 + 6 + 7   -- +78: generic entitlements (scripts/test_entitlements.lua); +2: no chunk-load hook, orphan found by class; +25: version from mod.info (1), start counter (3), item state across the market (21); +5: radio orphan sweep (class skip, per-tick budget, cursor after removal, no radio instance x2); +23: mailbox claim by count (scenario MC); +60: player-to-player transfer; +21: clothing state, battery, device media and the buyer preview (28d); +3: packet size (wireBytes, reply guard, auction.mine cap); +2: an empty container is rebuilt empty, a fluid mixture is refused; +8: market/auction refusals that move nothing (scenario EC: item_not_found x2, market_full x2, too_many_auctions, unknown_auction bid/cancel, auction_ended).; +2: heartbeat.json is not rewritten during a start, auction downtime measured across a real restart (scenario DT).; +1: the client admin check reads the player's role, not the connection (scenario RL). +14: stale copies an older player save brought back are reclaimed from any holder with records, held when unsafe, and can be restored once by an administrator (scenario 42: 18 new, 3 hold-only checks of the old policy replaced). +3: the fee rides on the payer's receipt only (transfer sender, market and auction seller). +6: a split-screen seat is not an economy identity (scenario SP; scenario 89's three split-slot checks now say the seat is never observed). +7: the market radio goes out as data and every client words it in its own language (scenario 31).
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 16   -- +16: two login names sharing one account (scenario MA)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 24   -- +24: the player's own modData decides nothing (scenario MD, moddata trust boundary P0)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 15   -- +15: what a world rollback forgot is judged from the ledger (scenario LG, moddata trust boundary P1)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 16   -- +16: review of the moddata fix (RV in scenario LG): every lost claim kept and the per-letter bound, harvested life (3), trimmed starts, ledger completeness (5), split-screen lifeBreak, lossless hours, oversized pendings (2)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 7    -- +7: second review (RV-10..12 in scenario LG): a lifeBreak never starts a life (reconnect, one refusal event, mark spent by a later save, cleared by a death), an unreadable ledger refuses the automatic redelivery and the claimed TTL takes the letter, an unproven life (the current one included) is never judged by hours
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: merged logins (RV-13 in scenario LG): a lost claim of another login of the account blocks the letter until that login's save judged it (refused, then claimed; judged and put back; excluded then claimable; the parent of a lost split child)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 8    -- +8: deaths and new characters (scenario DU: unverified death, impostor, unseen death at first sight and at the prune, a late event, an alive logout; MD-19b: the refusal a split-screen mark costs; RV-4e: the unreadable ledger on the System page)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: review of the death fixes: a save within a tick of the commit is held, not voided (LG-tie); an unflagged impostor's death only marks (DU-2b); a never-verified object dead without its event marks, at the next first sighting and at the prune (DU-6, DU-6b)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 6    -- +6: final pass: a later login does not turn a tie start into proof (LG-tie2); a lifeBreak mark survives a world rollback through the ledger (DU-7 unverified death, spent, stays spent; DU-8 CreatePlayer; DU-9 a lost claim older than a lost mark)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: a repeated CreatePlayer does not grow the rollback ledger (DU-10)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 23   -- +23: a character that died does not come back on its old save (scenario RS: login rule, seat rule, pacing, fresh, same-uptime reconnect, dead sighting, impostor, rename, SteamID, alive occupant, no Steam mode, animal, a death that did not stick (prune and judgment), a death not processed yet, a refused reload hides nothing, a crash back, a late-settled death, verified after the first sighting, a judgment after its own death)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 28   -- +28: late deaths, rollback evidence and same-login returns (DU, RS, LG)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 14   -- +14: the mod's own terminal object cannot be destroyed (scenario TG: load hook on the eight tiles, in-place swap to a plain object at load and at build, idempotent, other thumpables untouched, refused engine removal, one log each, sledgehammer and scrap refused, ATM removal option does not open it, manager sledgehammer, build refused for non-managers, manager build, other builds)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 8    -- +8: a registered vanilla console is locked (scenario TG: sledgehammer, scrap, pickup gate and execution, the map ATM option does not open it, a terminal manager still can, an unregistered console and an unregistered-again console stay ordinary); the build entry follows AdminRoles (scenario RL)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 14   -- +14: removing shop items and the item limit (scenario SD: write gate and all-or-nothing, refusals, the server's own reason check, file/revision/push, the audit keeps the row, a resent purchase, pasting the row back with its counts, the limit option and its push, its range, lowering it, the hard ceiling at load and on the wire, removing every row)
@@ -1189,8 +1178,6 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 14   -- +14: heavy items carried in 
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: wristwatches are listable with their alarm (scenario 28d: not fixed while a standing alarm clock is, alarm time and switch rebuilt, the rolled alarm left out of the buyback comparison)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: the picker's worn / in-hand tag (scenario 28d: an equipped refusal says where the item is, worn and held copies stay apart)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: a lot leaves out the hidden records nothing reads back (scenario LM: one picker row, the stored lot keeps only records every copy shares, an auction lot the same, a single copy keeps everything)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: the identity page's logins list (LP-2 paging and the last page, LP-3 query and filter counts, LP-4 refused conditions, LP-5 a refused role learns nothing; LP-1 replaces the old capped-list check)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: the export status a page reads (scenario MG-1: no file and nothing accepted is none, never "earlier data stays in effect"; an accepted export that disappears is missing)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 6    -- +6: the whitelist's item category and the refusing rule (scenario WC: fixed / category / class fallback, scripts without creating items, picker rows, listing category, excluded, list and auction refusals)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: buyback food states and refusal reasons, classes that left the fixed list (scenario BB: cooked/burnt/frozen/warmed, eaten and sipped, worn and renamed, candidate refusal counts, a refused sale keeps the copy, an empty bag and a full one, padlock key count and lamp light, a map stays fixed, script-less furniture rebuilt from its sprite)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: food state the snapshot dropped (scenario SK: eaten and stale relief against food sickness, every scaled state, matched at the listed age, a canned jar's shelf life and its preview, spices and their cap)
@@ -1198,7 +1185,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: dishes with added ingred
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: independent rentals as contracts (scripts/test_entitlements.lua scenario 10: side by side, renewal of one, terms kept by a consent, per-rental charge, per-rental replay, pruning, count cap and refunds, lowered limit, lapse over the limit)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 11   -- +11: source-owned plans and instant products (scripts/test_entitlements.lua): -10 sandbox mirror / admin apply checks; +8 plans overview, editor gone, setPlan refusals, no-op, stale, applied (audit, event, refresh), getPlan / setPlanSource, a sandbox map refused at registration; +13 instant purchase, events and getOrder, rental, renewal (live and past grace), consent at once, unsaved scheduled renewal, cancel off line (blocked and written), refunds, crash rollback, the non-instant control, an ended rental leaves without a save
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 11   -- +11: the admin order desk (scripts/test_entitlements.lua): a source's name key, the file problem as a translatable table and its refusals, every account's orders paged newest first, same-time order and the row, filters and malformed cursors, refund judgement on each row agreeing with E.refund (permanent, earlier / latest period, one-period rental, pruned rental, pending new rental and pending renewal), the snapshot's order fields
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: the companion export's refusal / reservation detail is a code with its facts, never an English sentence, and its audit line keeps that detail (scenario MG-1); a desk order's refund carries its own save state (scripts/test_entitlements.lua scenario 12)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: desk refund save state (scripts/test_entitlements.lua scenario 12)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: codes become words on the player pages and in the shared helpers (scenario TX: integration refusals, known codes without their code, unknown ones as the generic word, the player pages' routes, no slot in a fallback sentence)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: reconciliation codes instead of sentences (RA-1..4: the held record's detail code and counts, the remove / approve / restore audit lines as decision codes with their facts; RW-1..4: the page words a detail code in the reader's language, keeps an old stored line as written, words each decision, and turns an unknown code into the generic word; RW-5: the audit detail shows the record, letter, source state, objects present and the approved tokens / removed ids)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: whitelist / catalog refusals and catalog audit lines as codes with facts (FE-1..4: a catalog row's field path, bounds and index, the reload / add audit lines, the whitelist's JSON line and entry in reply, status and audit; FE-4b: a successful reload carries no refusal code; FE-5..7: the client words a failure in the reader's language, keeps an unknown code off screen, words the add / reload audit lines and leaves an older stored line alone)
@@ -1218,7 +1205,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: the player's "show butto
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 12   -- +12: a shop item's name on delivery (scenario SN: read and carried, refusals change nothing, a bad name in the file, written and read back, set and clear, the fresh letter and its named copy, an unnamed row unchanged, a fresh container stays full, buyback by name, selling back, a name on a fluid container refused on every write and at load)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 6    -- +6: a MOD's setName-only name travels as a label (scenario LB: kept, rebuilt without the custom flag and previewed; none on a fresh copy, custom names unchanged, a long one whole; none for any name vanilla gives by itself; the buyback takes it; different labels never merge; listed, bought and delivered under it)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 7    -- +7: the wallet's slots tab (scripts/test_entitlements.lua): entitlement.list answers only the caller's own login with the source's name, a player's snapshot never names the refunding admin while the desk's rows stay, the list cap, not_ready before ModData, receipts carry the entitlement reason code and product name key, the facade cannot put a name key on a receipt, a list at its cap with the longest products and a many-language source name fits one reply
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 74   -- +74: player buy orders (scripts/test_wanted.lua: W-R1..6 the recovery probes for the escrowed lot and a delivery - fill and lot rolled back and mailed home, a double rollback, older saves reclaimed, receipt open while escrowed, ledger-key and live-lot proof with and without a save; W-1..8 create shapes, fees and refusals, fills by coin and by goods, conditions, offers / raise / dismiss, cancel, refused and retried release, expiry, merge blocker, admin list / cancel, reply size at the caps, history)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 73   -- +73: player buy orders (scripts/test_wanted.lua: W-R1..6 the recovery probes for the escrowed lot and a delivery - fill and lot rolled back and mailed home, a double rollback, older saves reclaimed, receipt open while escrowed, ledger-key and live-lot proof with and without a save; W-1..8 create shapes, fees and refusals, fills by coin and by goods, conditions, offers / raise / dismiss, cancel, refused and retried release, expiry, admin list / cancel, reply size at the caps, history)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 8    -- +8: buy-order review fixes (scripts/test_wanted.lua: W-R7a/b a lot and a goods-paid fill partly returned twice keep their original kind; W-1b2 / W-3j2 / W-5g2 / W-6a2 resends of create, fill, raise and cancel answer the first result, a cancel id reused for another order is request_conflict; W-9 an offer under a merged login is the account's; W-10 a buy-order fill is in the market report scan)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: localized buy-order search (scripts/test_wanted.lua W-11a..c: the client's resolved item types widen the query, matched before paging, bounded list)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 8    -- +8: localized item search on every board (scripts/test_wanted.lua W-12a..f: market.browse, auction.browse, admin.listings, admin.auctions and admin.wanted match the client's item types before paging, Mk.typesOf bounds; scenario 35: auction.history / admin.auctions history match them before the tail limit, bounded)
@@ -1235,7 +1222,6 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 6    -- +6: auction durations in min
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: compact JSON lines take a faster path (scenario 35: a compact line and the same value written with whitespace decode alike; malformed compact lines are refused)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: a car part's vehicle class in its names (scenario IN-3..5: the English column adds the class the way an English game does and an axe keeps its English; the picker shows the class in both columns and either language's class word finds that part alone; a language that words two classes alike gets no guessed class)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: item pages as grids of tiles (scenario GV: strips and the filter the picker shares, the hit test, the keys and their edges, the per-page list / grid preference, tiles per strip, what a shop / market / auction tile says, a pick that lands on the table and a cursor that follows it, the focus ring's tile and its caption)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 10   -- +10: the primary of a Steam account (scenario PR-1..9: no primary while no login used the economy though an earlier tie-break recorded one, the page's open rows and the waiting plan, the first use replaces the canonical, a used primary stands, the administrator's choice with its gates, the push it sends, audit privacy and the plan following it, choosing back and the restart, merged and lone logins refused; FS2: an import that takes over from an unlisted primary opens the Steam account until the first use)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: the facade's reward day (scenario 16 RD-1..3: rewardDay(ms) is the rewards' own key and next reset, no argument reads the clock, a NaN / infinite / string argument is nil)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: the facade's source status (scenario 22 SS-1..5: unknown and malformed ids are nil and create no row, a registered source reads cap 0 and today's key, the admin's cap reads back, today's mint counts and the answer is a copy, a disabled source reads disabled)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 10   -- +10: shares per shop order (scenario BQ-1..8: the ShopMaxPerOrder default, snapshot fields and ceiling, refused past the limit before any debit, raised and pushed with a 30-share order delivered whole, the 100-item ceiling still binding, the option's range, malformed past the ceiling and refused past the limit, a resend after lowering answered with its first result, selling back under the same limit; BQ-9..10: the buy dialog's most per order, a typed count, one past the most, an empty box, the Max chip)
@@ -1273,12 +1259,11 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: review of the one-save a
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: the other lanes of that review (scenario 44c-2 WA-37: a save seen in the same poll never overrides a value someone else set or the option turned 0, and the put-back after a followed option restores the original; WA-38: S.worldAssistNow reads the world save before it asks; scenario 44d WA-39: a companion that stopped mid-run gets the second save its stand-in needs); RW-10 also reads the row of an engine that saves on its own timer
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 6    -- +6: second review of the one-save assist (scenario 44c-2 WA-40: the save asked for seen in the poll that finds the option at other minutes is put back, never followed; WA-41: a save that lands after the assist's value left the engine is no sample of the server's own pace; scenario 44d WA-42: receipts a save already covered do not count toward R.PENDING_ASK, however many stay open; WA-43: a receipt written for an operation id issued earlier asks on its own seq; WA-44: a claimed item the receipt does not hold asks for nothing; WA-45: a refusal no save moves on does not tell the player to wait for one); WA-29 reads the refusal's next step, WA-31 puts the claimed unit in the server's receipt, the pending-bound fixture of the refusal-detail scenario sets the bound to the records present (a smaller bound is the oversized-table refusal now)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 34   -- +34: the check-in dot on the toolbar entry (scenario RH-1..11: the reward state pushed at hello, then by the tick only when a claim opens or closes or an open claim's reward day moves on, never on a quiet tick and without building a state to find out; a freeze, a balance cap, a respawn and the option fan-out each told once; a refused push leaves the player untold; RH-12..25, review rounds 1 to 4: a claim that reopens before the next tick, two objects of one account, a record that stops reading, a clock set back and put right adds no time, a closed claim across a day flip, a push that throws, the snapshot number, another object's claim moves the index on, an object that left is forgotten, the error owed after a claim reply, an error push that throws, a claim reply followed by the truth when that equals the last push, the refusal notice numbered between the pushes before and after it, a new character of a refused name told at once; DK-9: the toolbar badge is -1 for an open check-in without mail and the one status line names both; DK-10: the fallback button paints the same 8 px dot and its tip says so; RC-1..7: the client drops its reward state and mail count on identity.unverified and keeps out what left before it, ignores a refusal older than the state shown, keeps the state shown on a respawn and asks for the new one's, keeps a state that lands ahead of hello.ack after a verified respawn, keeps the newest snapshot by its number, and lets a newer claim reply or error push replace it)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 22   -- +22: the login streak (scenario LS-1..13: a day counts at the first threshold unclaimed and the opening push says so, an older record starts at 1 whatever it was paid, the next day makes 2, a refused claim still counts and that alone is pushed once, a day the server was down or up too briefly breaks nothing, a frozen day counts nothing and breaks, a witnessed missed day breaks when read while the record is left alone (admin lookup too), check-in off pauses both, a day moved back neither grows nor resets (the tick runs on it), no first threshold counts at login, a merge keeps the longer run and never adds, the uptime record keeps UPTIME_DAYS days and a run older than its floor reads broken; LS-14..19, review round 1: a tick's gap across the reset gives the day before its part, uptime needs the daily reward on at both ticks, a day from a clock set back pushes no newer day out, two one-day runs join up in a merge, a merge counts no day of its own, with no first threshold a few seconds up witness nothing; LS-20..22, review round 2: a merge that moved the record on first keeps yesterday's part out of today, a stalled gap over the reset gives yesterday nothing, a day the daily reward was off stays uncounted when it is switched on before the next tick)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 18   -- +18: login streak and day rollover (LS)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: single player has no role (scenario RL: the build entry and both manager checks say no and the ATM stays guarded without raising an error a pcall would catch; a non-player, false or nil manages nothing the same way)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 13   -- +13: deposit sources (scenario 34 SRC-1..11: no source is Discord's, a named source's own external account, the source table recorded, renamed and pushed, malformed ids and names and a missing id prefix refused, the length edges, one daily cap across sources, the source limit, hello.ack, admin.system per source, the transactions page by group, class and name; TX-10 the external account's name and generic words; RC-8 the notice names its source and formats its points)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: review of deposit sources (scenario 34 SRC-12: a ledger refusal records no source and renames none; SRC-13: a failed order naming no source is Discord's; SRC-14: the companion's name rule; SRC-15: a deposit without a source id follows Discord's name)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 36   -- +36: a weapon that fits its own parts keeps them through a trade (scenario WP-1..35, and the pending records' size bound in scenario 49 #3: nothing detached, cancel / auction / buy keep one set, decks apart in a lot and in the buyback, canonical by slots and each part's state, rebuilt with exactly the snapshot's parts and their state, preview, journal, missing part script, part state check, parts together overflowing the journal, a part off its slot, excluded / unique / blocked part types, a failed probe, the integration API, the receipt's parts on an older copy taken back and on a receipt from before, a stamped part, a part moved twice, a journal rebuild, a favourite part, a part without a slot name, a moved part fitted on another board (one board left, both left, another account's held and removed by an administrator, not without a record of the transfer), a whole return, a holder's part that does not land, a mod-data key too long, a stamped part refused in the picker; WP-8 an ordinary weapon still detaches)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 10   -- +10: the public v1.principalOf (scenario 1 PO-0: nil before the world data loads; scenario PO-1..9: facade and capability, a bound player's account, a merged login's account, the one-account policy, nil for an unbound name / SteamID mismatch / split-screen seat / non-player without raising, nothing written, the bound name after first sight, a refused return, no Steam mode)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: prior catalog retained on a short write, pending read-back, refusal after the last save
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 17   -- +17: dual roots, interrupted reads/writes and opens, compaction, two restarts and icon cache (test_storage.lua)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: damaged memo, missing LF, failed read-back, blocked restarts and live cutover
@@ -1290,6 +1275,12 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: inaccessible inbox masqu
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: pending clear denied and legacy device paths
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: return receipts across saves (scenario 42: open, pruning, reopening, failed and recovered lookup, claim, repeat, retirement, missing)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 43   -- +43: skateboard delivery, swaps, lost claims, evidence gaps and review (BD)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 19   -- +19: login-only migration, concurrent aliases, early character events and offline decisions
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: read and spend a pre-combined wallet through both logins (LN-20..21)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: inert transfer receipts, bounded inbox progress and committed retries after disable
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 12   -- +12: three mixed-version sources across four renewal states
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 6    -- +6: LN-25..30 shared access, notices, statements, adjustment retries
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: account wins, individual delivery notices, shared history
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -1527,7 +1518,7 @@ end
 -- ===== 情境一：啟動、握手、meta =====
 io.write("scenario 1: server start + hello handshake\n")
 check(EC.v1.principalOf(fakePlayer("alice")) == nil,
-    "PO-0: v1.principalOf answers nil before the world data loads (outside Steam mode the name would pass otherwise)")
+    "PO-0: v1.principalOf answers nil before the world data loads")
 do  -- the ATM protection hook asks for a terminal even when the ModData root never got bound
     local okAt, at = pcall(S.Terminal.at, 1, 1, 0)
     check(okAt and at == nil, "terminal lookup before the ModData root is bound answers nil instead of throwing")
@@ -5024,6 +5015,14 @@ check(Ex.stats().tombstones == 0 and Ex.stats().inboxFiles == 0, "an empty inbox
 -- deposit
 sentCommands = {}
 order({ orderId = "o1", username = "zed", currency = "cat", points = 200, amount = 100, rateSnapshot = 2, rateVersion = 1 })
+local pendingLogin = EC.Identity.FILE .. ".pending.json"
+files[pendingLogin] = { lines = { "pending" }, opens = 0 }
+EC.Identity.load()
+Ex.poll()
+check(bal("zed") == 0 and not Ex.order("o1") and #events("exchange.failed") == 0,
+    "a locked external deposit stays undecided until the next poll without a deposit or refund")
+files[pendingLogin] = nil
+EC.Identity.load()
 tick()
 check(bal("zed") == 100 and L.getBalance("EXTERNAL_DISCORD_cat", "cat").available == -100, "a valid order credits the player from EXTERNAL_DISCORD_cat")
 check(Ex.order("o1").status == "deposited" and Ex.order("o1").txId ~= nil, "the order is tombstoned as deposited")
@@ -5338,6 +5337,28 @@ do
     for _, e in ipairs(renamedRows.entries or {}) do if e.txId == legacy.txId then legacyFound = true end end
     check(legacy.ok and Ex.sources().discord == "Watchcord" and legacyFound,
         "SRC-15: a deposit without a source id is found under Discord's current name")
+end
+-- One blocked order must not occupy the whole poll budget indefinitely.
+do
+    modDataStore[EC.MODDATA_KEY], files, onlinePlayers = nil, {}, {}
+    nowMs = nowMs + 61000
+    fire("OnServerStarted")
+    local limit = Ex.FILES_PER_POLL
+    Ex.FILES_PER_POLL = 1
+    files[EC.Identity.FILE] = { lines = { EC.jsonEncode({ v = 1, k = "reserve", name = "held", at = nowMs }) } }
+    EC.Identity.load()
+    order({ orderId = "done", username = "done", currency = "cat", points = 20, amount = 10, rateVersion = 1, rateSnapshot = 2 })
+    Ex.poll()
+    for _, name in ipairs({ "held", "next" }) do
+        order({ orderId = name, username = name, currency = "cat", points = 20, amount = 10, rateVersion = 1, rateSnapshot = 2 })
+    end
+    Ex.poll()
+    local waiting = not Ex.order("held") and not Ex.order("next")
+    files[INBOX .. "done.json"] = nil
+    Ex.poll()
+    Ex.FILES_PER_POLL = limit
+    check(waiting and bal("held") == 0 and not Ex.order("held") and bal("next") == 10 and Ex.order("next").status == "deposited",
+        "a deferred login leaves its deposit pending without blocking the next file in a one-order poll")
 end
 SandboxVars.MinidoracatEconomy.CatRatePointsPerCoin = nil
 SandboxVars.MinidoracatEconomy.CatPerOrderMin = nil
@@ -11294,7 +11315,7 @@ io.write("scenario 51: server-wide reconciliation overview\n")
     local rec = att.recovery or {}
     check(rec.held == after.summary.held and rec.accounts == after.summary.accounts
         and rec.online == after.summary.onlineAccounts and type(att.identity) == "table"
-        and att.identity.conflicts == 0 and rec.records == nil,
+        and att.identity.review == 0 and not att.identity.unreadable and rec.records == nil,
         "admin.system carries the reconciliation counts the overview and the sidebar badge read, equal to the overview summary")
     nowMs = nowMs + 700
     fire("OnClientCommand", EC.COMMAND_MODULE, "admin.system", plain, {})
@@ -13006,22 +13027,6 @@ sb.CheckinMinPlaytimeMinutes = 3
 check(#catLogin == 1 and catLogin[1].streak == 1 and catLogin[1].streakToday == true,
     "LS-11: with no first threshold the day counts at login, before any tick")
 
-local today = R.dayKey(nowMs)
-local yesterday = R.dayKey(R.dayStartMs(nowMs) - 1000)
-md.claims["ls-alias"] = { day = yesterday, playedMs = 0, claimedCount = 0, paid = {}, milestones = 0,
-    streak = 10, streakDay = yesterday, streakBest = 10 }
-md.claims["ls-main"] = { day = today, playedMs = R.requiredOnlineMs(0), claimedCount = 0, paid = {}, milestones = 0,
-    streak = 1, streakDay = today, streakBest = 1 }
-R.mergeAccount("ls-alias", "ls-main", nowMs)
-local m1 = { streak = md.claims["ls-main"].streak, day = md.claims["ls-main"].streakDay, best = md.claims["ls-main"].streakBest }
-md.claims["ls-alias2"] = { day = today, playedMs = R.requiredOnlineMs(0), claimedCount = 0, paid = {}, milestones = 0,
-    streak = 3, streakDay = today, streakBest = 3 }
-R.mergeAccount("ls-alias2", "ls-main", nowMs)
-local m2 = md.claims["ls-main"]
-check(m1.streak == 11 and m1.day == today and m1.best == 11 and m2.streak == 11 and m2.streakBest == 11
-    and md.claims["ls-alias"] == nil and md.claims["ls-alias2"] == nil,
-    "LS-12: a merge keeps the longer run, grows it by the day the other side already counted today, and never adds the two")
-
 local oldDay = R.dayKey(nowMs)
 for _ = 1, R.UPTIME_DAYS + 2 do nextDay(); tick() end   -- a minute of uptime each day: none of them witnessed
 local nowDay = R.dayKey(nowMs)
@@ -13078,26 +13083,7 @@ nowMs = later + 1000
 R.init(md)
 check(keptN == R.UPTIME_DAYS and same and n2 == R.UPTIME_DAYS and md.upDays[ancient] == nil and md.upFloor == floorWas,
     "LS-16: a day older than every day kept, from a clock set back over a restart, pushes no newer day out")
-
-today, yesterday = R.dayKey(nowMs), R.dayKey(R.dayStartMs(nowMs) - 1000)
-md.claims["ls-tie-a"] = { day = today, playedMs = R.requiredOnlineMs(0), claimedCount = 0, paid = {}, milestones = 0,
-    streak = 1, streakDay = today, streakBest = 1 }
-md.claims["ls-tie-c"] = { day = yesterday, playedMs = R.requiredOnlineMs(0), claimedCount = 0, paid = {}, milestones = 0,
-    streak = 1, streakDay = yesterday, streakBest = 1 }
-R.mergeAccount("ls-tie-a", "ls-tie-c", nowMs)
-local tie = md.claims["ls-tie-c"]
-check(tie.streak == 2 and tie.streakDay == today and tie.streakBest == 2,
-    "LS-17: two one-day runs join up in a merge when one stopped yesterday and the other counted today")
-
 sb.CheckinMinPlaytimeMinutes = 0
-md.claims["ls-z-a"] = { day = yesterday, playedMs = 0, claimedCount = 0, paid = {}, milestones = 0,
-    streak = 2, streakDay = yesterday, streakBest = 2 }
-md.claims["ls-z-c"] = { day = yesterday, playedMs = 0, claimedCount = 0, paid = {}, milestones = 0 }
-R.mergeAccount("ls-z-a", "ls-z-c", nowMs)
-local z = md.claims["ls-z-c"]
-check(z.streak == 2 and z.streakDay == yesterday,
-    "LS-18: a merge counts no day of its own, not even with no first threshold")
-
 md.upDays["29990102"] = 30000                -- fixture: a day the server was up for 30 s
 local brief = R.streakOf({ streak = 4, streakDay = "29990101" }, "29990103")
 md.upDays["29990102"] = 61000
@@ -13106,21 +13092,6 @@ md.upDays["29990102"] = nil
 sb.CheckinMinPlaytimeMinutes = 3
 check(brief == 4 and minute == 0,
     "LS-19: with no first threshold a few seconds up witness nothing, a minute does")
-
-do
-    local p = fakePlayer("ls-v5")
-    onlinePlayers = { p }
-    nowMs = R.nextResetMs(R.nextResetMs(nowMs)) - 200000
-    fire("OnTickEvenPaused")
-    fire("OnClientCommand", EC.COMMAND_MODULE, "hello", p, {})
-    tick(); tick()                           -- 80 s before the reset
-    nowMs = nowMs + 90000                    -- 10 s past it, before the next tick
-    md.claims["ls-v5-alias"] = { day = R.dayKey(nowMs), playedMs = 0, claimedCount = 0, paid = {}, milestones = 0 }
-    R.mergeAccount("ls-v5-alias", "ls-v5", nowMs)
-    fire("OnTickEvenPaused")
-    check(md.claims["ls-v5"].playedMs == 10000,
-        "LS-20: a merge that moved the record to the new day first keeps the part before the reset out of the new day's time")
-end
 
 do
     local q = fakePlayer("ls-v3")
@@ -19238,11 +19209,7 @@ check(othersFalse and raised == 0,
 end)()
 
 ;(function()
--- Split-screen seats 2-4 take their name from the client (ConnectCoopPacket.java:72-97 refuses only
--- an empty or an already connected name; GameServer.java:2848 then names the seat with it) and
--- share the main seat's connection and SteamID: the vanilla split-screen UI can name one after an
--- offline account. Such a seat has no economy identity at all - its commands do nothing, no push
--- or lookup finds it, and its death settles nothing of the account it named.
+-- No economy operations or death settlement on secondary seats.
 io.write("scenario SP: a split-screen seat is not an economy identity\n")
 local KEY = EC.PLAYER_MODDATA_KEY
 modDataStore[EC.MODDATA_KEY] = nil
@@ -19298,263 +19265,260 @@ check(md.mailbox.byOwner["sp-ann"].entries["sp-m1"].state == "settled",
 onlinePlayers = {}
 end)()
 
-;(function()
--- Family convention "player identity": the account key stays the login name and the SteamID is
--- the factor that proves a player is that name. Bindings come only from OnNewGame (login name +
--- the connection's SteamID, CreatePlayerPacket.java:296-301), the administrator's whitelist
--- import and the administrator's confirmation of its conflicts; they live in a server file, never
--- in Global ModData. Every check below is written against what a player could do from a client.
-io.write("scenario ID: identity bound to the SteamID\n")
-local Id = EC.Identity
-local KEY = EC.PLAYER_MODDATA_KEY
-local FILE = Id.FILE
-modDataStore[EC.MODDATA_KEY] = nil
-files, sentCommands = {}, {}
-nowMs = nowMs + 61000
-steamModeActive = true
-fire("OnServerStarted")
-local md = S.modData()
-local function sid(text) return tonumber(text) + 0.0 end   -- the double the engine hands Lua
--- every player object sits on its own seat (onlineID): first sight needs one to judge the occupancy
-local nextSeat = 100
-local function steamPlayer(name, steamId)
-    local p = fakePlayer(name); p.steamId = steamId; p.onlineId = nextSeat; nextSeat = nextSeat + 1
-    return p
+function legacyRoute(alias, into)
+    local md = S.modData()
+    local id = S.newId()
+    md.identity.merged[alias] = { into = into, mergeId = id, epoch = md.meta.epoch, seq = md.meta.seq, at = nowMs }
+    EC.Identity.load()
 end
-local function fileRecs()
-    local out = {}
-    for _, line in ipairs(files[FILE] and files[FILE].lines or {}) do out[#out + 1] = EC.jsonDecode(line) end
-    return out
-end
-local function sentTo(p, command)
+function mgAudits(action, field)
     local n = 0
-    for _, s in ipairs(sentCommands) do
-        if s.player == p and (command == nil or s.command == command) then n = n + 1 end
+    for _, e in ipairs(X.auditEntries()) do
+        if e.action == action and (field == nil or e.field == field) then n = n + 1 end
     end
     return n
 end
-local function ringHas(action, target, field)
-    for _, e in ipairs(X.auditEntries()) do
-        if e.action == action and e.target == target and (field == nil or e.field == field) then return e end
-    end
-end
-local function fileAudits(action)
-    proofSettle()
-    local out = {}
-    for _, line in ipairs(files[X.auditPath(nowMs)] and files[X.auditPath(nowMs)].lines or {}) do
-        local rec = EC.jsonDecode(line)
-        if type(rec) == "table" and rec.action == action then out[#out + 1] = rec end
-    end
-    return out
-end
-local function admin(who, args)
-    nowMs = nowMs + 700
-    sentCommands = {}
-    fire("OnClientCommand", EC.COMMAND_MODULE, "admin.identity", who, args)
-    local s = lastSent("admin.identity")
-    return s and s.args or {}
+function mgWorld()
+    modDataStore[EC.MODDATA_KEY] = nil
+    files, sentCommands, onlinePlayers = {}, {}, {}
+    nowMs = nowMs + 61000
+    steamModeActive = true
+    SandboxVars.MinidoracatEconomy.AdminRoles = "admin"
+    fire("OnServerStarted")
+    return S.modData()
 end
 
-local vectorsOk = true
-for _, v in ipairs({ { "76561198000000008", "76561198000000000" }, { "76561198000000024", "76561198000000032" },
-    { "76561198012345679", "76561198012345680" }, { "76561198097932712", "76561198097932704" },
-    { "76561198097932713", "76561198097932720" } }) do
-    if Id.sidText(sid(v[1])) ~= v[2] or sid(v[1]) ~= sid(v[2]) then vectorsOk = false end
+io.write("scenario LN: independent login names, legacy decisions and restart\n")
+;(function()
+local md, Id, V = mgWorld(), S.Identity, EC.v1
+local sv = SandboxVars.MinidoracatEconomy
+local boss, viewer, other = fakePlayer("ln-host"), fakePlayer("ln-reader"), fakePlayer("ln-new")
+boss.role, viewer.role = "admin", "moderator"
+local a, b, own = fakePlayer("ln-a"), fakePlayer("ln-b"), fakePlayer("LN-a")
+a.onlineId, a.steamId, own.steamId = 5, 101, 101
+local current = "ln-a"
+a.getUsername = function() return current end
+local function cmd(p, command, args)
+    nowMs, sentCommands = nowMs + 1000, {}
+    fire("OnClientCommand", EC.COMMAND_MODULE, command, p, args)
+    local msg = lastSent(command)
+    return msg and msg.args or {}
 end
-check(vectorsOk, "a whitelist SteamID text and the engine's double land on one number, written back as that double's exact decimal (the family convention's five vectors)")
-
--- ----- before the first import -----
-local SID_ANN, SID_BOB, SID_EVE = sid("76561198000000016"), sid("76561198000000032"), sid("76561198000000048")
-fire("OnNewGame", steamPlayer("id-ann", SID_ANN), nil)
-local recs = fileRecs()
-check(#recs == 1 and recs[1].k == "bind" and recs[1].name == "id-ann" and recs[1].sid == "76561198000000016"
-    and recs[1].src == "NEWGAME",
-    "a new character binds its login name to the connection's SteamID in the server's identity file")
-local ann = steamPlayer("id-ann", SID_ANN)
-local fake = steamPlayer("id-ann", SID_EVE)            -- another Steam account wearing ann's name
-local bob = steamPlayer("id-bob", SID_BOB)             -- has not made a character since the update: unbound
--- (first-sight binding replaced "an unbound name is taken at its word": bob's first sighting binds
--- the name to his SteamID - LOGIN - instead of trusting it on every command)
-check(Id.principal(ann) == "id-ann" and Id.principal(fake) == nil and Id.principal(bob) == "id-bob"
-    and fileRecs()[2].src == "LOGIN" and fileRecs()[2].name == "id-bob",
-    "before the first import a bound name needs its own SteamID, while an unbound name is bound on first sight")
-local seat = steamPlayer("id-ann", SID_ANN); seat.playerNum = 1
-steamModeActive = false
-local noSteam = Id.principal(fake)
-steamModeActive = true
-check(Id.principal(seat) == nil and Id.principal(steamPlayer("", SID_ANN)) == nil and noSteam == "id-ann",
-    "a split-screen seat and an empty name are nobody, and a server without Steam has no factor to check")
-fire("OnNewGame", steamPlayer("id-ann", SID_EVE), nil)
-local afterWrong = { Id.principal(ann), Id.principal(fake) }
-fire("OnNewGame", steamPlayer("id-ann", SID_ANN), nil)
-check(#fileRecs() == 2 and afterWrong[1] == "id-ann" and afterWrong[2] == nil
-    and Id.principal(ann) == "id-ann" and Id.principal(fake) == nil
-    and ringHas("BIND_CONFLICT", "id-ann", "SID_MISMATCH") ~= nil,
-    "a new character with another SteamID never moves a binding: it is audited as a conflict and the name stays with its owner")
-steamModeActive = false
-fire("OnNewGame", steamPlayer("id-nos", SID_EVE), nil)
-steamModeActive = true
-check(#fileRecs() == 2, "without Steam mode a new character binds nothing: there is no SteamID to trust")
-local bindRing = ringHas("BIND", "id-ann", "NEWGAME")
-local bindFile = fileAudits("BIND")[1]
-check(bindRing ~= nil and bindRing.steamId == nil and bindFile ~= nil and bindFile.steamId == "76561198000000016",
-    "the SteamID of a binding reaches the audit file only, never the audit ring every client can read")
-
--- ----- someone wearing a bound name -----
-L.credit("id-ann", "survivor", 100, "SYSTEM_MINT", { requestId = "id-fund", reasonCode = "t" })
-onlinePlayers = { fake, bob }
-sentCommands = {}
-nowMs = nowMs + 1000
-fire("OnClientCommand", EC.COMMAND_MODULE, "hello", fake, {})
-fire("OnClientCommand", EC.COMMAND_MODULE, "wallet.state", fake, { requestId = "id-w1" })
-L.credit("id-ann", "survivor", 5, "SYSTEM_MINT", { requestId = "id-push", reasonCode = "t" })
-check(sentTo(fake, "hello.ack") == 0 and sentTo(fake, "wallet.state") == 0 and sentTo(fake, "wallet.changed") == 0
-    and sentTo(fake, "identity.unverified") == 1 and S.onlinePlayer("id-ann") == nil,
-    "a name worn with the wrong SteamID gets neither the account's replies nor its pushes, only one notice saying why")
-nowMs = nowMs + 30000
-fire("OnClientCommand", EC.COMMAND_MODULE, "wallet.state", fake, { requestId = "id-w2" })
-local within = sentTo(fake, "identity.unverified")
-nowMs = nowMs + 31000
-fire("OnClientCommand", EC.COMMAND_MODULE, "wallet.state", fake, { requestId = "id-w3" })
-check(within == 1 and sentTo(fake, "identity.unverified") == 2,
-    "the notice is repeated at most once a minute, never once per command")
-fire("OnTickEvenPaused")
-local unv = ringHas("IDENTITY_UNVERIFIED", "id-ann", "commands")
-check(unv ~= nil and unv.after == 4, "the minute's four refused commands (a hello and three reads) become one IDENTITY_UNVERIFIED audit line for that name")
-md.mailbox.byOwner["id-ann"] = { entries = { ["id-m1"] = { id = "id-m1", state = "claimed", at = nowMs, claimedAt = nowMs } }, unclaimed = 0 }
-fake.dead = true
-fire("OnCharacterDeath", fake)
-check(md.mailbox.byOwner["id-ann"].entries["id-m1"].state == "claimed",
-    "the death of someone wearing the name settles none of the account's mail")
-
--- ----- the whitelist import -----
-SandboxVars.MinidoracatEconomy.AdminRoles = "admin"
-local boss = steamPlayer("id-boss", sid("76561198000000080")); boss.role = "admin"
-onlinePlayers = { boss, bob }
-fire("OnNewGame", steamPlayer("id-fay", sid("76561198000000096")), nil)   -- fay's old Steam account
-L.credit("id-gone", "survivor", 7, "SYSTEM_MINT", { requestId = "id-gone", reasonCode = "t" })   -- a deleted account
-md.claims["id-seat"] = {}                                                                      -- a split-screen name of old
-local ROWS = {
-    { u = "id-boss", s = "76561198000000080" },
-    { u = "id-ann", s = "76561198000000016" },          -- same
-    { u = "id-bob", s = "76561198000000032" },          -- new
-    { u = "id-cat", s = "" },                           -- never logged in with Steam
-    { u = "id-dan", s = "76561198000000066" },          -- 66 and 67 round to the same double
-    { u = "id-dee", s = "76561198000000067" },
-    { u = "id-fay", s = "76561198000000112" },          -- fay's account moved to another Steam account
-    { u = "SYSTEM_X", s = "" },
-}
-Id.principal(boss)     -- the administrator's own first sighting binds id-boss (LOGIN) before the import
-local linesBefore = #fileRecs()
-local bad = admin(boss, { action = "import", requestId = "i0", rows = { { u = "id-x", s = "7.6561198E16" } } })
-local dup = admin(boss, { action = "import", requestId = "i1", rows = { { u = "id-x", s = "" }, { u = "id-x", s = "" } } })
-local user = admin(bob, { action = "import", requestId = "i2", rows = ROWS })
-check(bad.ok == false and bad.error == "invalid_steamid" and bad.name == "id-x" and dup.error == "invalid_args"
-    and user.error == "forbidden" and #fileRecs() == linesBefore and bad.status.imported == false,
-    "a SteamID text parseDouble would accept, a repeated name or a caller without the write role imports nothing at all")
-steamModeActive = false
-local noSteamImport = admin(boss, { action = "import", requestId = "i3", rows = ROWS })
-steamModeActive = true
-check(noSteamImport.error == "not_steam" and #fileRecs() == linesBefore,
-    "a server without Steam has nothing to import")
-local imp = admin(boss, { action = "import", requestId = "i4", rows = ROWS })
-local last = imp.last or {}
-local reserved = table.concat(last.reserved or {}, ",")
-local collisions = table.concat(last.collisions or {}, ",")
--- (first sight bound id-boss and id-bob before the import: they are upgraded now, not new)
-check(imp.ok == true and last.rows == 8 and last.bound == 2 and last.same == 0 and last.upgraded == 3 and last.ignored == 1
-    and table.concat(last.missing or {}, ",") == "id-cat" and reserved == "id-gone,id-seat"
-    and collisions == "id-dan,id-dee" and last.conflicts == 1 and imp.status.conflicts[1].name == "id-fay"
-    and imp.status.conflicts[1].reason == "SID_MISMATCH" and imp.status.conflicts[1].whitelist == "76561198000000112",
-    "the import reports new, upgraded (a NEWGAME or first-sight double the whitelist text rounds to), no-SteamID, reserved, conflicting and colliding names - and system accounts are left out")
-recs = fileRecs()
-check(recs[linesBefore + 1].k == "import" and recs[linesBefore + 1].by == "id-boss"
-    and imp.status.imported == true and imp.perms.write == true,
-    "the import marker is written before the bindings it brings, so a cut-short write keeps the strict mode")
-local fay = steamPlayer("id-fay", sid("76561198000000112"))
-local fayOld = steamPlayer("id-fay", sid("76561198000000096"))
-check(Id.principal(bob) == "id-bob" and Id.principal(steamPlayer("id-zed", SID_EVE)) == nil
-    and Id.principal(steamPlayer("id-cat", SID_EVE)) == nil and Id.principal(steamPlayer("id-gone", SID_EVE)) == nil
-    and Id.principal(steamPlayer("id-gone", nil)) == nil and Id.principal(fay) == nil and Id.principal(fayOld) == "id-fay",
-    "after the first import an unbound or reserved name is nobody (even for a SteamID that reads as nil), and a conflict leaves the old binding in force until it is confirmed")
-check(Id.principal(steamPlayer("id-dee", sid("76561198000000066"))) == "id-dee",
-    "two Steam accounts that round to one number cannot be told apart: they are bound and listed, not guessed")
-check(ringHas("IDENTITY_IMPORT", "whitelist") ~= nil and ringHas("BIND_RESERVED", "id-gone", "IMPORT") ~= nil
-    and ringHas("BIND_CONFLICT", "id-fay", "SID_MISMATCH") ~= nil and ringHas("BIND_CONFLICT", "id-dan", "COLLISION") ~= nil,
-    "the import, each reservation, each conflict and each collision are audited")
-
--- ----- confirming a conflict -----
-onlinePlayers = { boss, fay }
-local noReason = admin(boss, { action = "rebind", requestId = "r0", names = { "id-fay" } })
-local rb = admin(boss, { action = "rebind", requestId = "r1", names = { "id-fay", "id-nobody" }, reason = "moved to a new Steam account" })
-local moved = ringHas("BIND_MOVE", "id-fay", "REBIND")
-check(noReason.ok == false and noReason.error == "reason_too_short" and rb.ok == true and rb.rebound == 1
-    and table.concat(rb.stale, ",") == "id-nobody" and moved ~= nil and moved.reason == "moved to a new Steam account"
-    and moved.steamId == nil,
-    "a confirmation needs a reason, moves only the listed conflicts and is audited without the SteamID in the ring")
-check(Id.principal(fay) == "id-fay" and Id.principal(fayOld) == nil and sentTo(fay, "identity.verified") == 1
-    and fileRecs()[#fileRecs()].src == "REBIND",
-    "the name now follows the whitelist's SteamID, and the player it now verifies is told to say hello again")
-
--- ----- an administrator whose own name is not verified -----
-local lost = steamPlayer("id-lost", sid("76561198000000128")); lost.role = "admin"
-onlinePlayers = { lost }
-local st = admin(lost, { action = "status", requestId = "s1" })
-sentCommands = {}
-nowMs = nowMs + 700
--- (admin.system is exempt as well since the one-account policy: server-wide figures, read role;
--- admin.lookup reads one account and stays behind the identity gate)
-fire("OnClientCommand", EC.COMMAND_MODULE, "admin.lookup", lost, { username = "id-bob" })
-check(st.ok == true and st.perms.write == true and lastSent("admin.lookup") == nil and sentTo(lost, "identity.unverified") == 1,
-    "an administrator without a verified name still reaches the identity pages by role, and nothing else")
-local fix = admin(lost, { action = "import", requestId = "i5", rows = { { u = "id-lost", s = "76561198000000128" } } })
-check(fix.ok == true and Id.principal(lost) == "id-lost" and ringHas("IDENTITY_IMPORT", "whitelist").admin == "?id-lost"
-    and sentTo(lost, "identity.verified") == 1,
-    "that administrator can import the whitelist to repair their own name, audited under the name they claimed")
-
--- ----- the tracked life of a name moved away -----
-local hal = steamPlayer("id-hal", sid("76561198000000144")); hal.hours = 10
-fire("OnNewGame", steamPlayer("id-hal", sid("76561198000000144")), nil)
-onlinePlayers = { hal }
-nowMs = nowMs + 60000; fire("OnTickEvenPaused")
-hal.hours = 12
-nowMs = nowMs + 60000; fire("OnTickEvenPaused")
-local halBefore = S.Seasons.progress("id-hal").bestHours
-onlinePlayers = { boss }
-admin(boss, { action = "import", requestId = "i6", rows = { { u = "id-hal", s = "76561198000000160" } } })
-admin(boss, { action = "rebind", requestId = "r2", names = { "id-hal" }, reason = "moved" })
-hal.hours, hal.dead = 20, true
-fire("OnCharacterDeath", hal)
-check(halBefore == 2 and S.Seasons.progress("id-hal").bestHours == 2,
-    "a tracked character whose name was moved to another SteamID closes no life with its death")
-
--- ----- a restart replays the file; memory-only state does not survive -----
-nowMs = nowMs + 1000
-fire("OnServerStarted")
-local again = admin(boss, { action = "rebind", requestId = "r3", names = { "id-fay" }, reason = "again" })
-check(Id.principal(bob) == "id-bob" and Id.principal(fay) == "id-fay" and Id.principal(fayOld) == nil
-    and Id.principal(steamPlayer("id-gone", SID_EVE)) == nil and Id.principal(steamPlayer("id-zed", SID_EVE)) == nil
-    and again.error == "import_first",
-    "after a restart every binding, reservation and the strict mode come back from the file; unconfirmed conflicts need a new import")
-local savedReader = getFileReader
-getFileReader = function(path, create) if path == FILE then return nil end return savedReader(path, create) end
-nowMs = nowMs + 1000
-fire("OnServerStarted")
-local broken = admin(boss, { action = "import", requestId = "i7", rows = ROWS })
-local brokenBob = Id.principal(bob)
-getFileReader = savedReader
-nowMs = nowMs + 1000
-fire("OnServerStarted")
-check(brokenBob == nil and broken.error == "unreadable" and broken.status.unreadable == true and Id.principal(bob) == "id-bob",
-    "an identity file that exists but cannot be read verifies nobody and imports nothing, instead of trusting every name")
-SandboxVars.MinidoracatEconomy.AdminRoles = "admin;gm"
-steamModeActive = false
+local function admin(p, args)
+    args.requestId = "login-" .. tostring(nowMs)
+    return cmd(p, "admin.identity", args)
+end
+onlinePlayers = { a, b, own }
+check(V.API_MAJOR == 1 and V.CAPABILITIES.principalOf and V.CAPABILITIES.loginNameOnly and V.CAPABILITIES.post
+    and V.principalOf(a) == "ln-a" and V.principalOf(own) == "LN-a", "LN-1: exact names are independent, including case")
+current = "ln-b"
+local changed = V.principalOf(a)
+current = "ln-a"
+check(changed == nil and S.login(a) == nil, "LN-2: a renamed object stays refused after changing back")
+a = fakePlayer("ln-a")
+a.onlineId, a.steamId = 5, 202
+local cow, extra = fakePlayer("ln-cow"), fakePlayer("ln-extra")
+cow.__class, extra.playerNum = "IsoAnimal", 2
+local real, early = fakePlayer("Bob"), fakePlayer("Bob")
+real.onlineId, early.onlineId = 1, 1
+local blank, wide = fakePlayer("   "), fakePlayer("\227\128\128")
+onlinePlayers = { real, a, b, own, cow, extra, blank, wide }
+fire("OnNewGame", early, nil)
+local refusedEarly = V.principalOf(early) == nil and V.principalOf(real) == "Bob"
+onlinePlayers[1] = early
+nowMs = nowMs + 4000
+R.observe(early, nowMs)
+check(refusedEarly and V.principalOf(early) == "Bob" and R.state("Bob", nowMs).playedMs == 0,
+    "LN-19: the real login is eligible; a temporary twin with the same name and online ID earns nothing before joining")
+check(V.principalOf(a) == "ln-a" and not V.principalOf(extra) and not V.principalOf(cow) and not V.principalOf({})
+    and not V.principalOf(blank) and not V.principalOf(wide),
+    "LN-3: a new main player is evaluated afresh; no animals, extra seats, blanks or non-players")
+legacyRoute("ln-a", "ln-main")
+legacyRoute("ln-b", "ln-main")
+legacyRoute("ln-chain", "ln-a")
+md.identity.merged["ln-bad"] = { into = "ln-main" }
+md.identity.merged["ln-loop"] = { into = "ln-loop" }
+local function row(k, name, sid) return EC.jsonEncode({ v = 1, k = k, name = name, sid = sid, at = nowMs }) end
+legacyRoute("ln-dep", "ln-broken")
+local history = { row("reserve", "ln-hold"), row("bind", "ln-hold", "123"), row("reserve", "ln-hold"),
+    row("reserve", "LN-a"), row("bind", "LN-a", "321"), row("primary", "ln-main", "321"), row("bind", "ln-broken", "") }
+for _, name in ipairs({ "ln-main", "ln-hold" }) do
+    local ticket = "old-" .. name
+    history[#history + 1] = EC.jsonEncode({ v = 1, k = "transfer", ticket = ticket })
+    history[#history + 1] = EC.jsonEncode({ v = 1, k = "bind", name = name, src = "TRANSFER", ticket = ticket,
+        at = nowMs, sid = "321", old = "123", exact = true })
+end
+for i = 1, 53 do history[#history + 1] = row("reserve", "offline-" .. i) end
+files[Id.FILE] = { lines = history, opens = 0 }
+Id.load()
+local held = fakePlayer("ln-hold")
+check(Id.account("ln-main") == "ln-main" and Id.account("ln-a") == "ln-main" and not Id.account("ln-hold"),
+    "LN-22: historical change receipts neither close a shared wallet nor release a reserved login")
+check(not Id.account("ln-chain") and not Id.account("ln-bad") and not Id.account("ln-loop") and not Id.account("ln-broken")
+    and not S.login(held) and V.principalOf(own) == "LN-a" and V.principalOf(b) == "ln-main",
+    "LN-4: quarantine incomplete, chained and malformed records; use last valid reservations only")
+onlinePlayers = { boss, viewer, other, a, b, own, held }
+local denied = admin(other, { action = "status" })
+local page = admin(viewer, { action = "status", query = "offline-", page = 2 })
+check(denied.error == "forbidden" and not denied.items and not denied.status and page.ok and page.total == 53
+    and #page.items == 3 and page.items[1].state == "reserved" and not page.perms.write,
+    "LN-5: read permissions, search before paging and no disclosure to a refused role")
+local dependent = admin(viewer, { action = "status", query = "ln-dep" })
+local deniedChange = admin(boss, { action = "disable", name = "ln-dep", account = "ln-broken", confirm = "ln-dep", reason = "test" })
+check(not Id.route("ln-dep") and not Id.account("ln-dep") and dependent.items[1].state == "review"
+    and not deniedChange.ok and #S.groupOf("ln-broken") == 1 and S.accountOf("ln-dep") == "ln-dep",
+    "LN-25: an inconsistent destination quarantines its aliases and cannot accept changes")
+local disable = { action = "disable", name = "ln-a", confirm = "ln-a", account = "ln-main", reason = "confirmed" }
+local no = admin(viewer, disable)
+check(no.error == "forbidden" and not no.status and not no.items and V.principalOf(a) == "ln-main",
+    "LN-6: read permission cannot change sharing")
+local release = { action = "release", name = "ln-hold", reason = "confirmed" }
+local wrong = admin(boss, release)
+release.confirm, release.reason = release.name, " "
+local blank = admin(boss, release)
+check(not wrong.ok and not blank.ok and not S.login(held), "LN-7: exact confirmation and a reason are both required")
+local old = { sv.CheckinAmount, sv.CheckinMinPlaytimeMinutes, sv.CheckinDailyLimit, sv.CheckinIntervalMinutes }
+sv.CheckinAmount, sv.CheckinMinPlaytimeMinutes, sv.CheckinDailyLimit, sv.CheckinIntervalMinutes = 10, 0, 1, 0
+R.observe(a, nowMs); R.observe(b, nowMs)
+nowMs = nowMs + 60000
+R.observe(b, nowMs); R.observe(a, nowMs)
+check(R.state("ln-main", nowMs).playedMs == 60000, "LN-8: simultaneous aliases accrue one connected minute")
+local first, second = checkinArgs("ln-main", nowMs, "ln-c1"), checkinArgs("ln-main", nowMs, "ln-c2")
+local accepted = cmd(a, "rewards.checkin", first)
+local raced = cmd(b, "rewards.checkin", second)
+local independent = cmd(own, "rewards.checkin", checkinArgs("LN-a", nowMs, "ln-c3"))
+local function balance(u) return L.getBalance(u, "survivor").available end
+check(accepted.ok and not raced.ok and independent.ok and balance("ln-main") == 10 and balance("LN-a") == 10
+    and md.claims["ln-main"].claimedCount == 1 and not md.wallets["ln-a"],
+    "LN-9: two outstanding claims share one allowance; independent logins keep their own")
+local src = V.registerSource({ modId = "LoginTest", currencies = { "survivor" }, reasonCodes = { "quest" } })
+cmd(boss, "admin.sources", { action = "set", modId = "LoginTest", dailyMintCap = 100, reason = "rewards" })
+local function pay(u, id) return src.credit(u, "survivor", 5, { requestId = id, reasonCode = "quest" }) end
+check(pay("ln-hold", "ln-hold-credit").error == "not_ready" and pay("ln-bad", "ln-pending").error == "not_ready"
+    and not md.wallets["ln-bad"], "LN-10: unresolved and reserved awards stay pending without a wallet")
+release.reason = "confirmed"
+local released = admin(boss, release)
+check(released.ok and S.login(held) == "ln-hold" and lastSent("identity.verified") and mgAudits("NAME_RELEASE", "identity") == 1,
+    "LN-11: the confirmed release is audited and reopens the original login")
+local off = admin(boss, disable)
+check(off.ok and not V.principalOf(a) and V.principalOf(b) == "ln-main" and S.accountOf("ln-a") == "ln-main"
+    and mgAudits("ALIAS_DISABLE", "identity") == 1 and lastSent("identity.unverified"),
+    "LN-12: disable revokes one login immediately, keeping settlement attribution and a private audit")
+check(not admin(boss, disable).ok and pay("ln-a", "ln-disabled").error == "not_ready" and balance("ln-main") == 10
+    and not md.wallets["ln-a"], "LN-13: stale actions never reopen a wallet or redirect payments")
+local enabled = sv.TransferEnabled
+sv.TransferEnabled = true
+md.config.currencies.survivor = md.config.currencies.survivor or {}
+md.config.currencies.survivor.directTransfer = true
+local transfer = cmd(own, "wallet.transfer", { to = "ln-a", currency = "survivor", amount = 5, fee = 1, requestId = "ln-transfer" })
+check(not transfer.ok and balance("ln-main") == 10 and balance("LN-a") == 10, "LN-14: a disabled destination never silently redirects")
+sv.TransferEnabled = enabled
 onlinePlayers = {}
+local pending = Id.FILE .. ".pending.json"
+files[pending] = { lines = { "pending" }, opens = 0 }
+Id.load()
+check(pay("ln-hold", "ln-hold-credit").error == "not_ready" and not Id.account("LN-a"),
+    "LN-15: an unreadable journal cannot open earlier assets or decline a pending payment")
+files[pending] = nil
+Id.load()
+local paid = pay("ln-hold", "ln-hold-credit")
+local duplicate = pay("ln-hold", "ln-hold-credit")
+check(paid.ok and duplicate.ok and balance("ln-hold") == 5, "LN-16: retrying the same offline credit pays exactly once")
+proofSettle()
+nowMs = nowMs + 61000
+fire("OnServerStarted")
+check(not Id.account("ln-a") and Id.account("ln-b") == "ln-main" and Id.account("ln-hold") == "ln-hold"
+    and balance("ln-main") == 10 and R.state("ln-main", nowMs).claimedCount == 1 and not S.modData().wallets["ln-a"],
+    "LN-17: upgrade and restart preserve the decision, original assets and reward counter")
+local original = files[Id.FILE]
+files[Id.FILE] = nil
+Id.load()
+check(Id.status().unreadable and not Id.account("ln-main"), "LN-18: a missing previously installed journal never looks empty")
+files[Id.FILE] = original
+Id.load()
+-- Already combined in an older world: one saved balance and the matching mint liability.
+local saved = mgWorld()
+local owner, alias = fakePlayer("ln-owner"), fakePlayer("ln-legacy")
+local combined = 700 + 300
+saved.wallets["ln-owner"] = { survivor = { available = combined, reserved = 0, rev = 2 } }
+saved.wallets.SYSTEM_MINT = { survivor = { available = -combined, reserved = 0, rev = 2 } }
+legacyRoute("ln-legacy", "ln-owner")
+onlinePlayers = { owner, alias }
+local function wallet(p) return cmd(p, "wallet.state", {}).balances.survivor.available end
+check(wallet(owner) == 1000 and wallet(alias) == 1000 and not saved.wallets["ln-legacy"] and L.conservation("survivor") == 0,
+    "LN-20: previously combined 700 + 300 is a single saved wallet of 1000 for both logins")
+local charge = { requestId = "ln-spend", reasonCode = "quest" }
+local paidOnce = src.debit("ln-legacy", "survivor", 100, charge)
+local retry = src.debit("ln-legacy", "survivor", 100, charge)
+check(paidOnce.ok and retry.duplicate and retry.txId == paidOnce.txId and wallet(owner) == 900 and wallet(alias) == 900
+    and not saved.wallets["ln-legacy"] and #L.receipts("ln-owner") == 1 and L.conservation("survivor") == 0,
+    "LN-21: spending 100 through the alias leaves the same 900 for both logins, one receipt even on retry")
+onlinePlayers[3] = boss
+local transferOn, days = sv.TransferEnabled, sv.TransferMinAccountDays
+sv.TransferEnabled, sv.TransferMinAccountDays = true, 0
+saved.config.currencies.survivor = { directTransfer = true }
+assert(L.credit("ln-sender", "survivor", 100, "SYSTEM_MINT", { requestId = "ln-fund", reasonCode = "test" }).ok)
+local req = { from = "ln-sender", to = "ln-legacy", currency = "survivor", amount = 10, key = "ln-committed", reasonCode = "test" }
+sentCommands = {}
+local sent = EC.Transfer.execute(req)
+assert(sent.ok)
+local function pair(command)
+    local first, second, n
+    for _, r in ipairs(sentCommands) do
+        if r.command == command then
+            n = (n or 0) + 1
+            if r.player == owner then first = r.args end
+            if r.player == alias then second = r.args end
+        end
+    end
+    if first and second and n == 2 then return first, second end
+end
+local notice, twin = pair("wallet.transferReceived")
+local changed, copy = pair("wallet.changed")
+check(notice and twin.txId == sent.txId and changed and copy.balances.survivor.available == 910,
+    "LN-26: one transfer, both shared wallet members notified once, unrelated admin excluded")
+local W = S.Wallet
+sentCommands = {}
+W.requestHistory(owner, "recent", "first")
+W.requestHistory(alias, "recent", "second")
+for _ = 1, 5 do X.flush(100); W.onTick() end
+local one, two = pair("wallet.history")
+check(one and not one.error and not two.error and one.requestId == "first" and two.requestId == "second"
+    and one.total > 0 and two.total == one.total, "LN-27: concurrent statement readers do not contend across logins")
+cmd(boss, "admin.receipts", { username = "ln-legacy" })
+for _ = 1, 5 do X.flush(100); W.onTick() end
+local records = lastSent("admin.receipts")
+check(records and records.args.username == "ln-legacy" and records.args.total > 0,
+    "LN-28: looking up an alias returns the shared account statement under the requested name")
+local frozen = cmd(boss, "admin.freeze", { username = "ln-owner", frozen = true, reason = "test" })
+local state, otherState = pair("wallet.changed")
+check(frozen.ok and state and otherState.frozen and pair("rewards.state"),
+    "LN-29: both logins get the freeze and claim state immediately")
+assert(cmd(boss, "admin.freeze", { username = "ln-owner", frozen = false, reason = "test" }).ok)
+assert(admin(boss, { action = "disable", name = "ln-legacy", account = "ln-owner", confirm = "ln-legacy", reason = "test" }).ok)
+local again = EC.Transfer.execute(req)
+req.key = "ln-new"
+check(again.duplicate and again.txId == sent.txId and EC.Transfer.execute(req).error == "not_ready" and wallet(owner) == 910,
+    "LN-23: after the recipient alias is disabled the prior transfer stays final but new transfers do not redirect")
+local oldDebit = src.debit("ln-legacy", "survivor", 100, charge)
+check(oldDebit.duplicate and oldDebit.txId == paidOnce.txId and not Id.account("ln-legacy") and wallet(owner) == 910
+    and not saved.wallets["ln-legacy"] and L.conservation("survivor") == 0,
+    "LN-24: a paid integration request can be reconciled after revoking access without another charge")
+legacyRoute("ln-extra", "ln-owner")
+local adjust = { username = "ln-extra", currency = "survivor", delta = 5, requestId = "ln-adjust", reason = "test",
+    expectedRev = L.getBalance("ln-owner", "survivor").rev }
+local granted = cmd(boss, "admin.adjust", adjust)
+assert(admin(boss, { action = "disable", name = "ln-extra", account = "ln-owner", confirm = "ln-extra", reason = "test" }).ok)
+local resent = cmd(boss, "admin.adjust", adjust)
+adjust.requestId = "ln-new-adjust"
+check(granted.ok and resent.duplicate and granted.txId == resent.txId and cmd(boss, "admin.adjust", adjust).error == "not_ready"
+    and wallet(owner) == 915 and L.conservation("survivor") == 0, "LN-30: revoked adjustment target keeps only the prior receipt")
+sv.TransferEnabled, sv.TransferMinAccountDays = transferOn, days
+onlinePlayers = {}
+sv.CheckinAmount, sv.CheckinMinPlaytimeMinutes, sv.CheckinDailyLimit, sv.CheckinIntervalMinutes = old[1], old[2], old[3], old[4]
+steamModeActive = false
 end)()
 
--- ===== 情境 MA：兩個登入名共用一個帳號（身分 v2 第 2a 步；合併標記手動寫入 ModData）=====
--- 2a 只拆名字：S.login = 存檔（登入名）、S.principal = 帳號。這裡直接寫 md.identity.merged，
--- 驗證每個「以存檔為範圍」與「以帳號為範圍」的分界都守住。
 io.write("scenario MA: two login names sharing one account\n")
 ;(function()
 local M, Mk, Se, V = S.Mailbox, S.Market, S.Seasons, EC.v1
@@ -19566,7 +19530,7 @@ nowMs = nowMs + 61000
 fire("OnServerStarted")
 local md = S.modData()
 local initOk = type(md.identity) == "table" and type(md.identity.merged) == "table"
-md.identity.merged["ma-alt"] = { into = "ma-main" }
+legacyRoute("ma-alt", "ma-main")
 local main, alt, seat = fakePlayer("ma-main"), fakePlayer("ma-alt"), fakePlayer("ma-seat")
 main.role, main.hours, alt.hours, seat.playerNum = "admin", 100, 5, 1
 onlinePlayers = { alt, main, seat }
@@ -19589,15 +19553,15 @@ check(ack.account == "ma-main" and ack.login == "ma-alt", "hello.ack tells the c
 local visits = {}
 S.forEachOnline(function(p, account) visits[#visits + 1] = account end)
 check(S.onlinePlayer("ma-main") == alt and S.onlinePlayer("ma-alt") == nil and S.onlineLogin("ma-alt") == alt
-    and S.onlineLogin("ma-main") == main and S.onlineLogin("ma-seat") == nil and S.onlineNames()["ma-seat"] == true
+    and S.onlineLogin("ma-main") == main and S.onlineLogin("ma-seat") == nil
     and #visits == 2 and visits[1] == "ma-main" and visits[2] == "ma-main",
-    "onlinePlayer finds any seat of the account, onlineLogin only that very login, onlineNames every raw seat")
+    "onlinePlayer finds any seat of the account, onlineLogin only that very login")
 -- ledger: an alias is never a wallet of its own
 local credited = L.credit("ma-alt", "survivor", 100, "SYSTEM_MINT", { requestId = "ma-c1", reasonCode = "t" })
 check(credited.ok and md.wallets["ma-alt"] == nil and L.getBalance("ma-main", "survivor").available == 100
     and L.getBalance("ma-alt", "survivor").available == 100 and #L.receipts("ma-alt") == 1,
     "a credit to a merged name lands on the account, and the name reads the account's balance and receipts")
--- merge=true is server code only: the integration API rebuilds the tx and cannot carry it
+-- A historical transaction kind never bypasses the current currency settings.
 local src = V.registerSource({ modId = "MaMod", currencies = { "survivor" }, reasonCodes = { "ma" } })
 md.config.currencies.survivor = md.config.currencies.survivor or {}
 md.config.currencies.survivor.enabled = false
@@ -19606,16 +19570,16 @@ local legs = function() return { { account = "ma-main", currency = "survivor", a
 local viaApi = src.post({ requestId = "ma-m1", reasonCode = "ma", merge = true, postings = legs() })
 local direct = L.post({ kind = "account_merge", requestId = "ma-m2", reasonCode = "account_merge", merge = true, postings = legs() })
 md.config.currencies.survivor.enabled = nil
-check(viaApi.ok == false and viaApi.error == "currency_disabled" and direct.ok == true
-    and L.getBalance("ma-other", "survivor").available == 5,
-    "merge=true exempts a server posting from a disabled currency, and an integration post cannot smuggle it in")
+check(viaApi.error == "currency_disabled" and direct.error == "currency_disabled"
+    and L.getBalance("ma-other", "survivor").available == 0,
+    "historical posting flags grant no exception for a disabled currency")
 -- transfers and admin pages compare accounts
 SV.TransferEnabled = true
 md.config.currencies.survivor.directTransfer = true
 local self = cmd(main, "wallet.transfer", { to = "ma-alt", currency = "survivor", amount = 10, fee = 1, requestId = "ma-t1" })
 SV.TransferEnabled = nil
 md.config.currencies.survivor.directTransfer = nil
-check(self.ok == false and self.error == "self_transfer" and L.getBalance("ma-main", "survivor").available == 95,
+check(self.ok == false and self.error == "self_transfer" and L.getBalance("ma-main", "survivor").available == 100,
     "a transfer to another login name of your own account is a self transfer")
 local look = cmd(main, "admin.lookup", { username = "ma-alt" })
 local members = {}
@@ -19654,7 +19618,7 @@ local carriedAlt = newAlt.modData[KEY] and newAlt.modData[KEY].pendingOuts or {}
 check(letter.state == "settled" and carriedMain["ma-op"] == nil and carriedAlt["ma-op"] ~= nil,
     "the claiming login's own death settles it, and its pending records go to that login's next character only")
 -- a stamp names the owner it was written with: the letter is found in any box of the group, once
-md.identity.merged["ma-third"] = { into = "ma-main" }
+legacyRoute("ma-third", "ma-main")
 local stray = { id = "ma-x", owner = "ma-alt", state = "claimed" }
 md.mailbox.byOwner["ma-alt"] = { entries = { ["ma-x"] = stray }, unclaimed = 0 }
 local found = M.entryOf("ma-main", "ma-x") == stray and M.entryOf("ma-alt", "ma-x") == stray
@@ -19662,6 +19626,7 @@ md.mailbox.byOwner["ma-third"] = { entries = { ["ma-x"] = { id = "ma-x", owner =
 check(found and M.entryOf("ma-main", "ma-x") == nil,
     "a letter left under a merged name is found through the group, and two names holding the id answer nothing")
 md.mailbox.byOwner["ma-alt"], md.mailbox.byOwner["ma-third"], md.identity.merged["ma-third"] = nil, nil, nil
+EC.Identity.load()
 -- restore rebuilds for the account, whichever login's save held the record
 local R = S.Recovery
 local function proven(kind)
@@ -19685,1075 +19650,48 @@ onlinePlayers = { veteran }
 local life = Se.observe(veteran, nowMs)
 check(life == 10 and c.survivalBase["ma-main"] == 10 and c.survivalBase["0"] == nil,
     "the legacy seat key moves to the owner's login once, without restarting the life it measured")
-onlinePlayers = {}
-end)()
 
--- ===== 情境 MG：companion 白名單匯出、SteamID 群組與帳號合併（身分 v2 第 2b／2c 步）=====
--- 匯出檔每一種拒收都「完全沒套用」；精確升級、EXACT_MISMATCH、保留門檻；群組只收精確綁定、
--- 碰撞不成群、canon 只決定一次；合併在一次呼叫內搬錢（逐幣守恆）、簽到、上限計數與乾淨信件，
--- 每一種擋點各一例並自然解除；回滾後別名先恢復獨立、再自動合併一次，仍守恆。
-io.write("scenario MG: companion export, SteamID groups and the account merge\n")
--- exact multiples of 16 in the SteamID64 range: every one is its own double
-function mgT(k) return string.format("7656119820%07d", k * 16) end
--- the same double written as another exact text (last digit + 1 rounds back down)
-function mgTwin(text) return string.sub(text, 1, 16) .. tostring(tonumber(string.sub(text, 17)) + 1) end
-function mgSid(text) return tonumber(text) + 0.0 end
-function mgPlayer(name, text)
-    local p = fakePlayer(name)
-    p.steamId = text and mgSid(text) or nil
-    return p
-end
-mgGen = 1790000000000
--- rows = { { id, u, s }, ... }; opts: gen, serverName, count, trailerCount, noTrailer, extra (lines)
-function mgExport(rows, opts)
-    opts = opts or {}
-    if not opts.gen then mgGen = mgGen + 1 end
-    local lines = { EC.jsonEncode({ type = "whitelist", v = 1, serverName = opts.serverName or "servertest",
-        generatedAt = opts.gen or mgGen, count = opts.count or #rows, invalidSteamIds = 0 }) }
-    for _, r in ipairs(rows) do lines[#lines + 1] = EC.jsonEncode({ id = r[1], u = r[2], s = r[3] }) end
-    if not opts.noTrailer then lines[#lines + 1] = EC.jsonEncode({ type = "end", count = opts.trailerCount or opts.count or #rows }) end
-    for _, l in ipairs(opts.extra or {}) do lines[#lines + 1] = l end
-    files[EC.Identity.EXPORT_FILE] = { lines = lines }
-end
--- one header poll, then the streamed read
-function mgPoll()
-    nowMs = nowMs + EC.Identity.EXPORT_POLL_MS + 1
-    fire("OnTickEvenPaused")
-    fire("OnTickEvenPaused")
-end
-function mgRecs(kind)
-    local out = {}
-    for _, line in ipairs(files[EC.Identity.FILE] and files[EC.Identity.FILE].lines or {}) do
-        local rec = EC.jsonDecode(line)
-        if kind == nil or (type(rec) == "table" and rec.k == kind) then out[#out + 1] = rec end
-    end
-    return out
-end
-function mgAudits(action, field)
-    local n = 0
-    for _, e in ipairs(X.auditEntries()) do
-        if e.action == action and (field == nil or e.field == field) then n = n + 1 end
-    end
-    return n
-end
-function mgMember(name)
-    for _, g in ipairs(S.Merge.planGroups()) do
-        for _, m in ipairs(g.members) do if m.name == name then return m, g end end
-    end
-    return nil
-end
-function mgWorld()
-    modDataStore[EC.MODDATA_KEY] = nil
-    files, sentCommands, onlinePlayers = {}, {}, {}
-    nowMs = nowMs + 61000
-    steamModeActive = true
-    SandboxVars.MinidoracatEconomy.IdentityAutoMerge = nil
-    -- the merge scenarios let aliases use the economy as their own accounts before they merge:
-    -- with the one-account policy on (the default) an unmerged alias is refused at login instead
-    -- (scenario FS covers that side)
-    SandboxVars.MinidoracatEconomy.IdentityMultiAccount = true
-    SandboxVars.MinidoracatEconomy.AdminRoles = "admin"
-    fire("OnServerStarted")
-    return S.modData()
-end
-function mgEvents(kind)
-    proofSettle()
-    local out = {}
-    for path, f in pairs(files) do
-        if string.find(path, "/events-", 1, true) then
-            for _, line in ipairs(f.lines or {}) do
-                local rec = EC.jsonDecode(line)
-                if type(rec) == "table" and rec.type == kind then out[#out + 1] = rec end
-            end
-        end
-    end
-    return out
-end
-
--- ----- MG-1: the export is read, refused whole, or applied once -----
-;(function()
-local Id = EC.Identity
-local md = mgWorld()
-fire("OnNewGame", mgPlayer("mg-ann", mgT(1)), nil)         -- a rounded NEWGAME binding the export upgrades
-fire("OnNewGame", mgPlayer("mg-fay", mgT(3)), nil)         -- the whitelist says another Steam account
-fire("OnNewGame", mgPlayer("mg-man", mgT(6)), nil)         -- upgraded later by an administrator's import
-L.credit("mg-gone", "survivor", 5, "SYSTEM_MINT", { requestId = "mg-gone", reasonCode = "t" })
-L.credit("mg-cat", "survivor", 5, "SYSTEM_MINT", { requestId = "mg-cat", reasonCode = "t" })
-local ROWS = { { 1, "mg-boss", mgT(9) }, { 2, "mg-ann", mgT(1) }, { 3, "mg-alt", mgT(1) }, { 4, "mg-fay", mgT(4) },
-    { 5, "mg-exa", mgT(5) }, { 6, "mg-cat", "" }, { 7, "mg-p1", mgT(7) }, { 8, "mg-p2", mgT(8) } }
-local base = #mgRecs()
-local function untouched() return #mgRecs() == base and Id.status().bound == 3 and Id.status().imported == false end
-local function rejected(variant, opts, rows)
-    mgExport(rows or ROWS, opts)
-    mgPoll()
-    return Id.exportStatus().status == variant and untouched()
-end
-files[Id.EXPORT_FILE] = nil
-mgPoll()
-check(Id.exportStatus().status == "none" and untouched(),
-    "with no export file and nothing accepted yet the status stays none: the page never says earlier data stays in effect")
-check(rejected("server_mismatch", { serverName = "another-server" }), "an export for another server name is refused and nothing of it is applied")
-local whyServer = Id.exportStatus().reason
-check(rejected("truncated", { noTrailer = true }), "an export without its trailer line is refused whole: truncated")
-local whyTrailer = Id.exportStatus().reason
-check(rejected("truncated", { count = 9, trailerCount = 9 }), "an export with fewer rows than its count is refused whole: truncated")
-local whyRows = Id.exportStatus().reason
-local dupName = { { 1, "mg-boss", mgT(9) }, { 2, "mg-boss", mgT(1) } }
-check(rejected("malformed", nil, dupName), "a name listed twice refuses the whole export")
-local whyRow = Id.exportStatus().reason
-local rowAudit = nil
-for _, e in ipairs(X.auditEntries()) do
-    if rowAudit == nil and e.action == "IDENTITY_EXPORT_REJECTED" then rowAudit = e end
-end
-check(rowAudit ~= nil and rowAudit.field == "malformed" and type(rowAudit.detail) == "table"
-    and rowAudit.detail.code == "bad_row" and rowAudit.detail.line == 3 and rowAudit.detail.field == "u"
-    and rowAudit.reason == nil,
-    "the audit line of a refused export keeps the code with its line and field, so why it failed survives a later accepted export")
-check(rejected("malformed", nil, { { 1, "mg-boss", "7.6561198E16" }, { 2, "mg-ann", mgT(1) } }),
-    "a SteamID text that is not seventeen digits refuses the whole export")
-check(rejected("malformed", nil, { { 1, "mg-boss", mgT(9) }, { 1, "mg-ann", mgT(1) } }), "a repeated whitelist id refuses the whole export")
-check(rejected("malformed", { extra = { "{\"id\":9,\"u\":\"mg-late\",\"s\":\"\"}" } }), "a line after the trailer refuses the whole export")
-local whyAfter = Id.exportStatus().reason
-local rejectedGen = mgGen
-mgPoll(); mgPoll()
-check(mgAudits("IDENTITY_EXPORT_REJECTED") == 7 and mgAudits("IDENTITY_EXPORT_REJECTED", "malformed") == 4
-    and Id.exportStatus().generatedAt == rejectedGen and untouched(),
-    "every refused export is audited once per generatedAt, however often the same file is polled again")
-check(rejected("malformed", { count = 0, trailerCount = 0 }, {}), "a count outside 1..50000 refuses the export")
-local realReader = getFileReader
-getFileReader = function(path, create) if path == Id.EXPORT_FILE then return nil end return realReader(path, create) end
-mgExport(ROWS)
-mgPoll()
-getFileReader = realReader
-check(Id.exportStatus().status == "unreadable" and untouched(),
-    "an export that exists but cannot be opened is unreadable, never taken for a missing one, and nothing is applied")
-local whyOpen = Id.exportStatus().reason
-check(type(whyServer) == "table" and whyServer.code == "header_field" and whyServer.field == "serverName"
-    and whyTrailer.code == "no_trailer" and whyTrailer.rows == 8
-    and whyRows.code == "rows" and whyRows.rows == 8 and whyRows.count == 9
-    and whyRow.code == "bad_row" and whyRow.line == 3 and whyRow.field == "u"
-    and whyAfter.code == "after_trailer" and type(whyOpen) == "table" and whyOpen.code == "open",
-    "a refused export says why as a code with its facts (field, line, row counts), never as an English sentence")
--- accepted
-mgExport(ROWS)
-local acceptedGen = mgGen
-mgPoll()
-local recs = mgRecs()
-local marker = recs[base + 1] or {}
-local ann = Id.view().bindings["mg-ann"]
-check(Id.exportStatus().status == "accepted" and Id.exportStatus().generatedAt == acceptedGen and Id.exportStatus().count == 8
-    and marker.k == "import" and marker.src == "COMPANION" and marker.gen == acceptedGen,
-    "a whole export is accepted and applied in one write, its import marker (with generatedAt) first")
-check(ann and ann.exact == true and ann.text == mgT(1) and Id.view().bindings["mg-alt"].src == "COMPANION"
-    and mgAudits("IDENTITY_IMPORT", "COMPANION") == 1,
-    "a rounded NEWGAME binding is upgraded to the exact text it rounds from, a new name is bound exactly, and the import is audited as COMPANION")
-local upgrade = nil
-for _, rec in ipairs(mgRecs("bind")) do if rec.name == "mg-ann" and rec.exact == true then upgrade = rec end end
-check(upgrade and upgrade.from == "NEWGAME" and upgrade.src == "COMPANION" and upgrade.sid == mgT(1),
-    "the upgrade is a bind record of its own, naming the rounded binding it replaces")
-local fay = Id.view().bindings["mg-fay"]
-check(fay.text == Id.sidText(mgSid(mgT(3))) and fay.exact == nil and Id.unresolved("mg-fay") == "SID_MISMATCH"
-    and S.login(mgPlayer("mg-fay", mgT(3))) == "mg-fay" and S.login(mgPlayer("mg-fay", mgT(4))) == nil,
-    "a whitelist SteamID that differs is recorded as a conflict and never moves the binding")
-check(Id.view().bindings["mg-gone"].reserved == true and Id.view().bindings["mg-cat"] == nil
-    and S.login(mgPlayer("mg-zed", mgT(10))) == nil,
-    "the first accepted export reserves the economy's unlisted names and starts the strict mode")
--- the accepted file disappears: what it brought stays in effect, and that is what missing says
-local acceptedFile = files[Id.EXPORT_FILE]
-files[Id.EXPORT_FILE] = nil
-mgPoll()
-local gone = Id.exportStatus()
-files[Id.EXPORT_FILE] = acceptedFile
-check(gone.status == "missing" and gone.acceptedAt ~= nil and Id.view().bindings["mg-alt"] ~= nil,
-    "an accepted export that disappears is missing, and the bindings it brought stay in effect")
--- the same file again, an older one, a restart
-local lines = #mgRecs()
-mgPoll()
-mgExport(ROWS, { gen = acceptedGen - 5 })
-mgPoll()
-check(#mgRecs() == lines and Id.exportStatus().status == "stale", "an unchanged export writes nothing, and an older generatedAt is refused as stale")
-check(mgAudits("IDENTITY_IMPORT", "COMPANION") == 1, "an export that changes nothing is not audited again")
-mgExport(ROWS, { gen = acceptedGen })
-nowMs = nowMs + 1000
-fire("OnServerStarted")
-check(#mgRecs() == lines and Id.exportStatus().status == "accepted" and Id.view().bindings["mg-ann"].exact == true,
-    "after a restart the same export is read again at start and changes nothing")
--- a new generation with the same rows changes no binding but still leaves its generation and
--- digest, so after a restart an older export is stale and the same generation with other rows is refused
-mgExport(ROWS)
-mgPoll()
-local newest = mgGen
-check(Id.exportStatus().status == "accepted" and Id.exportStatus().generatedAt == newest and #mgRecs() == lines + 1
-    and mgAudits("IDENTITY_IMPORT", "COMPANION") == 1,
-    "a new generation that changes nothing writes only its marker (generation and row digest) and is not audited")
-mgExport(ROWS, { gen = newest - 1 })
-nowMs = nowMs + 1000
-fire("OnServerStarted")
-local staleAfterRestart = Id.exportStatus().status
-local fewer = {}
-for i = 1, #ROWS - 1 do fewer[i] = ROWS[i] end
-mgExport(fewer, { gen = newest })
-nowMs = nowMs + 1000
-fire("OnServerStarted")
-check(staleAfterRestart == "stale" and Id.exportStatus().status == "replaced" and #mgRecs() == lines + 1
-    and Id.view().bindings["mg-p2"] ~= nil and Id.view().bindings["mg-p2"].reserved == nil,
-    "after a restart an older export is stale, and the last accepted generation with other rows is refused whole")
-local whyReplaced = Id.exportStatus().reason
--- exact mismatch, recorded once
-local rows2 = {}
-for i, r in ipairs(ROWS) do rows2[i] = r end
-rows2[5] = { 5, "mg-exa", mgTwin(mgT(5)) }
-mgExport(rows2)
-mgPoll()
-local conflictsFay, conflictsExa = 0, 0
-for _, rec in ipairs(mgRecs("conflict")) do
-    if rec.name == "mg-fay" then conflictsFay = conflictsFay + 1 end
-    if rec.name == "mg-exa" then conflictsExa = conflictsExa + 1 end
-end
-check(mgSid(mgTwin(mgT(5))) == mgSid(mgT(5)) and Id.unresolved("mg-exa") == "EXACT_MISMATCH"
-    and Id.view().bindings["mg-exa"].text == mgT(5) and mgAudits("BIND_CONFLICT", "EXACT_MISMATCH") == 1,
-    "two exact texts of one double are two Steam accounts: EXACT_MISMATCH, and the binding stays")
-check(S.login(mgPlayer("mg-exa", mgT(5))) == nil and S.login(mgPlayer("mg-exa", mgTwin(mgT(5)))) == nil
-    and S.login(mgPlayer("mg-ann", mgT(1))) == "mg-ann",
-    "a name under EXACT_MISMATCH verifies nobody (both Steam accounts pass the double); other names are unaffected")
-check(conflictsFay == 1 and conflictsExa == 1 and mgAudits("BIND_CONFLICT", "SID_MISMATCH") == 1,
-    "a conflict is recorded and audited once per name and SteamID, not once per export")
--- reservation thresholds of an automatic import
-local short = { ROWS[1], ROWS[2] }
-mgExport(short)
-mgPoll()
-check(Id.exportStatus().status == "reserve_suspect" and Id.view().bindings["mg-cat"] == nil,
-    "an export that suddenly lacks more than max(5, 0.5%) of the last one's rows reserves nobody (reserve_suspect)")
-local whyReserved = Id.exportStatus().reason
-check(type(whyReplaced) == "table" and whyReplaced.code == "replaced" and type(whyReserved) == "table"
-    and whyReserved.code == "reserved" and type(whyReserved.skipped) == "number" and type(whyReserved.dropped) == "number",
-    "a replaced export and an import that reserved nobody report a code with their counts, not a sentence")
-for i = 1, 51 do md.firstSeen["mg-k" .. i] = 1 end
-mgExport(ROWS)
-mgPoll()
-local fiftyOne = Id.exportStatus().status
-md.firstSeen["mg-k51"] = nil
-mgExport(ROWS)
-mgPoll()
-check(fiftyOne == "reserve_suspect" and Id.exportStatus().status == "accepted" and Id.view().bindings["mg-k50"].reserved == true
-    and Id.view().bindings["mg-k51"] == nil and #mgRecs("reserve") == 51,
-    "an automatic import reserves at most 50 new names at once; within the thresholds it reserves them all")
--- the administrator's import shares the pipeline
-local boss = mgPlayer("mg-boss", mgT(9)); boss.role = "admin"
-onlinePlayers = { boss }
-nowMs = nowMs + 700
-sentCommands = {}
-fire("OnClientCommand", EC.COMMAND_MODULE, "admin.identity", boss, { action = "import", requestId = "mg-i1",
-    rows = { { u = "mg-boss", s = mgT(9) }, { u = "mg-man", s = mgT(6) }, { u = "mg-exa", s = mgTwin(mgT(5)) } } })
-local reply = lastSent("admin.identity").args
-local exaListed = false
-for _, c in ipairs(reply.status.conflicts or {}) do
-    if c.name == "mg-exa" and c.reason == "EXACT_MISMATCH" then exaListed = true end
-end
-check(reply.ok == true and reply.last.upgraded == 1 and Id.view().bindings["mg-man"].exact == true and exaListed
-    and mgAudits("IDENTITY_IMPORT", "MANUAL") == 1,
-    "an administrator's import upgrades exactly and reports EXACT_MISMATCH through the same pipeline")
-check(reply.status.export.status == "accepted" and reply.status.merge ~= nil and reply.status.merge.enabled == false,
-    "every admin.identity reply carries the export status and the merge summary")
-onlinePlayers = {}
-steamModeActive = false
-end)()
-
--- ----- MG-2: groups, the canonical, the preview and the pass -----
-;(function()
-local Id, Mg = EC.Identity, S.Merge
-local SV = SandboxVars.MinidoracatEconomy
-local md = mgWorld()
-local G, C1, H = mgT(20), mgT(21), mgT(22)
-md.firstSeen["mg-g1"], md.firstSeen["mg-g3"] = 200, 100
-fire("OnNewGame", mgPlayer("mg-grnd", G), nil)             -- a rounded double equal to G, never whitelisted
-local ROWS = { { 1, "mg-boss", mgT(9) }, { 10, "mg-g1", G }, { 5, "mg-g2", G }, { 7, "mg-g3", G },
-    { 11, "mg-c1", C1 }, { 12, "mg-c2", C1 }, { 13, "mg-c3", mgTwin(C1) } }
-mgExport(ROWS)
-mgPoll()
-local g3, gGroup = mgMember("mg-g3")
-local canon = mgRecs("canon")
-check(g3 and g3.state == "canonical" and gGroup.account == "mg-g3" and #canon == 1 and canon[1].sid == G
-    and canon[1].name == "mg-g3" and canon[1].rule == "firstSeen",
-    "the group's account is the oldest economy name, decided once and written to the identity file")
-local grnd = mgMember("mg-grnd")
-check(grnd and grnd.state == "ineligible" and grnd.reason == "not_exact" and mgMember("mg-g2").state == "ready",
-    "a name bound only by a rounded double is listed but never joins; the exact members are ready")
-local c1 = mgMember("mg-c1")
-check(mgSid(mgTwin(C1)) == mgSid(C1) and c1 and c1.state == "ineligible" and c1.reason == "collision"
-    and mgMember("mg-c2").reason == "collision" and #mgRecs("canon") == 1,
-    "two exact texts of one double never form a group: its members are ineligible (collision) and no account is chosen")
--- a later member with an older firstSeen is an alias of the recorded account
-md.firstSeen["mg-g0"] = 1
-local rows2 = { ROWS[1], ROWS[2], ROWS[3], ROWS[4], ROWS[5], ROWS[6], ROWS[7], { 14, "mg-g0", G } }
-mgExport(rows2)
-mgPoll()
-check(mgMember("mg-g0").state == "ready" and mgMember("mg-g3").state == "canonical" and #mgRecs("canon") == 1,
-    "a member joining later is an alias even with an older firstSeen: the decision is never recomputed")
--- a manual import (no whitelist ids) decides by name between two logins that both used the economy
-md.firstSeen["mg-h1"], md.firstSeen["mg-h2"] = 0, 0
-local boss = mgPlayer("mg-boss", mgT(9)); boss.role = "admin"
-onlinePlayers = { boss }
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "admin.identity", boss, { action = "import", requestId = "mg-i2",
-    rows = { { u = "mg-boss", s = mgT(9) }, { u = "mg-h2", s = H }, { u = "mg-h1", s = H } } })
-local _, hGroup = mgMember("mg-h2")
-check(hGroup and hGroup.account == "mg-h1" and mgMember("mg-h2").state == "ready" and #mgRecs("canon") == 2,
-    "without firstSeen or whitelist ids the name decides, and an administrator's import updates the plan too")
-onlinePlayers = {}
-L.credit("mg-g1", "survivor", 50, "SYSTEM_MINT", { requestId = "mg-g1f", reasonCode = "t" })
-nowMs = nowMs + 1000
-fire("OnServerStarted")
-local _, gAfter = mgMember("mg-g1")
-local _, hAfter = mgMember("mg-h2")
-check(gAfter and gAfter.account == "mg-g3" and hAfter and hAfter.account == "mg-h1" and #mgRecs("canon") == 2,
-    "after a restart every group keeps its recorded account and nothing is decided again")
--- the preview, then the pass
-local ready = {}
-for _, g in ipairs(Mg.planGroups()) do
-    for _, m in ipairs(g.members) do if m.state == "ready" then ready[#ready + 1] = m.name end end
-end
-EC.sortSafe(ready, function(a, b) return a < b end)
-local planFile = files[Mg.PLAN_FILE] and files[Mg.PLAN_FILE].lines or {}
-local summary = EC.jsonDecode(planFile[1] or "") or {}
-check(table.concat(ready, ",") == "mg-g0,mg-g1,mg-g2,mg-h2" and EC.countKeys(md.identity.merged) == 0
-    and summary.type == "merge-plan" and summary.enabled == false and summary.ready == 4 and #planFile == 1 + summary.groups,
-    "with IdentityAutoMerge off the plan is published (a summary line, then one line per group) and nothing merges")
-local gLine, g1Row = nil, nil
-for i = 2, #planFile do
-    local rec = EC.jsonDecode(planFile[i])
-    if type(rec) == "table" and rec.sid == G then gLine = rec end
-end
-for _, m in ipairs(gLine and gLine.members or {}) do if m.name == "mg-g1" then g1Row = m end end
-check(gLine and gLine.account == "mg-g3" and gLine.rule == "firstSeen" and g1Row and g1Row.state == "ready"
-    and g1Row.balances.survivor.available == 50 and g1Row.whitelistId == 10,
-    "each group line names its SteamID, account and rule, and every member's state, balances and whitelist id")
-local consG = L.conservation("survivor")
-SV.IdentityAutoMerge = true
-nowMs = nowMs + Mg.TICK_MS + 1
-fire("OnTickEvenPaused")
-local done = {}
-for name in pairs(md.identity.merged) do done[#done + 1] = name end
-EC.sortSafe(done, function(a, b) return a < b end)
-check(table.concat(done, ",") == table.concat(ready, ",") and md.identity.merged["mg-g0"].into == "mg-g3"
-    and md.identity.merged["mg-h2"].into == "mg-h1" and mgAudits("ACCOUNT_MERGE_PASS") == 1,
-    "the pass merges exactly the aliases the preview called ready, audited once for the pass")
-check(md.firstSeen["mg-g3"] == 1 and md.firstSeen["mg-g0"] == nil,
-    "the account is as old as its oldest login")
-check(L.conservation("survivor") == consG and L.getBalance("mg-g3", "survivor").available == 50 and md.wallets["mg-g1"] == nil,
-    "the pass moves the aliases' money to the account, conserved")
-local events = mgEvents("identity.merged")
-local private = events[1] and events[1].private or {}
-local leaked = false
-for _, e in ipairs(X.auditEntries()) do if e.steamId ~= nil then leaked = true end end
-check(#events == 4 and (private.steamId == G or private.steamId == H) and events[1].steamId == nil and not leaked,
-    "each merge emits identity.merged with the SteamID only in its private block, never in the audit ring")
--- a running pass merges at most TICK_MAX aliases (mg-m01 used the economy: it is the account)
-S.modData().firstSeen["mg-m01"] = 5
-local many = { { 1, "mg-boss", mgT(9) } }
-for i = 1, 13 do many[#many + 1] = { 100 + i, "mg-m" .. string.format("%02d", i), mgT(30) } end
-mgExport(many)
-mgPoll()
-nowMs = nowMs + Mg.TICK_MS + 1
-fire("OnTickEvenPaused")
-local first = EC.countKeys(md.identity.merged) - 4
-nowMs = nowMs + Mg.TICK_MS + 1
-fire("OnTickEvenPaused")
-check(first == Mg.TICK_MAX and EC.countKeys(md.identity.merged) - 4 == 12 and md.identity.merged["mg-m13"].into == "mg-m01",
-    "a running pass merges at most ten aliases; the next pass takes the rest")
-local more = { { 1, "mg-boss", mgT(9) } }
-S.modData().firstSeen["mg-s01"] = 5
-for i = 1, 12 do more[#more + 1] = { 200 + i, "mg-s" .. string.format("%02d", i), mgT(31) } end
-mgExport(more)
-nowMs = nowMs + 1000
-fire("OnServerStarted")
-md = S.modData()
-local startMerged = 0
-for i = 2, 12 do
-    local rec = md.identity.merged["mg-s" .. string.format("%02d", i)]
-    if rec and rec.into == "mg-s01" then startMerged = startMerged + 1 end
-end
-check(startMerged == 11 and mgAudits("ACCOUNT_MERGE_PASS", "start") == 1,
-    "the start-up pass merges every ready alias at once, before any player can connect")
-SV.IdentityAutoMerge = nil
-steamModeActive = false
-end)()
-
--- ----- MG-3: one merge moves everything, and a rollback merges it again -----
-;(function()
-local Id, Mg, M, Mk, Se = EC.Identity, S.Merge, S.Mailbox, S.Market, S.Seasons
-local Rw, Rc = EC.Rewards, S.Recovery
-local SV = SandboxVars.MinidoracatEconomy
-local md = mgWorld()
-local P = mgT(40)
-local ROWS = { { 1, "mg-boss", mgT(9) }, { 2, "mg-main", P }, { 3, "mg-side", P }, { 4, "mg-oth", mgT(41) } }
-mgExport(ROWS)
-mgPoll()
-local main, side, boss = mgPlayer("mg-main", P), mgPlayer("mg-side", P), mgPlayer("mg-boss", mgT(9))
-boss.role, main.hours, side.hours = "admin", 50, 30
--- money, above the cap and in a paused currency
-L.credit("mg-main", "survivor", 100, "SYSTEM_MINT", { requestId = "mg-f1", reasonCode = "t" })
-L.credit("mg-side", "survivor", 300, "SYSTEM_MINT", { requestId = "mg-f2", reasonCode = "t" })
-L.credit("mg-side", "cat", 20, "SYSTEM_MINT", { requestId = "mg-f3", reasonCode = "t" })
-md.config.currencies.survivor = md.config.currencies.survivor or {}
-md.config.currencies.cat = md.config.currencies.cat or {}
-md.config.currencies.survivor.balanceMax = 250
-md.config.currencies.cat.enabled = false
--- today's claims, milestones, lives
-SV.CheckinDailyLimit = 2
-onlinePlayers = { main, side }
-Se.observe(main, nowMs); Se.observe(side, nowMs)
-onlinePlayers = {}
-local day = Rw.dayKey(nowMs)
-for name, bit in pairs({ ["mg-main"] = 1, ["mg-side"] = 2 }) do
-    local c = md.claims[name]
-    c.day, c.paid, c.paidDay, c.claimedCount, c.playedMs, c.milestones = day, { [day] = 1 }, day, 1, 1000 * bit, bit
-end
-local _, metaBefore = Se.records("current")
--- counters
-md.transferDaily[day] = { ["mg-main"] = 10, ["mg-side"] = 40 }
-md.transferRecent["mg-main"] = { "mg-x", "mg-side" }
-md.transferRecent["mg-side"] = { "mg-main", "mg-y", "mg-x" }
-md.shopDaily[day] = { ["mg-main"] = { skuA = 2 }, ["mg-side"] = { skuA = 1 } }
-md.shopLifetime["mg-side"] = { skuA = 5 }
-md.shopBuyback[day] = { v = 2, byCurrency = { survivor = 5 }, accounts = { ["mg-side\1survivor"] = 5 }, skus = {} }
-md.exchange.daily[day] = { total = { cat = 7 }, accounts = { ["mg-side\1cat"] = 7 } }
-md.adminDaily[day] = { v = A.DAILY_VERSION, server = {}, admins = { ["mg-side"] = { survivor = { add = 3, sub = 1 } },
-    ["mg-main"] = { survivor = { add = 2, sub = 0 } } } }
-local letter = M.add("mg-side", { kind = "shop", item = "Base.Bandage", qty = 1, txId = "mg-tx" })
-local unclaimedAll = md.mailbox.unclaimed
-local consSurvivor, consCat = L.conservation("survivor"), L.conservation("cat")
-local snap = proofSnapshot()
--- the merge
-SV.IdentityAutoMerge = true
-nowMs = nowMs + Mg.TICK_MS + 1
-fire("OnTickEvenPaused")
-local mark = md.identity.merged["mg-side"]
-check(mark and mark.into == "mg-main" and type(mark.mergeId) == "string" and mark.epoch == md.meta.epoch
-    and type(mark.seq) == "number" and type(mark.at) == "number",
-    "the merge writes md.identity.merged[alias] = { into, mergeId, epoch, seq, at }")
-check(mgMember("mg-side").state == "merged" and mgMember("mg-main").state == "canonical" and Mg.status().merged == 1,
-    "the plan shows the alias as merged into its account")
-check(L.getBalance("mg-main", "survivor").available == 400 and L.getBalance("mg-main", "cat").available == 20
-    and md.wallets["mg-side"] == nil,
-    "every currency's balance moves, above the balance cap and in a paused currency: merge money already exists")
-check(L.conservation("survivor") == consSurvivor and L.conservation("cat") == consCat,
-    "each currency is conserved across the account_merge transaction")
-local receipts = L.receipts("mg-main")
-local last = receipts[#receipts] or {}
-check(last.kind == "account_merge" and last.counterparty == "mg-side" and md.receipts["mg-side"] == nil,
-    "the account's statement shows the merge-in and the alias's receipt ring is gone")
-md.config.currencies.survivor.balanceMax = nil          -- the cap gates new money again
-L.credit("mg-side", "survivor", 1, "SYSTEM_MINT", { requestId = "mg-f4", reasonCode = "t" })
-check(md.wallets["mg-side"] == nil and L.getBalance("mg-main", "survivor").available == 401,
-    "after the merge a credit to the alias lands on the account")
-local state = Rw.state("mg-main", nowMs)
-check(state.claimedCount == 2 and state.remainingClaims == 0 and md.claims["mg-side"] == nil,
-    "two logins that each claimed today have used two of the account's claims")
-local records, metaAfter = Se.records("current")
-local cm = md.claims["mg-main"]
-check(cm.milestones == 3 and records ~= nil and metaAfter.participants == metaBefore.participants - 1
-    and records["mg-side"] == nil and records["mg-main"] ~= nil,
-    "milestones combine (never paid twice) and the season still reads, one participant fewer")
-check(cm.survivalBase["mg-main"] == 50 and cm.survivalBase["mg-side"] == 30 and cm.playedMs == 2000,
-    "each login keeps its own survival base inside the account's claim, and the connected time is the larger")
-local recent = table.concat(md.transferRecent["mg-main"] or {}, ",")
-check(md.transferDaily[day]["mg-main"] == 50 and md.transferDaily[day]["mg-side"] == nil and recent == "mg-x,mg-y"
-    and md.transferRecent["mg-side"] == nil,
-    "the daily transfer totals add up and the recent list keeps neither login of the account")
-check(md.shopDaily[day]["mg-main"].skuA == 3 and md.shopLifetime["mg-main"].skuA == 5
-    and md.shopBuyback[day].accounts["mg-main\1survivor"] == 5 and md.shopBuyback[day].accounts["mg-side\1survivor"] == nil
-    and md.exchange.daily[day].accounts["mg-main\1cat"] == 7 and md.adminDaily[day].admins["mg-main"].survivor.add == 5
-    and md.adminDaily[day].admins["mg-main"].survivor.sub == 1 and md.adminDaily[day].admins["mg-side"] == nil,
-    "every per-person cap counter adds up: shop daily/lifetime/buyback, Discord deposits, admin adjustments")
-check(md.mailbox.byOwner["mg-main"].entries[letter.id] == letter and letter.owner == "mg-main"
-    and md.mailbox.byOwner["mg-side"] == nil and md.mailbox.unclaimed == unclaimedAll,
-    "a clean ready letter moves to the account's box and the server-wide count stays")
-local ev = mgEvents("identity.merged")[1] or {}
-check(ev.alias == "mg-side" and ev.into == "mg-main" and ev.moved and ev.moved.survivor == 300 and ev.moved.cat == 20
-    and ev.participantsDelta == -1 and ev.letters and ev.letters[1] == letter.id and type(ev.txId) == "string",
-    "the merge event names the transaction, the amounts, the letters and the participant change")
--- the alias logs in: the account's
-onlinePlayers = { side, boss }
-local visits = {}
-S.forEachOnline(function(p, account) visits[#visits + 1] = account end)
-check(S.login(side) == "mg-side" and S.principal(side) == "mg-main" and S.onlinePlayer("mg-main") == side
-    and S.onlineLogin("mg-side") == side and visits[1] == "mg-main",
-    "a merged login is its own login and its account's principal everywhere")
-local claimed = M.claim(side, letter.id)
-check(claimed.ok == true and letter.claimLogin == "mg-side" and side.inventory.count("Base.Bandage") == 1,
-    "the moved letter is claimed by the alias's login")
-local _, scanned, scanTarget = A.recoveryRows("mg-side")
-check(scanTarget == side and scanned ~= nil,
-    "the administrator's recovery page walks the backpack of that very login, never another login of its account")
-worldSprites = { ["100,200,0"] = "MinidoracatEconomy_terminal_0" }
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "terminal.register", boss, { x = 100, y = 200, z = 0, kind = "atm", requestId = "mg-term" })
-local axe = instanceItem("Base.Axe")
-side.inventory:AddItem(axe)
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "market.list", side, { itemId = axe.id, price = 200, currency = "survivor", requestId = "mg-list" })
-local listed = lastSent("market.list") and lastSent("market.list").args or {}
-proofSettle()
-check(listed.ok == true and md.market.listings[listed.listingId].seller == "mg-main"
-    and proofJournalRowOf("mg-side", listed.listingId) ~= nil and proofJournalRowOf("mg-main", listed.listingId) == nil,
-    "a listing by the alias belongs to the account, while its recovery receipt stays with the login whose save it left")
-onlinePlayers = { main, boss }
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "hello", main, {})
-fire("OnCharacterDeath", main)
-check(main.inventory.count("Base.Bandage") == 0 and letter.state == "claimed",
-    "the other login neither receives it again at login nor settles it with its death")
-local main2 = mgPlayer("mg-main", P)
-onlinePlayers = { main2, side, boss }
-SV.TransferEnabled = true
-md.config.currencies.survivor.directTransfer = true
-nowMs = nowMs + 700
-sentCommands = {}
-fire("OnClientCommand", EC.COMMAND_MODULE, "wallet.transfer", main2, { to = "mg-side", currency = "survivor", amount = 5, fee = 1, requestId = "mg-t1" })
-local selfT = lastSent("wallet.transfer") and lastSent("wallet.transfer").args or {}
-SV.TransferEnabled, md.config.currencies.survivor.directTransfer = nil, nil
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "admin.freeze", boss, { username = "mg-side", frozen = true, reason = "merge test" })
-local frozenAccount = md.frozen["mg-main"] ~= nil and md.frozen["mg-side"] == nil
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "admin.freeze", boss, { username = "mg-side", frozen = false, reason = "merge test" })
-local pend = { kind = "listing", qty = 1, lotQty = 1, snapshot = { type = "Base.Bandage" }, price = 10, currency = "survivor",
-    tradeSchema = L.TRADE_SCHEMA, at = nowMs }
-Rc.markProven(pend)
-local relisted = Mk.restoreFromPending("mg-side", "mg-l1", pend)
-check(selfT.error == "self_transfer" and frozenAccount and md.frozen["mg-main"] == nil and relisted
-    and md.market.listings["mg-l1"].seller == "mg-main",
-    "the alias's name everywhere else is its account: a transfer to it is a self transfer, a freeze freezes the account, a restore relists for it")
-md.market.listings["mg-l1"], md.market.byOwner["mg-main"] = nil, nil
-nowMs = nowMs + 700
-sentCommands = {}
-fire("OnClientCommand", EC.COMMAND_MODULE, "admin.identity", boss, { action = "rebind", requestId = "mg-r1", names = { "mg-side" }, reason = "moved" })
-local r1 = lastSent("admin.identity").args
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "admin.identity", boss, { action = "rebind", requestId = "mg-r2", names = { "mg-main" }, reason = "moved" })
-local r2 = lastSent("admin.identity").args
-check(r1.error == "merged_name" and r1.name == "mg-side" and r2.error == "merged_name" and r2.name == "mg-main",
-    "a name that took part in a merge, alias or account, is never rebound")
--- rollback: the world save from before the merge, the files kept
-onlinePlayers = {}
-SV.IdentityAutoMerge = nil
-proofRestartFrom(snap)
-md = S.modData()
-local group = {}
-for _, name in ipairs(S.groupOf("mg-main")) do group[name] = true end
-check(S.accountOf("mg-side") == "mg-side" and L.getBalance("mg-side", "survivor").available == 300
-    and md.mailbox.byOwner["mg-side"].entries[letter.id] ~= nil and mgMember("mg-side").state == "ready" and group["mg-side"],
-    "after a rollback the alias is independent again, and its SteamID group still links it to the account")
-local found = M.entryOf("mg-main", letter.id)
-check(found ~= nil and found.owner == "mg-side",
-    "a stamp naming the account still finds its letter in the alias's box after the rollback")
-SV.IdentityAutoMerge = true
-nowMs = nowMs + Mg.TICK_MS + 1
-fire("OnTickEvenPaused")
-check(md.identity.merged["mg-side"] ~= nil and L.getBalance("mg-main", "survivor").available == 400
-    and L.conservation("survivor") == consSurvivor and L.conservation("cat") == consCat and #mgEvents("identity.merged") == 2,
-    "the next pass merges it again, conserved, under the same ledger key the rollback forgot")
-SV.IdentityAutoMerge, SV.CheckinDailyLimit = nil, nil
-md.config.currencies.survivor.balanceMax, md.config.currencies.cat.enabled = nil, nil
-steamModeActive = false
-onlinePlayers = {}
-end)()
-
--- ----- MG-4: every blocker, and one that clears itself -----
-;(function()
-local Id, Mg, Mk, Rc = EC.Identity, S.Merge, S.Market, S.Recovery
-local SV = SandboxVars.MinidoracatEconomy
-local md = mgWorld()
-local ROWS = { { 1, "mg-boss", mgT(9) } }
-for i = 1, 11 do
-    ROWS[#ROWS + 1] = { 10 * i, "mg-c" .. i, mgT(50 + i) }
-    if i ~= 9 then ROWS[#ROWS + 1] = { 10 * i + 1, "mg-a" .. i, mgT(50 + i) } end
-end
-ROWS[#ROWS + 1] = { 200, "mg-b10", mgT(60) }                 -- a second alias of group 10
-md.firstSeen["mg-a9"] = 1                                    -- known, not whitelisted: reserved
-for i = 1, 11 do md.firstSeen["mg-c" .. i] = 2 end           -- each group's account used the economy first
-mgExport(ROWS)
-mgPoll()
-local function proven(kind)
-    local pend = { kind = kind, qty = 1, lotQty = 1, snapshot = { type = "Base.Bandage" }, price = 10, hours = 24,
-        currency = "survivor", tradeSchema = L.TRADE_SCHEMA, at = nowMs }
-    Rc.markProven(pend)
-    return pend
-end
-onlinePlayers = { mgPlayer("mg-a1", mgT(51)) }
-md.frozen["mg-a2"] = { by = "mg-boss", ts = nowMs, reason = "t" }
-L.credit("mg-a3", "survivor", 10, "SYSTEM_MINT", { requestId = "mg-b3", reasonCode = "t" })
-L.post({ kind = "bid", requestId = "mg-b3r", reasonCode = "t", postings = {
-    { account = "mg-a3", currency = "survivor", amount = -5 }, { account = "mg-a3", currency = "survivor", amount = 5, bucket = "reserved" } } })
-md.wallets["mg-a4"] = { zzz = { available = 3, reserved = 0, rev = 1 } }
-Mk.restoreFromPending("mg-a5", "mg-l5", proven("listing"))
-Mk.restoreFromPending("mg-a6", "mg-u6", proven("auction"))
-md.mailbox.byOwner["mg-a7"] = { entries = { ["mg-m7"] = { id = "mg-m7", owner = "mg-a7", state = "claimed", claimedAt = nowMs } }, unclaimed = 0 }
--- a conflict on an alias, a reservation listed under a SteamID, an account whose own whitelist row
--- now names another Steam account (an unresolved conflict: the group waits for a human)
-local rows2 = {}
-for i, r in ipairs(ROWS) do rows2[i] = r end
-for i, r in ipairs(rows2) do
-    if r[2] == "mg-a8" then rows2[i] = { r[1], "mg-a8", mgTwin(mgT(58)) } end
-    if r[2] == "mg-c10" then rows2[i] = { r[1], "mg-c10", mgT(70) } end
-end
-rows2[#rows2 + 1] = { 300, "mg-a9", mgT(59) }
-mgExport(rows2)
-mgPoll()
-local boss = mgPlayer("mg-boss", mgT(9)); boss.role = "admin"
-onlinePlayers = { boss, mgPlayer("mg-a1", mgT(51)), mgPlayer("mg-c11", mgT(61)) }   -- an online account holds nothing back
-Mg.plan(nowMs)
-local expect = { "alias_online", "frozen", "reserved_funds", "unknown_currency", "live_listing", "auction", "mail_pending", "conflict", "reserved", "canonical_moved" }
-for i, reason in ipairs(expect) do
-    local m = mgMember(i == 9 and "mg-a9" or ("mg-a" .. i))
-    check(m ~= nil and m.state == "blocked" and m.reason == reason, "an alias is held back by " .. reason)
-end
-check(Id.unresolved("mg-c10") == "SID_MISMATCH" and mgMember("mg-b10").reason == "canonical_moved"
-    and mgMember("mg-a11").state == "ready" and Mg.status().blocked.canonical_moved == 2,
-    "a group whose account has an unresolved conflict is frozen whole, and a clean alias is ready")
-local st = Mg.status()
-local blockedTotal = 0
-for _, n in pairs(st.blocked) do blockedTotal = blockedTotal + n end
-check(st.groups == 11 and st.ready == 1 and blockedTotal == 12 and st.ineligible == 0 and st.merged == 0 and st.aliases == 13,
-    "the status counts every group, ready alias and blocked reason")
-SV.IdentityAutoMerge = true
-nowMs = nowMs + Mg.TICK_MS + 1
-fire("OnTickEvenPaused")
-local merged = {}
-for name in pairs(md.identity.merged) do merged[#merged + 1] = name end
-check(#merged == 1 and merged[1] == "mg-a11", "the pass merges the clean alias only; every blocked one stays itself")
-local r1, e1 = Mg.mergeOne("mg-a2", "mg-c2")
-local _, e2 = Mg.mergeOne("mg-a11", "mg-c11")
-local _, e3 = Mg.mergeOne("mg-a8", "mg-c8")
-local _, e4 = Mg.mergeOne("mg-c3", "mg-a3")
-check(r1 == nil and e1 == "frozen" and e2 == "already_merged" and e3 == "conflict" and e4 == "canonical_moved"
-    and md.identity.merged["mg-a2"] == nil,
-    "a direct merge checks everything again and refuses with the blocker's code, changing nothing")
-md.frozen["mg-a2"] = nil
-L.credit("mg-a2", "survivor", 10, "SYSTEM_MINT", { requestId = "mg-a2f", reasonCode = "t" })
-local c2Before, consBefore = L.getBalance("mg-c2", "survivor").available, L.conservation("survivor")
-local shopMerge = S.Shop.mergeAccount
-S.Shop.mergeAccount = function() error("injected") end
-local r5, e5 = Mg.mergeOne("mg-a2", "mg-c2")
-S.Shop.mergeAccount = shopMerge
-local _, e6 = Mg.mergeOne("mg-a2", "mg-c2")
-check(r5 == nil and e5 == "merge_failed" and e6 == "merge_failed" and md.identity.merged["mg-a2"] == nil
-    and L.getBalance("mg-a2", "survivor").available == 10 and L.getBalance("mg-c2", "survivor").available == c2Before
-    and L.conservation("survivor") == consBefore,
-    "a merge that stops in a store leaves the money in the alias's own wallet, marks nothing and waits for a restart")
-L.credit("mg-a2", "survivor", 4, "SYSTEM_MINT", { requestId = "mg-a2g", reasonCode = "t" })
-Mg.init()
-local r7 = Mg.mergeOne("mg-a2", "mg-c2")
-check(r7 ~= nil and md.identity.merged["mg-a2"] ~= nil and md.wallets["mg-a2"] == nil
-    and L.getBalance("mg-c2", "survivor").available == c2Before + 14,
-    "after a restart the merge runs again: what the alias got since moves under a fresh key and the marker lands")
--- a live listing clears itself: it expires, comes home as a clean letter, and that letter moves too
-md.market.listings["mg-l5"].expiresAt = nowMs - 1
-nowMs = nowMs + Mg.TICK_MS + 1
-fire("OnTickEvenPaused")
-nowMs = nowMs + Mg.TICK_MS + 1
-fire("OnTickEvenPaused")
-local box = md.mailbox.byOwner["mg-c5"]
-local returned = nil
-for _, e in pairs(box and box.entries or {}) do if e.kind == "return" and e.listingId == "mg-l5" then returned = e end end
-check(md.identity.merged["mg-a5"] ~= nil and md.identity.merged["mg-a5"].into == "mg-c5" and returned ~= nil
-    and returned.owner == "mg-c5" and md.mailbox.byOwner["mg-a5"] == nil,
-    "an expired listing comes home as a clean return letter and the alias then merges with it")
-SV.IdentityAutoMerge = nil
-steamModeActive = false
-onlinePlayers = {}
-end)()
-
--- ----- MG-5: a rollback with merging turned off: the account's claim still closes the letter -----
-;(function()
-local Mg, M = S.Merge, S.Mailbox
-local SV = SandboxVars.MinidoracatEconomy
-local md = mgWorld()
-local P = mgT(50)
-md.firstSeen["mg-c50"] = 1                                   -- the account used the economy first
-mgExport({ { 1, "mg-c50", P }, { 2, "mg-a50", P } })
-mgPoll()
-local canon, alias = mgPlayer("mg-c50", P), mgPlayer("mg-a50", P)
-local letter = M.add("mg-a50", { kind = "shop", item = "Base.Bandage", qty = 1, txId = "mg-tx50" })
-local snap = proofSnapshot()
-SV.IdentityAutoMerge = true
-nowMs = nowMs + Mg.TICK_MS + 1
-fire("OnTickEvenPaused")
-onlinePlayers = { canon }
-local claimed = M.claim(canon, letter.id)
-check(md.identity.merged["mg-a50"] ~= nil and claimed.ok == true and letter.owner == "mg-c50"
-    and canon.inventory.count("Base.Bandage") == 1,
-    "the alias's letter moved into the account and the account's own login claimed it")
--- the world goes back to before the merge, the account's save keeps the bandage, merging is off
-onlinePlayers = {}
-SV.IdentityAutoMerge = nil
-proofRestartFrom(snap)
-md = S.modData()
-local back = md.mailbox.byOwner["mg-a50"].entries[letter.id]
-onlinePlayers = { canon }
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "hello", canon, {})
-check(md.identity.merged["mg-a50"] == nil and back.state == "claimed" and back.claimLogin == "mg-c50",
-    "the account's login closes the letter that the rollback put back under the alias")
-onlinePlayers = { alias }
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "hello", alias, {})
-local again = M.claim(alias, letter.id)
-check(not (again and again.ok) and alias.inventory.count("Base.Bandage") == 0 and canon.inventory.count("Base.Bandage") == 1,
-    "the alias cannot claim that letter a second time")
--- the account's save goes back to one without the bandage: the letter was closed from a stamp,
--- which cannot say how old the claim is (claimHours 0, ECRecovery.anchorClaim), so no save of
--- that login is handed it again - the conservative side of an unknown is no second copy. Its
--- death still settles it where it stands in the group
-local canon2 = mgPlayer("mg-c50", P)
-onlinePlayers = { canon2 }
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "hello", canon2, {})
-check(canon2.inventory.count("Base.Bandage") == 0 and back.state == "claimed" and back.claimLogin == "mg-c50",
-    "an older save of the account's login is not handed again a letter a stamp closed under the alias")
-fire("OnCharacterDeath", canon2)
-local canon3 = mgPlayer("mg-c50", P)
-onlinePlayers = { canon3 }
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "hello", canon3, {})
-check(back.state == "settled" and canon3.inventory.count("Base.Bandage") == 0,
-    "that login's death settles the letter under the alias: the new character is not delivered it again")
-steamModeActive = false
-onlinePlayers = {}
-end)()
-
--- ----- MG-6: a torn import marker never brings back the trust of names -----
-;(function()
-local Id = EC.Identity
+-- The win belongs to the wallet, the failed auto-claim belongs to one character.
 mgWorld()
-files[Id.FILE] = { opens = 0, lines = {
-    EC.jsonEncode({ v = 1, k = "bind", name = "mg-old", sid = mgT(60), src = "NEWGAME", at = 1 }),
-    '{"v":1,"k":"import","at":2,"by":"COMPA',
-} }
-fire("OnServerStarted")
-check(Id.status().damaged == true and Id.status().imported == false
-    and S.login(mgPlayer("mg-new", mgT(61))) == nil and S.login(mgPlayer("mg-old", mgT(60))) == "mg-old",
-    "a file whose only import marker is torn stays strict: an unbound name is refused, a bound one still verifies")
-mgExport({ { 1, "mg-old", mgT(60) }, { 2, "mg-new", mgT(61) } })
-mgPoll()
-check(Id.status().damaged == nil and Id.status().imported == true and S.login(mgPlayer("mg-new", mgT(61))) == "mg-new",
-    "the next accepted import writes a marker and binds the name")
-steamModeActive = false
-end)()
-
--- ===== 情境 FS：首次看到即綁定、改名證據、一個 Steam 帳號一個經濟帳號、身分警示 =====
--- 首次匯入前，沒有綁定的名字只有在「活著、名字與 SteamID 有效、座位沒有改名證據、一人一帳號
--- 政策允許」時才綁定（LOGIN）；改名證據按座位（onlineID）黏住整段佔用。政策關閉時同一 Steam
--- 帳號的第二個登入名照綁並記 shared_steam；開啟（預設）時只有主帳號（或已併入主帳號的別名）通過。
-io.write("scenario FS: first-sight binding, rename evidence, one account per Steam account, alerts\n")
-;(function()
-local Id = EC.Identity
-local SV = SandboxVars.MinidoracatEconomy
-local md = mgWorld()
-SV.IdentityMultiAccount = nil
-local function fsPlayer(name, text, seat)
-    local p = mgPlayer(name, text)
-    p.onlineId = seat
-    return p
+worldSprites = { ["100,200,0"] = "MinidoracatEconomy_catgirl_0" }
+X.market("win-alt", { kind = "sold", item = "Base.Nails", qty = 1, price = 5, currency = "survivor" })
+legacyRoute("win-alt", "win-main")
+local bidder, member, seller = fakePlayer("win-alt"), fakePlayer("win-main"), fakePlayer("win-seller")
+onlinePlayers = { bidder, member, seller }
+seller.role = "admin"
+for _, p in ipairs(onlinePlayers) do
+    p.x, p.y = 101, 200
+    p.inventory = fakeInventory(p == bidder and 0 or 50)
 end
-local function bindsOf(name)
-    local n = 0
-    for _, r in ipairs(mgRecs("bind")) do if r.name == name then n = n + 1 end end
-    return n
+assert(cmd(seller, "terminal.register", { x = 100, y = 200, z = 0, kind = "trade" }).ok)
+for _, name in ipairs({ "win-main", "win-seller" }) do
+    assert(L.credit(name, "survivor", 100, "SYSTEM_MINT", { requestId = "seed-" .. name, reasonCode = "t" }).ok)
 end
-local function alertOf(kind, name)
-    for _, a in ipairs(Id.status().alerts) do
-        if a.kind == kind and a.name == name then return a end
-    end
+local goods = instanceItem("Base.Nails")
+seller.inventory:AddItem(goods)
+local auction = cmd(seller, "auction.create", { itemId = goods.id, startPrice = 20, minutes = 60,
+    currency = "survivor", requestId = "win-create" })
+assert(auction.ok, auction.error)
+assert(cmd(bidder, "auction.bid", { auctionId = auction.auctionId, amount = 20, currency = "survivor", requestId = "win-bid" }).ok)
+nowMs = auction.expiresAt + 1000
+fire("OnTickEvenPaused")
+local results = {}
+for _, v in ipairs(sentCommands) do
+    if v.command == "market.notice" and v.args.kind == "auction_won" then results[v.player] = v.args end
 end
-local function pushes(p, command)
-    local out = {}
-    for _, s in ipairs(sentCommands) do
-        if s.player == p and s.command == command then out[#out + 1] = s.args end
-    end
-    return out
-end
-local function fileAudit(action, target)
-    proofSettle()
-    for _, line in ipairs(files[X.auditPath(nowMs)] and files[X.auditPath(nowMs)].lines or {}) do
-        local rec = EC.jsonDecode(line)
-        if type(rec) == "table" and rec.action == action and rec.target == target then return rec end
-    end
-end
-local function ringAudit(action, target, field)
-    local n, last = 0, nil
-    for _, e in ipairs(X.auditEntries()) do
-        if e.action == action and e.target == target and (field == nil or e.field == field) then n, last = n + 1, e end
-    end
-    return n, last
-end
--- IDENTITY_ALERT lines carry the kind only in the private part (the audit file), never in the ring
-local function alertLines(name, kind)
-    proofSettle()
-    local n = 0
-    for _, line in ipairs(files[X.auditPath(nowMs)] and files[X.auditPath(nowMs)].lines or {}) do
-        local rec = EC.jsonDecode(line)
-        if type(rec) == "table" and rec.action == "IDENTITY_ALERT" and rec.target == name and rec.kind == kind then n = n + 1 end
-    end
-    return n
-end
-local function tick(ms)
-    nowMs = nowMs + (ms or Id.SCAN_MS)
-    fire("OnTickEvenPaused")
-end
-local boss = fsPlayer("fs-boss", mgT(130), 30); boss.role = "admin"
-
--- ----- first sight -----
-local ann = fsPlayer("fs-ann", mgT(101), 1)
-onlinePlayers = { boss, ann }
-local annRec = nil
-local okAnn = S.login(ann) == "fs-ann"
-for _, r in ipairs(mgRecs("bind")) do if r.name == "fs-ann" then annRec = r end end
-local _, annRing = ringAudit("BIND", "fs-ann", "LOGIN")
-local annFile = fileAudit("BIND", "fs-ann")
-check(okAnn and annRec ~= nil and annRec.src == "LOGIN" and annRec.sid == mgT(101) and annRec.exact == nil
-    and annRing ~= nil and annRing.steamId == nil and annFile ~= nil and annFile.steamId == mgT(101)
-    and Id.status().firstSight == true,
-    "before the first import an unbound name is bound on first sight: LOGIN, rounded, audited with the SteamID only in the file")
-local dead = fsPlayer("fs-dead", mgT(102), 2); dead.dead = true
-check(S.login(dead) == nil and bindsOf("fs-dead") == 0,
-    "a dead character is never bound on first sight (a seat reconnected without CreatePlayer reloads the login's last row)")
-local noSid = fsPlayer("fs-nosid", nil, 4); noSid.steamId = 0        -- what a connection without Steam reports
-check(S.login(fsPlayer("SYSTEM_MINT", mgT(103), 3)) == nil and S.login(noSid) == nil
-    and S.login(fsPlayer("fs-noseat", mgT(104), nil)) == nil
-    and bindsOf("SYSTEM_MINT") == 0 and bindsOf("fs-nosid") == 0 and bindsOf("fs-noseat") == 0,
-    "a system account, a SteamID of 0 and a seat without an onlineID are never bound on first sight")
-
--- ----- rename evidence (the policy allows several logins here, so only the evidence refuses) -----
-SV.IdentityMultiAccount = true
-local X_ = mgT(110)
-fire("OnNewGame", fsPlayer("fs-atk", X_, 10), nil)          -- CreatePlayer under the true login
-local vic = fsPlayer("fs-vic", X_, 11)                      -- ConnectCoop names the seat fs-vic
-onlinePlayers = { boss, vic }
-sentCommands = {}
-local renamed = S.login(vic)
-local ren = alertOf("rename", "fs-vic")
-check(renamed == nil and bindsOf("fs-vic") == 0 and ren ~= nil and ren.other == "fs-atk"
-    and alertLines("fs-vic", "rename") == 1,
-    "newgame rule: a seat named after another login right after this Steam account made a character is refused, with a rename alert")
-local toast = pushes(boss, "identity.alert")
-check(#toast == 1 and toast[1].kind == "rename" and toast[1].name == "fs-vic" and toast[1].other == "fs-atk"
-    and #pushes(vic, "identity.alert") == 0,
-    "the rename alert reaches the administrator online as identity.alert, and nobody without the read role")
-for _ = 1, 11 do tick(60000) end                           -- 11 minutes, seen every minute
-check(S.login(vic) == nil and bindsOf("fs-vic") == 0,
-    "the rename flag lasts for the seat's whole occupancy: waiting out the new-character window does not clear it")
-onlinePlayers = { boss }
-tick(Id.SLOT_GAP_MS + 1)
-onlinePlayers = { boss, vic }
-local fresh = S.login(vic)
-check(fresh == "fs-vic" and bindsOf("fs-vic") == 1,
-    "a seat unseen for longer than the gap starts a new occupancy: the flag is gone and the name binds")
-local shared = alertOf("shared_steam", "fs-vic")
-check(shared ~= nil and shared.other == "fs-atk" and alertLines("fs-vic", "shared_steam") == 1,
-    "with IdentityMultiAccount on, a second login of a bound Steam account is bound and recorded as a shared_steam alert")
-local W_ = mgT(125)
-local wa = fsPlayer("fs-wa", W_, 22)
-onlinePlayers = { boss, wa }
-tick()
-local waOk = S.login(wa) == "fs-wa"
-onlinePlayers = { boss }                                    -- wa logs out alive ...
-tick(30000)
-local wb = fsPlayer("fs-wb", W_, 22)                        -- ... and a new connection of the same Steam account gets the onlineID
-onlinePlayers = { boss, wb }
-local wbLogin = S.login(wb)
-check(waOk and wbLogin == "fs-wb" and bindsOf("fs-wb") == 1 and alertOf("rename", "fs-wb") == nil,
-    "an alive previous occupant with the same SteamID and another name is an account switch, not a rename: no alert, and first sight binds")
-local Y_ = mgT(120)
-local sam = fsPlayer("fs-sam", Y_, 20)
-onlinePlayers = { boss, sam }
-tick()
-local samOk = S.login(sam) == "fs-sam"
-sam.dead = true                                            -- the seat's player dies; the scan sees it
-tick()
-local sly = fsPlayer("fs-sly", Y_, 20)                      -- the same seat, respawned without CreatePlayer
-onlinePlayers = { boss, sly }
-tick(3000)
-local slyAlert = alertOf("rename", "fs-sly")
-check(samOk and S.login(sly) == nil and bindsOf("fs-sly") == 0 and slyAlert ~= nil and slyAlert.other == "fs-sam",
-    "slot rule: a seat whose previous occupant had the same SteamID, another name and died moments ago is refused, with a rename alert")
-sly.dead = true
-tick()
-local samBack = fsPlayer("fs-sam", Y_, 20)                  -- and respawned back to the seat's own login
-onlinePlayers = { boss, samBack }
-tick(3000)
-check(S.login(samBack) == "fs-sam" and alertOf("rename", "fs-sam") == nil,
-    "a seat renamed back to the login bound to its own SteamID verifies by that binding and raises no rename alert")
-local late = fsPlayer("fs-late", Y_, 21)                   -- another login of that Steam account, not judged yet
-onlinePlayers = { boss, samBack, late }
-sentCommands = {}
-SV.IdentityMultiAccount = nil                              -- the policy goes back on while it is online
-tick()
-local lateTold = pushes(late, "identity.unverified")
-check(bindsOf("fs-late") == 0 and #lateTold == 1 and lateTold[1].reason == "one_account",
-    "turning the policy on re-judges an online seat without binding anything under the old value: the second login is told it is refused")
-onlinePlayers = { boss, samBack }
-
--- ----- alerts: throttle, once per kind, name and SteamID, SteamID only in the file -----
-nowMs = nowMs + Id.ALERT_TOAST_MS
-sentCommands = {}
-local wrongAnn, wrongSam = fsPlayer("fs-ann", mgT(141), 31), fsPlayer("fs-sam", mgT(142), 32)
-S.login(wrongAnn); S.login(wrongSam)
-local toasts = pushes(boss, "identity.alert")
-check(#toasts == 1 and toasts[1].kind == "sid_mismatch" and toasts[1].name == "fs-ann"
-    and alertOf("sid_mismatch", "fs-ann") ~= nil and alertOf("sid_mismatch", "fs-sam") ~= nil,
-    "sid_mismatch alerts are all recorded, but the administrators get at most one toast per ALERT_TOAST_MS")
-local ringBefore, countBefore = alertLines("fs-ann", "sid_mismatch"), Id.status().alertCount
-nowMs = nowMs + Id.ALERT_TOAST_MS
-sentCommands = {}
-S.login(wrongAnn); S.login(fsPlayer("fs-ann", mgT(141), 33))
-local _, mismatchRing = ringAudit("IDENTITY_ALERT", "fs-ann", "identity")
-local mismatchFile = fileAudit("IDENTITY_ALERT", "fs-ann")
-check(ringBefore == 1 and alertLines("fs-ann", "sid_mismatch") == 1 and Id.status().alertCount == countBefore
-    and #pushes(boss, "identity.alert") == 0 and mismatchRing.steamId == nil and mismatchFile ~= nil
-    and mismatchFile.steamId == mgT(141),
-    "the same alert again is neither audited, listed nor toasted twice, and its SteamID reaches the audit file only")
-
--- ----- one account per Steam account (the default) -----
-SV.IdentityMultiAccount = nil
-md.firstSeen["fs-vic"] = 0
-local atk = fsPlayer("fs-atk", X_, 12)
--- (the policy decides the account, S.principal; S.login stays the save's login - scenario FS2)
-local atkLogin, vicLogin = S.principal(atk), S.principal(vic)
-local prim = mgRecs("primary")
-local one = alertOf("one_account", "fs-atk")
-check(atkLogin == nil and vicLogin == "fs-vic" and #prim == 1 and prim[1].name == "fs-vic" and prim[1].sid == X_
-    and prim[1].rule == "firstSeen" and one ~= nil and one.other == "fs-vic",
-    "with the policy on only the Steam account's primary verifies: decided by firstSeen, recorded once, the other login alerted")
-sentCommands = {}
-nowMs = nowMs + 1000
-fire("OnClientCommand", EC.COMMAND_MODULE, "wallet.state", atk, { requestId = "fs-w1" })
-fire("OnClientCommand", EC.COMMAND_MODULE, "wallet.state", wrongSam, { requestId = "fs-w2" })
-local told, other = pushes(atk, "identity.unverified"), pushes(wrongSam, "identity.unverified")
-check(#told == 1 and told[1].reason == "one_account" and #other == 1 and other[1].reason == nil,
-    "a login the policy refuses is told so (reason one_account); any other refusal says nothing about which rule caught it")
-local Z_ = mgT(150)
-local zed, zoe = fsPlayer("fs-zed", Z_, 40), fsPlayer("fs-zoe", Z_, 41)
-local zedLogin, zoeLogin = S.login(zed), S.login(zoe)
-check(zedLogin == "fs-zed" and zoeLogin == nil and bindsOf("fs-zoe") == 0
-    and alertOf("one_account", "fs-zoe") ~= nil and alertOf("one_account", "fs-zoe").other == "fs-zed",
-    "first sight refuses, and does not bind, a second login of a Steam account that already uses the economy")
-md.identity.merged["fs-atk"] = { into = "fs-vic" }
-local mergedLogin, mergedAccount = S.login(atk), S.principal(atk)
-md.identity.merged["fs-atk"] = nil
-check(mergedLogin == "fs-atk" and mergedAccount == "fs-vic",
-    "a login merged into the primary's account is let in: it is the same economy account")
-nowMs = nowMs + 1000
-fire("OnServerStarted")
-md = S.modData()
-md.firstSeen["fs-vic"], md.firstSeen["fs-atk"] = 5, 0
-check(S.principal(fsPlayer("fs-vic", X_, 11)) == "fs-vic" and S.principal(fsPlayer("fs-atk", X_, 12)) == nil
-    and #mgRecs("primary") == 1,
-    "the recorded primary survives a restart even when the ordering would now pick another login")
-fire("OnNewGame", fsPlayer("fs-ax3", X_, 13), nil)
-files[Id.FILE].lines[#files[Id.FILE].lines + 1] = EC.jsonEncode({ v = 1, k = "bind", name = "fs-vic", sid = mgT(160),
-    exact = true, src = "REBIND", at = nowMs })
-nowMs = nowMs + 1000
-fire("OnServerStarted")
-md = S.modData()
-local atkAgain, ax3Login = S.principal(fsPlayer("fs-atk", X_, 12)), S.principal(fsPlayer("fs-ax3", X_, 13))
-prim = mgRecs("primary")
-check(atkAgain == "fs-atk" and ax3Login == nil and #prim == 2 and prim[2].name == "fs-atk",
-    "a recorded primary no longer bound to that SteamID is decided again among the logins still there, and recorded")
-
--- ----- after the import: strict, imported alts, two Steam accounts sharing one double -----
-local P_, C_ = mgT(170), mgT(180)
-md.firstSeen["fs-p2"] = 7          -- fs-p2 used the economy before the import
-mgExport({ { 1, "fs-boss", mgT(130) }, { 2, "fs-ann", mgT(101) }, { 4, "fs-atk", X_ }, { 8, "fs-ax3", X_ },
-    { 9, "fs-vic", mgT(160) }, { 10, "fs-sam", Y_ }, { 11, "fs-zed", Z_ }, { 5, "fs-p1", P_ }, { 3, "fs-p2", P_ },
-    { 6, "fs-c1", C_ }, { 7, "fs-c2", mgTwin(C_) } })
-mgPoll()
-local p1, p2 = fsPlayer("fs-p1", P_, 70), fsPlayer("fs-p2", P_, 71)
-md.firstSeen["fs-p1"], md.firstSeen["fs-wa"] = 0, 0          -- after the import's merge plan chose fs-p2
-check(Id.status().imported == true and S.principal(p1) == nil and S.principal(p2) == "fs-p2"
-    and S.login(p1) == "fs-p1",
-    "two imported logins of one exact SteamID: only the group's canonical verifies, even when firstSeen would now pick the other")
-check(S.principal(fsPlayer("fs-c1", C_, 72)) == "fs-c1" and S.principal(fsPlayer("fs-c2", mgTwin(C_), 73)) == "fs-c2",
-    "two exact texts sharing one double are two Steam accounts: the policy refuses neither because of the other")
-check(S.login(fsPlayer("fs-new", mgT(190), 74)) == nil and bindsOf("fs-new") == 0 and Id.status().firstSight == nil,
-    "after an accepted import there is no first sight: an unbound name is nobody")
-onlinePlayers = { boss }
-sentCommands = {}
-nowMs = nowMs + 1000
-fire("OnClientCommand", EC.COMMAND_MODULE, "admin.identity", boss, { action = "status", requestId = "fs-s1",
-    logins = { filter = "all", page = 1 } })
-local fsReply = lastSent("admin.identity") and lastSent("admin.identity").args or {}
-;(function()
-local st, lp = fsReply.status or {}, fsReply.logins or {}
-local multi, rows = st.multi or {}, lp.rows or {}
--- (three Steam accounts: X_ fs-atk/fs-ax3, P_ fs-p1/fs-p2, and W_ fs-wa/fs-wb from the account switch)
-check(st.multiAccount == false and multi.steamIds == 3 and multi.logins == 6 and multi.blocked == 3
-    and #rows == 3 and rows[1].name == "fs-ax3" and rows[1].account == "fs-atk" and rows[1].policy == "blocked"
-    and rows[1].merge == "ready" and rows[1].logins == 2 and rows[1].group[1] == "fs-atk"
-    and rows[2].name == "fs-p1" and rows[2].account == "fs-p2" and rows[3].name == "fs-wb" and rows[3].merge == nil
-    and lp.total == 3 and lp.counts.blocked == 3 and lp.counts.ready == 2
-    and type(st.alerts) == "table" and #st.alerts == st.alertCount and st.alerts[1].at >= st.alerts[#st.alerts].at,
-    "LP-1: the status counts every Steam account with several logins; the logins page lists each other login once, under its main account, with the policy and the merge plan, and the alerts come newest first")
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "admin.system", boss, {})
-local fsAtt = (lastSent("admin.system").args.attention or {}).identity or {}
-check(fsAtt.alerts == (fsReply.status or {}).alertCount and fsAtt.conflicts == (fsReply.status or {}).conflictCount
-    and fsAtt.steam == true and fsAtt.unreadable == false and fsAtt.damaged == false
-    and fsAtt.export == ((fsReply.status or {}).export or {}).status,
-    "the overview's identity counts (admin.system attention) match the identity page's own status")
-local function lpAsk(q, who)
-    nowMs = nowMs + 700
-    sentCommands = {}
-    fire("OnClientCommand", EC.COMMAND_MODULE, "admin.identity", who or boss, { action = "status", requestId = "lp" .. nowMs, logins = q })
-    local s = lastSent("admin.identity")
-    return s and s.args or {}
-end
-local realPage = Id.LOGINS_PAGE
-Id.LOGINS_PAGE = 2
-local second = lpAsk({ filter = "all", page = 2 }).logins or {}
-local past = lpAsk({ filter = "all", page = 9 }).logins or {}
-Id.LOGINS_PAGE = realPage
-check(second.pages == 2 and second.page == 2 and #second.rows == 1 and second.rows[1].name == "fs-wb" and second.total == 3
-    and past.page == 2 and #past.rows == 1,
-    "LP-2: the list is cut into pages of the server's size, and a page past the last is the last")
-local q = lpAsk({ query = "  FS-P", filter = "all", page = 1 }).logins or {}
-local f = lpAsk({ filter = "ready", page = 1 }).logins or {}
-check(q.query == "FS-P" and q.total == 1 and q.rows[1].name == "fs-p1" and q.counts.all == 1 and q.counts.ready == 1
-    and f.total == 2 and f.rows[1].name == "fs-ax3" and f.rows[2].name == "fs-p1" and f.counts.all == 3,
-    "LP-3: the query matches a login or its main account regardless of case, the filter keeps one state, and the counts are per state over the query's matches")
-local bad1 = lpAsk({ filter = "everything", page = 1 }).logins or {}
-local bad2 = lpAsk({ filter = "all", page = 0 }).logins or {}
-local bad3 = lpAsk({ query = "a\1b", filter = "all", page = 1 }).logins or {}
-check(bad1.error == "invalid_args" and bad2.error == "invalid_args" and bad3.error == "invalid_args" and bad1.rows == nil,
-    "LP-4: an unknown filter, a page below one or a query with a control character is refused, not guessed")
-local refused = lpAsk({ filter = "all", page = 1 }, p2)
-check(refused.error == "forbidden" and refused.status == nil and refused.last == nil and refused.logins == nil,
-    "LP-5: a role that may not read the identity page is refused with nothing else: no status (conflict SteamIDs, who plays which logins), no import summary and no logins page")
-end)()
-
--- ----- changing the option re-evaluates everybody online -----
-onlinePlayers = { boss, p1, p2 }
-tick()
-sentCommands = {}
-SV.IdentityMultiAccount = true
-tick()
-local flipOn = { #pushes(p1, "identity.verified"), #pushes(p2, "identity.verified") + #pushes(p2, "identity.unverified") }
-sentCommands = {}
-SV.IdentityMultiAccount = nil
-tick()
-local back = pushes(p1, "identity.unverified")
-check(flipOn[1] == 1 and flipOn[2] == 0,
-    "turning IdentityMultiAccount on tells the login it now lets in to say hello again, and nobody else")
-check(#back == 1 and back[1].reason == "one_account",
-    "turning it off again tells that login it is refused, with the one-account reason")
-
--- ----- no Steam: nothing to check, nothing written -----
-steamModeActive = false
-local linesNow = #mgRecs()
-check(S.login(fsPlayer("fs-free", nil, 80)) == "fs-free" and #mgRecs() == linesNow,
-    "without Steam mode a name is taken as it is and nothing is bound")
-SV.IdentityMultiAccount = nil
+local mine, shared = results[bidder], results[member]
+check(mine and mine.deliveryError == "backpack_full" and mine.freeCapacity == 0 and shared and shared.unclaimed == 1
+    and not shared.deliveryError and not shared.freeCapacity and shared.delivered == nil and not shared.remainingQty
+    and mine.mailId == shared.mailId and M.unclaimed("win-main") == 1 and L.getBalance("win-main", "survivor").available == 80,
+    "MA-win: only the actual claimant gets a backpack warning; both logins see one auction win and one shared mail")
+cmd(seller, "admin.marketHistory", { username = "win-alt" })
+cmd(seller, "admin.transactions", { account = "win-alt" })
+for _ = 1, 5 do X.flush(100); S.Wallet.onTick() end
+local market, cash = lastSent("admin.marketHistory"), lastSent("admin.transactions")
+check(market and market.args.username == "win-alt" and market.args.total >= 2
+    and market.args.entries[1].kind == "sold" and market.args.entries[market.args.total].kind == "auction_won"
+    and cash and cash.args.account == "win-alt"
+    and cash.args.total > 0, "MA-history: admin lookup follows the shared postings and market file but echoes the alias")
 onlinePlayers = {}
 end)()
 
@@ -21711,7 +20649,7 @@ end
 -- may take the letter (nor the parent of a lost split child): its save may hold the items.
 local function mergedPair(tag, capacity, qty, item)
     world()
-    S.modData().identity.merged["rv-" .. tag .. "b"] = { into = "rv-" .. tag .. "a" }
+    legacyRoute("rv-" .. tag .. "b", "rv-" .. tag .. "a")
     local pb = login("rv-" .. tag .. "b", 10, fakeInventory(capacity or 1000))
     local lm = M.add("rv-" .. tag .. "a", { item = item or "Base.Bandage", qty = qty or 2, kind = "shop" })
     return pb, lm, proofSnapshot()
@@ -21764,476 +20702,10 @@ X.emit = realEmit
 onlinePlayers = {}
 end)()
 
--- ===== 情境 FS2：身分審查修正（S.login 與政策分開、動物、匯入後才通知、短缺席、設定豁免、警示隱私）=====
-io.write("scenario FS2: identity review fixes\n")
-;(function()
-local Id, Mg = EC.Identity, S.Merge
-local SV = SandboxVars.MinidoracatEconomy
-local function fsPlayer(name, text, seat)
-    local p = mgPlayer(name, text)
-    p.onlineId = seat
-    return p
-end
-local function alertOf(kind, name)
-    for _, a in ipairs(Id.status().alerts) do
-        if a.kind == kind and a.name == name then return a end
-    end
-end
-local function pushes(p, command)
-    local out = {}
-    for _, s in ipairs(sentCommands) do
-        if s.player == p and s.command == command then out[#out + 1] = s.args end
-    end
-    return out
-end
-local function ringAudit(action, target, field)
-    local last = nil
-    for _, e in ipairs(X.auditEntries()) do
-        if e.action == action and e.target == target and (field == nil or e.field == field) then last = e end
-    end
-    return last
-end
-local function fileAudit(action, target, field)
-    proofSettle()
-    local last = nil
-    for _, line in ipairs(files[X.auditPath(nowMs)] and files[X.auditPath(nowMs)].lines or {}) do
-        local rec = EC.jsonDecode(line)
-        if type(rec) == "table" and rec.action == action and rec.target == target and (field == nil or rec.field == field) then last = rec end
-    end
-    return last
-end
-local function tick(ms)
-    nowMs = nowMs + (ms or Id.SCAN_MS)
-    fire("OnTickEvenPaused")
-end
-local function fresh()
-    local md = mgWorld()
-    SV.IdentityMultiAccount = nil
-    return md
-end
-
--- ----- the one-account policy decides the account, never which save a player is -----
-local md = fresh()
-local R_ = mgT(200)
-local r1 = fsPlayer("fs2-r1", R_, 1)
-onlinePlayers = { r1 }
-tick()
-local r1First = S.login(r1)
-md.mailbox.byOwner["fs2-r1"] = { entries = { ["fs2-m1"] = { id = "fs2-m1", owner = "fs2-r1", state = "claimed",
-    claimLogin = "fs2-r1", at = nowMs, claimedAt = nowMs } }, unclaimed = 0 }
-md.firstSeen["fs2-r0"], md.firstSeen["fs2-r1"] = 0, nowMs
-fire("OnNewGame", fsPlayer("fs2-r0", R_, 50), nil)          -- an older login of the Steam account gets bound
-check(r1First == "fs2-r1" and S.login(r1) == "fs2-r1" and S.principal(r1) == nil,
-    "a login the one-account policy refuses is still that save's login (S.login); only its account (S.principal) is refused")
-r1.dead = true
-fire("OnCharacterDeath", r1)
-local settledAtDeath = md.mailbox.byOwner["fs2-r1"].entries["fs2-m1"].state
-fire("OnNewGame", fsPlayer("fs2-r1", R_, 51), nil)
-local r1b = fsPlayer("fs2-r1", R_, 1)
-onlinePlayers = { r1b }
-SV.IdentityMultiAccount = true
-tick()
-sentCommands = {}
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "hello", r1b, {})
-local ack = lastSent("hello.ack")
-check(settledAtDeath == "settled" and md.mailbox.byOwner["fs2-r1"].entries["fs2-m1"].state == "settled"
-    and ack ~= nil and ack.args.account == "fs2-r1",
-    "the death of a policy-refused login settles the letters its save claimed, so allowing it later redelivers nothing")
-
--- ----- animals: IsoAnimal extends IsoPlayer (IsoAnimal.java:123) and dies through OnCharacterDeath -----
-md = fresh()
-SV.IdentityMultiAccount = true
-local A_ = mgT(230)
-local a1 = fsPlayer("fs2-a1", A_, 20)
-onlinePlayers = { a1 }
-tick()
-local a1ok = S.login(a1) == "fs2-a1"
-a1.dead = true
-fire("OnCharacterDeath", a1)
-local cow = fsPlayer("Bob", nil, 20)                          -- IsoPlayer.username defaults to "Bob"
-cow.__class, cow.steamId = "IsoAnimal", 0
-local realInstanceof = instanceof
-instanceof = function(obj, class)                             -- Class.isInstance, as the engine answers it
-    if class == "IsoPlayer" and type(obj) == "table" and obj.__class == "IsoAnimal" then return true end
-    return realInstanceof(obj, class)
-end
-fire("OnCharacterDeath", cow)
-steamModeActive = false
-local cowNoSteam = S.login(cow)
-steamModeActive = true
-instanceof = realInstanceof
-local a2 = fsPlayer("fs2-a2", A_, 20)
-onlinePlayers = { a2 }
-local a2Login = S.login(a2)
-check(a1ok and a2Login == nil and alertOf("rename", "fs2-a2") ~= nil,
-    "an animal's death on the same onlineID does not replace the dead player's occupancy: the renamed seat is still caught")
-check(cowNoSteam == nil, "an animal is nobody, even on a server without Steam")
-local ringRename, fileRename = ringAudit("IDENTITY_ALERT", "fs2-a2", "identity"), fileAudit("IDENTITY_ALERT", "fs2-a2", "identity")
-check(ringRename ~= nil and ringRename.kind == nil and ringRename.other == nil
-    and fileRename ~= nil and fileRename.kind == "rename" and fileRename.other == "fs2-a1",
-    "an alert's kind and other login stay out of the audit ring every client can read; the audit file keeps them")
-local C_ = mgT(235)
-local c1 = fsPlayer("fs2-c1", C_, 24)
-onlinePlayers = { c1 }
-tick()
-c1.dead = true
-fire("OnCharacterDeath", c1)
-local badName = "fs2-bad" .. string.char(1)
-local bad = fsPlayer(badName, C_, 24)
-onlinePlayers = { bad }
-tick()                                                       -- the scan observes every main seat
-local badLogin = S.login(bad)
-check(badLogin == nil and alertOf("rename", badName) == nil and ringAudit("IDENTITY_ALERT", badName) == nil,
-    "a seat renamed to a name that is not a valid login raises no alert")
-
--- ----- the rename windows: two minutes after a new character; the previous occupant's own death -----
-local N_ = mgT(240)
-fire("OnNewGame", fsPlayer("fs2-n0", N_, 64), nil)
-nowMs = nowMs + 300000
-local n1 = fsPlayer("fs2-n1", N_, 25)
-onlinePlayers = { n1 }
-check(S.login(n1) == "fs2-n1" and alertOf("rename", "fs2-n1") == nil,
-    "another login of the Steam account five minutes after its new character is an account switch: the new-character window is two minutes")
-local B_ = mgT(250)
-local b1 = fsPlayer("fs2-b1", B_, 26)
-onlinePlayers = { b1 }
-tick()
-local b1ok = S.login(b1) == "fs2-b1"
-b1.dead = true                                               -- health 0, OnCharacterDeath not fired yet, no scan
-nowMs = nowMs + 30000                                        -- a client may hold its ConnectCoop back this long
-local b2 = fsPlayer("fs2-b2", B_, 26)
-onlinePlayers = { b2 }
-check(b1ok and S.login(b2) == nil and alertOf("rename", "fs2-b2") ~= nil,
-    "a seat taken over by another name while its previous occupant's object reads dead is a rename, however long the client waited")
-local H_ = mgT(255)
-local h1 = fsPlayer("fs2-h1", H_, 27)
-onlinePlayers = { h1 }
-tick()
-local h1ok = S.login(h1) == "fs2-h1"
-onlinePlayers = {}                                           -- logs out alive ...
-nowMs = nowMs + 3000
-local h2 = fsPlayer("fs2-h2", H_, 27)                        -- ... and the next login of the Steam account gets the seat
-onlinePlayers = { h2 }
-check(h1ok and S.login(h2) == "fs2-h2" and alertOf("rename", "fs2-h2") == nil,
-    "an account switch seconds after an alive logout is no rename: only the previous occupant's death counts, not the time")
-local J_ = mgT(256)
-local j1 = fsPlayer("fs2-j1", J_, 29)
-onlinePlayers = { j1 }
-tick()
-local j1ok = S.login(j1) == "fs2-j1"
-j1.dead = true
-tick()                                                       -- the seat's character died ...
-local j1b = fsPlayer("fs2-j1", J_, 29)                       -- ... the same login reconnected with its saved, living character
-onlinePlayers = { j1b }
-tick()
-onlinePlayers = {}                                           -- and logged out alive
-nowMs = nowMs + 3000
-local j2 = fsPlayer("fs2-j2", J_, 29)
-onlinePlayers = { j2 }
-check(j1ok and S.principal(j1b) ~= nil and S.login(j2) == "fs2-j2" and alertOf("rename", "fs2-j2") == nil,
-    "the occupant object follows the login on its seat: a death before a reconnect does not make the next account switch a rename")
-local L_ = mgT(257)
-fire("OnNewGame", fsPlayer("fs2-l1", L_, 59), nil)          -- bound long ago: no new-character evidence left
-nowMs = nowMs + 300000
-local l1 = fsPlayer("fs2-l1", L_, 30)
-onlinePlayers = { l1 }
-local l1ok = S.login(l1) == "fs2-l1"                        -- asked about once, before any scan saw it
-l1.dead = true                                               -- health 0, no event, no scan
-nowMs = nowMs + 5000
-local l2 = fsPlayer("fs2-l2", L_, 30)
-onlinePlayers = { l2 }
-check(l1ok and S.login(l2) == nil and alertOf("rename", "fs2-l2") ~= nil,
-    "a bound login's new object is recorded on its seat the first time it is asked about, so its death still catches the rename")
-
--- ----- a rename refused where the one-account policy would refuse too says so -----
-md = fresh()
-local K_ = mgT(258)
-local k0 = fsPlayer("fs2-k0", K_, 28)
-onlinePlayers = { k0 }
-tick()
-local k0ok = S.principal(k0) == "fs2-k0"
-k0.dead = true
-fire("OnCharacterDeath", k0)
-local k1 = fsPlayer("fs2-k1", K_, 28)
-onlinePlayers = { k1 }
-sentCommands = {}
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "wallet.state", k1, { requestId = "fs2-k" })
-local toldK = pushes(k1, "identity.unverified")
-check(k0ok and #toldK == 1 and toldK[1].reason == "one_account" and alertOf("rename", "fs2-k1") ~= nil,
-    "a respawn refused for rename evidence where the one-account policy would refuse too is told the one-account reason, and still alerted")
-
--- ----- the canonical keeps the one-account primary; imports tell the final state -----
-md = fresh()
-local Q_ = mgT(210)
-fire("OnNewGame", fsPlayer("fs2-q1", Q_, 66), nil)
-fire("OnNewGame", fsPlayer("fs2-q2", Q_, 67), nil)
-local q1, q2 = fsPlayer("fs2-q1", Q_, 10), fsPlayer("fs2-q2", Q_, 11)
-onlinePlayers = { q1, q2 }
-tick()
-local beforeQ = { S.principal(q1), S.principal(q2) }       -- the name decides now: fs2-q1, recorded
-mgExport({ { 1, "fs2-q2", Q_ }, { 2, "fs2-q1", Q_ } })      -- the whitelist alone would pick fs2-q2
-sentCommands = {}
-mgPoll()
-local canonQ = Id.view().canon[Q_]
-check(beforeQ[1] == "fs2-q1" and beforeQ[2] == nil and canonQ ~= nil and canonQ.name == "fs2-q1" and canonQ.rule == "primary"
-    and S.principal(q1) == "fs2-q1" and S.principal(q2) == nil
-    and #pushes(q1, "identity.unverified") == 0 and #pushes(q2, "identity.verified") == 0,
-    "a group's first canonical is the one-account primary already recorded for it: an import moves nobody's standing")
-md = fresh()
-local G_ = mgT(212)
-md.firstSeen["fs2-g0"] = 0                                  -- the primary: it used the economy; not on the whitelist
-fire("OnNewGame", fsPlayer("fs2-g0", G_, 60), nil)
-fire("OnNewGame", fsPlayer("fs2-g1", G_, 61), nil)
-fire("OnNewGame", fsPlayer("fs2-g2", G_, 62), nil)
-local g1, g2 = fsPlayer("fs2-g1", G_, 16), fsPlayer("fs2-g2", G_, 17)
-onlinePlayers = { g1, g2 }
-tick()
-local beforeG = { S.principal(g1), S.principal(g2) }       -- fs2-g0 is the primary
-mgExport({ { 5, "fs2-g1", G_ }, { 3, "fs2-g2", G_ } })      -- neither listed login used the economy yet
-sentCommands = {}
-mgPoll()
-local openG = { S.principal(g1), S.principal(g2) }
-check(beforeG[1] == nil and beforeG[2] == nil and openG[1] == "fs2-g1" and openG[2] == "fs2-g2"
-    and #pushes(g1, "identity.verified") == 1 and #pushes(g2, "identity.verified") == 1,
-    "an import whose whitelisted logins take over from a primary it does not list: none of them used the economy, so each is let in and told at once")
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "hello", g2, {})
-local canonG = Id.view().canon[G_]
-check(S.principal(g1) == nil and S.principal(g2) == "fs2-g2" and canonG ~= nil and canonG.name == "fs2-g2",
-    "the first of them to use the economy becomes the primary, recorded as its canonical; the other one is kept out from then on")
-md = fresh()
-local M_ = mgT(215)
-md.firstSeen["fs2-m0"], md.firstSeen["fs2-m2"] = 0, 0
-fire("OnNewGame", fsPlayer("fs2-m0", M_, 70), nil)
-fire("OnNewGame", fsPlayer("fs2-m1", M_, 71), nil)
-fire("OnNewGame", fsPlayer("fs2-m2", M_, 72), nil)
-local m1, m2 = fsPlayer("fs2-m1", M_, 13), fsPlayer("fs2-m2", M_, 14)
-local mboss = fsPlayer("fs2-boss", mgT(216), 15); mboss.role = "admin"
-onlinePlayers = { mboss, m1, m2 }
-tick()
-local beforeM = { S.principal(m1), S.principal(m2) }       -- fs2-m0 is recorded (firstSeen, then the name)
-sentCommands = {}
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "admin.identity", mboss, { action = "import", requestId = "fs2-i1",
-    rows = { { u = "fs2-boss", s = mgT(216) }, { u = "fs2-m1", s = M_ }, { u = "fs2-m2", s = M_ } } })
-
-check(beforeM[1] == nil and beforeM[2] == nil and lastSent("admin.identity").args.ok == true
-    and S.principal(m2) == "fs2-m2" and #pushes(m2, "identity.verified") == 1 and #pushes(m1, "identity.unverified") == 0,
-    "an administrator's import tells the players online what the Steam account's primary is after the canonical is recorded")
-
--- ----- a rebind that brings an older economy login in: the primary and the merge follow it -----
-md = fresh()
-local T_ = mgT(262)
-md.firstSeen["fs2-t0"], md.firstSeen["fs2-t1"], md.firstSeen["fs2-t2"] = 0, 1, 2
-fire("OnNewGame", fsPlayer("fs2-t0", T_, 73), nil)          -- rounded, never on the whitelist
-fire("OnNewGame", fsPlayer("fs2-t1", mgT(263), 74), nil)    -- the whitelist moves this one to T_ (a conflict)
-local tboss = fsPlayer("fs2-tb", mgT(264), 18); tboss.role = "admin"
-local t1 = fsPlayer("fs2-t1", T_, 19)
-onlinePlayers = { tboss, t1 }
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "admin.identity", tboss, { action = "import", requestId = "fs2-i2",
-    rows = { { u = "fs2-tb", s = mgT(264) }, { u = "fs2-t1", s = T_ }, { u = "fs2-t2", s = T_ } } })
-local t2Alone = S.principal(fsPlayer("fs2-t2", T_, 21))      -- the only whitelisted login there
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "admin.identity", tboss, { action = "rebind", requestId = "fs2-r1",
-    names = { "fs2-t1" }, reason = "moved to the whitelisted Steam account" })
-local t1AfterRebind = S.principal(t1)
-SV.IdentityAutoMerge = true                                  -- the running pass only runs with merging on
-onlinePlayers = { tboss }
-tick(Mg.TICK_MS + 1)
-SV.IdentityAutoMerge = nil
-local canonT = Id.view().canon[T_]
-check(t2Alone == "fs2-t2" and t1AfterRebind == "fs2-t1" and canonT ~= nil and canonT.name == "fs2-t1"
-    and md.identity.merged["fs2-t2"] ~= nil and md.identity.merged["fs2-t2"].into == "fs2-t1"
-    and S.principal(fsPlayer("fs2-t0", T_, 20)) == nil,
-    "a rebind that brings the Steam account's oldest economy login in makes it the primary at once, and the merge pass merges into that same account")
-
--- ----- an administrator refused by the policy keeps the settings and is audited as its login -----
-md = fresh()
-local D_ = mgT(220)
-md.firstSeen["fs2-d0"], md.firstSeen["fs2-ad"] = 0, nowMs
-fire("OnNewGame", fsPlayer("fs2-d0", D_, 68), nil)
-fire("OnNewGame", fsPlayer("fs2-ad", D_, 69), nil)
-local ad = fsPlayer("fs2-ad", D_, 12); ad.role = "admin"
-onlinePlayers = { ad }
-tick()
-local adBefore = S.principal(ad)
-sentCommands = {}
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "admin.system", ad, {})
-local sys = lastSent("admin.system")
-check(adBefore == nil and sys ~= nil and sys.args.ok == true and type(sys.args.sandbox) == "table",
-    "admin.system (the settings page's options) is answered for an administrator the policy refuses")
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "admin.identity", ad, { action = "import", requestId = "fs2-i3",
-    rows = { { u = "fs2-ad", s = D_ }, { u = "fs2-d0", s = D_ } } })
-local imp = ringAudit("IDENTITY_IMPORT", "whitelist")
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "admin.option", ad,
-    { key = "IdentityMultiAccount", value = true, requestId = "fs2-o1", reason = "several accounts are fine here" })
-local opt = lastSent("admin.option")
-local cfg = nil
-for _, e in ipairs(X.auditEntries()) do if e.action == "config" and e.field == "IdentityMultiAccount" then cfg = e end end
-tick()
-check(opt ~= nil and opt.args.ok == true and EC.sandbox("IdentityMultiAccount", false) == true
-    and #pushes(ad, "identity.verified") == 1,
-    "admin.option is answered for an administrator the policy refuses, and the change verifies them")
-check(cfg ~= nil and cfg.admin == "fs2-ad" and imp ~= nil and imp.admin == "fs2-ad",
-    "a policy-refused administrator is audited as the login it verifiably is, not as a bare claim")
-
--- ----- a failed identity-file write backs off instead of reopening the file every second -----
-md = fresh()
-local opens, realWriter = 0, getFileWriter
-getFileWriter = function(path, create, append)
-    if path == Id.FILE then opens = opens + 1 end
-    return realWriter(path, create, append)
-end
-writerDeny[Id.FILE] = true
-local w1, w2 = fsPlayer("fs2-w1", mgT(270), 90), fsPlayer("fs2-w2", mgT(271), 91)
-onlinePlayers = { w1, w2 }
-local wFirst = { S.login(w1), S.login(w2) }
-nowMs = nowMs + 1000
-S.login(w1)
-local within = opens
-nowMs = nowMs + (Id.WRITE_RETRY_MS or 60000)
-writerDeny[Id.FILE] = nil
-local wAfter = S.login(w2)
-getFileWriter = realWriter
-check(wFirst[1] == nil and wFirst[2] == nil and within == 1 and opens == 2 and wAfter == "fs2-w2",
-    "after a failed write first sight leaves the identity file alone for a minute, then binds again")
-SV.IdentityMultiAccount = nil
-steamModeActive = false
-onlinePlayers = {}
-end)()
-
--- ===== 情境 PR：同一個 Steam 帳號的主帳號（誰都沒用過經濟時不定案；管理員手動指定）=====
--- 正式服的形狀：兩個登入帳號都由 companion 匯入、都沒用過經濟，canon 已依白名單編號記成較舊的那個。
-io.write("scenario PR: the primary of a Steam account nobody used the economy with, and the administrator's choice\n")
-;(function()
-local Id, Mg = EC.Identity, S.Merge
-local SV = SandboxVars.MinidoracatEconomy
-local function seat(name, text, id)
-    local p = mgPlayer(name, text)
-    p.onlineId = id
-    return p
-end
-local function pushes(p, command)
-    local out = {}
-    for _, s in ipairs(sentCommands) do
-        if s.player == p and s.command == command then out[#out + 1] = s.args end
-    end
-    return out
-end
-local function restart()
-    nowMs = nowMs + 1000
-    fire("OnServerStarted")
-    return S.modData()
-end
-local function row(name)
-    for _, r in ipairs(Id.loginsPage({ filter = "all", page = 1 }, nowMs).rows or {}) do
-        if r.name == name then return r end
-    end
-end
-local md = mgWorld()
-SV.IdentityMultiAccount = nil
-local P = mgT(300)
-local function line(rec) rec.v = 1; rec.at = nowMs; return EC.jsonEncode(rec) end
-files[Id.FILE] = { lines = {
-    line({ k = "import", by = "COMPANION", src = "COMPANION", gen = 1, count = 3 }),
-    line({ k = "bind", name = "pr-old", sid = P, exact = true, src = "COMPANION" }),
-    line({ k = "bind", name = "pr-new", sid = P, exact = true, src = "COMPANION" }),
-    line({ k = "canon", sid = P, name = "pr-old", rule = "whitelistId", src = "COMPANION" }),
-    line({ k = "bind", name = "pr-boss", sid = mgT(301), exact = true, src = "COMPANION" }),
-}, opens = 0 }
-md = restart()
-local base = #mgRecs()
-local oldP, newP = seat("pr-old", P, 1), seat("pr-new", P, 2)
-onlinePlayers = { newP }
-check(S.principal(newP) == "pr-new" and S.principal(oldP) == "pr-old" and #mgRecs() == base,
-    "PR-1: a Steam account whose logins never used the economy has no primary: the login in use is let in, though an earlier tie-break recorded the other one")
-local rNew, rOld = row("pr-new"), row("pr-old")
-check(rNew ~= nil and rNew.policy == "open" and rNew.account == nil and rNew.merge == "blocked" and rNew.why[1] == "unused"
-    and rOld ~= nil and rOld.policy == "open",
-    "PR-2: the identity page lists both logins as open, and the merge plan waits for one of them to use the economy")
-nowMs = nowMs + 700
-fire("OnClientCommand", EC.COMMAND_MODULE, "hello", newP, {})
-local recs = mgRecs("canon")
-local last = recs[#recs]
-check(S.principal(oldP) == nil and S.principal(newP) == "pr-new" and last.name == "pr-new" and last.replace == true
-    and Id.view().canon[P].name == "pr-new",
-    "PR-3: the first login to use the economy becomes the primary and replaces the recorded canonical; the other login is kept out")
-md = restart()
-L.credit("pr-old", "survivor", 30, "SYSTEM_MINT", { requestId = "pr-old-credit", reasonCode = "t" })
-md.firstSeen["pr-old"] = 0
-check(S.principal(seat("pr-new", P, 2)) == "pr-new" and S.principal(seat("pr-old", P, 1)) == nil,
-    "PR-4: after a restart the decision stands, even when the other login gets money and an older first use: a primary that used the economy is never replaced on its own")
--- the administrator's choice
-local boss = seat("pr-boss", mgT(301), 9); boss.role = "admin"
-newP = seat("pr-new", P, 2)
-onlinePlayers = { boss, newP }
-local function primary(who, name, reason)
-    nowMs = nowMs + 700
-    sentCommands = {}
-    fire("OnClientCommand", EC.COMMAND_MODULE, "admin.identity", who, { action = "primary", requestId = "pr" .. nowMs,
-        name = name, reason = reason })
-    local s = lastSent("admin.identity")
-    return s and s.args or {}
-end
-local denied = primary(newP, "pr-old", "mine")
-local noReason = primary(boss, "pr-old", "")
-check(denied.ok == false and denied.error == "forbidden" and denied.status == nil and noReason.ok == false
-    and noReason.error ~= nil and Id.view().canon[P].name == "pr-new",
-    "PR-5: only the write role may choose a primary, and only with a reason; a refusal changes nothing")
-local oldWallet = L.getBalance("pr-old", "survivor").available
-local set = primary(boss, "pr-old", "the player asked for the older login")
-local told = pushes(newP, "identity.unverified")
-check(set.ok == true and set.primary == "pr-old" and S.principal(seat("pr-old", P, 1)) == "pr-old"
-    and S.principal(newP) == nil and #told == 1 and told[1].reason == "one_account"
-    and L.getBalance("pr-old", "survivor").available == oldWallet and md.firstSeen["pr-new"] ~= nil,
-    "PR-6: the administrator's choice takes over at once and the login it keeps out is told so; no wallet or record moves")
-local _, g = mgMember("pr-new")
-local ring, file = nil, nil
-for _, e in ipairs(X.auditEntries()) do
-    if e.action == "IDENTITY_PRIMARY" and e.target == "pr-old" then ring = e end
-end
-proofSettle()
-for _, l in ipairs(files[X.auditPath(nowMs)] and files[X.auditPath(nowMs)].lines or {}) do
-    local rec = EC.jsonDecode(l)
-    if type(rec) == "table" and rec.action == "IDENTITY_PRIMARY" and rec.target == "pr-old" then file = rec end
-end
-recs = mgRecs("canon")
-check(ring ~= nil and ring.field == "ADMIN" and ring.admin == "pr-boss" and ring.reason == "the player asked for the older login"
-    and ring.steamId == nil and ring.before == nil and file ~= nil and file.steamId == P and file.before == "pr-new"
-    and recs[#recs].rule == "admin" and recs[#recs].src == "ADMIN" and recs[#recs].replace == true
-    and g ~= nil and g.account == "pr-old" and mgMember("pr-new").reason == "alias_online",
-    "PR-7: the choice is audited (SteamID and the replaced login only in the file), written to the identity file, and the merge plan follows it")
-set = primary(boss, "pr-new", "back to the login in use")
-local back = pushes(newP, "identity.verified")
-md = restart()
-check(set.ok == true and #back == 1 and S.principal(seat("pr-new", P, 2)) == "pr-new"
-    and S.principal(seat("pr-old", P, 1)) == nil,
-    "PR-8: choosing the other login lets the online player back in without a new login, and the choice survives a restart over an older first use")
-md.identity.merged["pr-qb"] = { into = "pr-qa" }
-files[Id.FILE].lines[#files[Id.FILE].lines + 1] = line({ k = "bind", name = "pr-qa", sid = mgT(302), exact = true, src = "COMPANION" })
-files[Id.FILE].lines[#files[Id.FILE].lines + 1] = line({ k = "bind", name = "pr-qb", sid = mgT(302), exact = true, src = "COMPANION" })
-md = restart()
-onlinePlayers = { boss }
-local mergedRefused = primary(boss, "pr-qa", "test")
-local alone = primary(boss, "pr-boss", "test")
-check(mergedRefused.ok == false and mergedRefused.error == "merged_group"
-    and (mergedRefused.name == "pr-qa" or mergedRefused.name == "pr-qb") and alone.ok == false and alone.error == "not_grouped",
-    "PR-9: a Steam account whose logins took part in a merge keeps its account, and a login with no other login has nothing to choose")
-steamModeActive = false
-onlinePlayers = {}
-end)()
-
--- 死亡的簿記不能因身分未確認或死亡事件沒來而漏掉：已領信件照樣結清、開新生命，否則崩潰後會再送一次。
-io.write("scenario DU: a death the identity could not verify, or whose event never came\n")
+io.write("scenario DU: offline marks and late deaths\n")
 ;(function()
 local M, Rc = S.Mailbox, S.Recovery
-local md = mgWorld()
+mgWorld()
 local settledEvents, diedNames, refused = {}, {}, {}
 local realEmit = X.emit
 X.emit = function(kind, fields)
@@ -22245,12 +20717,12 @@ X.emit = function(kind, fields)
     return realEmit(kind, fields)
 end
 local function tick(ms)
-    nowMs = nowMs + (ms or EC.Identity.SCAN_MS)
+    nowMs = nowMs + (ms or 1000)
     fire("OnTickEvenPaused")
 end
 local function hello(who) nowMs = nowMs + 600; fire("OnClientCommand", EC.COMMAND_MODULE, "hello", who, {}) end
-local function seat(name, text, id, hours)
-    local p = mgPlayer(name, text)
+local function seat(name, _, id, hours)
+    local p = fakePlayer(name)
     p.onlineId, p.hours, p.x, p.y = id, hours or 0, 101, 200
     p.inventory = fakeInventory(1000)
     return p
@@ -22266,134 +20738,6 @@ local function refusedCount(id)
     return n
 end
 
--- DU-1: login du-m (bound to Steam A) claims, stashes the bandages, logs into du-m from Steam B
--- (the password is all the server checks: ServerWorldDatabase.authClient), dies unverified,
--- respawns, and comes back from Steam A on the new character's early row. The unverified death
--- settles nothing (its name is no proof) but marks the claim, so the early row is refused it.
-local A_, B_ = mgT(201), mgT(202)
-local ma = seat("du-m", A_, 5, 10)
-onlinePlayers = { ma }
-tick()
-assert(S.login(ma) == "du-m")
-local lm = M.add("du-m", { item = "Base.Bandage", qty = 2, kind = "shop" })
-assert(M.claim(ma, lm.id).ok)
-ma.inventory.items = {}                    -- stashed in a container
-local mb = seat("du-m", B_, 5, 12)
-onlinePlayers = { mb }
-tick()
-assert(S.login(mb) == nil)
-mb.modData[EC.PLAYER_MODDATA_KEY] = { pendingOuts = { ["1600000000000:1"] = { protocol = 2, epoch = "1600000000000", seq = 1 } } }
-mb.dead = true
-fire("OnCharacterDeath", mb)
-fire("OnNewGame", seat("du-m", B_, nil, 0), nil)
-local mb2 = seat("du-m", B_, 5, 0)
-onlinePlayers = { mb2 }
-tick()
-local ma2 = seat("du-m", A_, 5, 0.5)
-onlinePlayers = { ma2 }
-tick()
-hello(ma2)
-local entryM = M.entryOf("du-m", lm.id)
-check(entryM.state == "claimed" and entryM.lifeBreak ~= nil and ma2.inventory.count("Base.Bandage") == 0
-    and Rc.life("du-m") == 0 and settledFor("du-m") == nil and refusedCount(lm.id) == 1 and #diedNames == 0,
-    "DU-1: a death while the seat was unverified marks the login's claims: nothing comes back on the verified return, nothing is settled")
-
--- DU-2: an impostor renamed to a victim's login (a suspected rename) dies: the victim's claims stay
-local vv = seat("du-v", mgT(203), 6, 10)
-onlinePlayers = { vv }
-tick()
-assert(S.login(vv) == "du-v")
-local lv = M.add("du-v", { item = "Base.Bandage", qty = 1, kind = "shop" })
-assert(M.claim(vv, lv.id).ok)
-local X_ = mgT(204)
-local xx = seat("du-x", X_, 7, 3)
-onlinePlayers = { xx }
-tick()
-assert(S.login(xx) == "du-x")
-xx.dead = true
-fire("OnCharacterDeath", xx)
-fire("OnNewGame", seat("du-x", X_, nil, 0), nil)
-local xv = seat("du-v", X_, 7, 0)            -- the respawned seat renamed to the victim
-onlinePlayers = { xv }
-tick()
-local suspect = EC.Identity.observe(xv)
-xv.dead = true
-fire("OnCharacterDeath", xv)
-check(suspect ~= nil and suspect.suspect == true and M.entryOf("du-v", lv.id).state == "claimed"
-    and M.entryOf("du-v", lv.id).lifeBreak == nil and Rc.life("du-v") == 0 and settledFor("du-v") == nil,
-    "DU-2: an impostor flagged as a rename dying under a victim's name touches nothing of the victim's")
-
--- DU-2b: an impostor the rename rules did not flag (it waited out the windows) dies under the
--- victim's name: the victim's letter is only marked, and the victim's next save spends the mark
-local vw = seat("du-w", mgT(205), 13, 10)
-onlinePlayers = { vw }
-tick()
-assert(S.login(vw) == "du-w")
-local lw = M.add("du-w", { item = "Base.Bandage", qty = 1, kind = "shop" })
-assert(M.claim(vw, lw.id).ok)
-local iw = seat("du-w", mgT(206), 14, 2)
-onlinePlayers = { iw }
-tick()
-local flagW = EC.Identity.observe(iw)
-iw.dead = true
-fire("OnCharacterDeath", iw)
-local markedW = M.entryOf("du-w", lw.id).lifeBreak == true and M.entryOf("du-w", lw.id).state == "claimed"
-local vw2 = seat("du-w", mgT(205), 13, 12)
-onlinePlayers = { vw2 }
-tick()
-hello(vw2)
-check(S.login(iw) == nil and flagW ~= nil and flagW.suspect ~= true and markedW and Rc.life("du-w") == 0
-    and settledFor("du-w") == nil and M.entryOf("du-w", lw.id).lifeBreak == nil
-    and M.entryOf("du-w", lw.id).state == "claimed" and vw2.inventory.count("Base.Bandage") == 0,
-    "DU-2b: an unflagged impostor's death only marks the victim's letter, and the victim's next save spends the mark")
-
--- DU-6: the Steam-B death whose event never came (ConnectCoop took the seat first) and the object
--- was never verified: at the verified object's first sighting its claims are marked, not settled
-local A6, B6 = mgT(207), mgT(208)
-local na = seat("du-n", A6, 15, 10)
-onlinePlayers = { na }
-tick()
-local ln = M.add("du-n", { item = "Base.Bandage", qty = 2, kind = "shop" })
-assert(M.claim(na, ln.id).ok)
-na.inventory.items = {}
-local nb = seat("du-n", B6, 15, 12)
-onlinePlayers = { nb }
-tick()
-assert(S.login(nb) == nil)
-nb.dead = true                               -- no OnCharacterDeath, no CreatePlayer
-local na2 = seat("du-n", A6, 15, 0.5)
-onlinePlayers = { na2 }
-tick()
-hello(na2)
-check(M.entryOf("du-n", ln.id).state == "claimed" and na2.inventory.count("Base.Bandage") == 0
-    and Rc.life("du-n") == 0 and refusedCount(ln.id) == 1,
-    "DU-6: a never-verified object dead without its event marks the name's claims at the next first sighting: no redelivery")
--- DU-6b: the same object pruned before the next one comes
-local A7, B7 = mgT(209), mgT(210)
-local oa = seat("du-o", A7, 16, 10)
-onlinePlayers = { oa }
-tick()
-local lo = M.add("du-o", { item = "Base.Bandage", qty = 1, kind = "shop" })
-assert(M.claim(oa, lo.id).ok)
-oa.inventory.items = {}
-local ob = seat("du-o", B7, 16, 12)
-onlinePlayers = { ob }
-tick()
-ob.dead = true
-onlinePlayers = {}
--- (the prune keeps a seat that left within RESPAWN_MS: the jump below is far past it)
-tick(M.PRUNE_EVERY_MS + 1000)
-local markedO = M.entryOf("du-o", lo.id).lifeBreak == true
-local oa2 = seat("du-o", A7, 16, 0.5)
-onlinePlayers = { oa2 }
-tick()
-hello(oa2)
-check(markedO and M.entryOf("du-o", lo.id).state == "claimed" and oa2.inventory.count("Base.Bandage") == 0
-    and Rc.life("du-o") == 0,
-    "DU-6b: a never-verified dead object dropped by the prune marks the name's claims first: no redelivery")
-
--- DU-7..9: a mark lives in the rollback ledger too. A crash back to a world where the claim is
--- saved but the mark is not must not hand the letter to the new character's early row.
 local function crashTo(snap)
     proofSettle()
     onlinePlayers = {}
@@ -22401,39 +20745,7 @@ local function crashTo(snap)
     nowMs = nowMs + 1000
     fire("OnServerStarted")
 end
--- DU-7: the unverified death's mark
-local A8, B8 = mgT(211), mgT(212)
-local qa = seat("du-q", A8, 17, 10)
-onlinePlayers = { qa }
-tick()
-local lq = M.add("du-q", { item = "Base.Bandage", qty = 2, kind = "shop" })
-assert(M.claim(qa, lq.id).ok)
-qa.inventory.items = {}                      -- handed to another player, who saved
-local snapQ = proofSnapshot()
-local qb = seat("du-q", B8, 17, 12)
-onlinePlayers = { qb }
-tick()
-qb.dead = true
-fire("OnCharacterDeath", qb)
-crashTo(snapQ)
-local qa2 = seat("du-q", A8, 17, 0.5)
-onlinePlayers = { qa2 }
-tick()
-hello(qa2)
-check(M.entryOf("du-q", lq.id).state == "claimed" and M.entryOf("du-q", lq.id).lifeBreak ~= nil
-    and qa2.inventory.count("Base.Bandage") == 0 and Rc.life("du-q") == 0 and refusedCount(lq.id) == 1,
-    "DU-7: a rollback that forgot an unverified death's mark gets it back from the ledger: no redelivery, one refusal")
-local qa3 = seat("du-q", A8, 17, 12)
-onlinePlayers = { qa3 }
-tick()
-hello(qa3)
-local spentQ = M.entryOf("du-q", lq.id).lifeBreak == nil and qa3.inventory.count("Base.Bandage") == 0
-check(spentQ, "DU-7b: a save that holds the claim spends the mark the ledger put back")
-crashTo(proofSnapshot())                     -- an ordinary restart: the mark stays spent
-check(M.entryOf("du-q", lq.id).lifeBreak == nil and M.entryOf("du-q", lq.id).state == "claimed",
-    "DU-7c: a mark already spent is not put back again by the next start")
--- DU-8: the same with a CreatePlayer beside the living seat
-local rA = mgT(213)
+local rA = nil
 local ra = seat("du-r", rA, 18, 10)
 onlinePlayers = { ra }
 tick()
@@ -22451,8 +20763,7 @@ check(M.entryOf("du-r", lr.id).state == "claimed" and ra2.inventory.count("Base.
     and refusedCount(lr.id) == 1,
     "DU-8: a rollback that forgot a CreatePlayer's mark gets it back: the zero-hour row is refused the letter")
 -- DU-9: the claim itself was rolled back too (a lost claim) and the mark after it: the new
--- character's save below the claim is no proof it never had it
-local tA, tB = mgT(214), mgT(215)
+local tA = nil
 local ta = seat("du-t", tA, 19, 10)
 onlinePlayers = { ta }
 tick()
@@ -22460,11 +20771,7 @@ local lt = M.add("du-t", { item = "Base.Bandage", qty = 1, kind = "shop" })
 local snapT = proofSnapshot()
 assert(M.claim(ta, lt.id).ok)
 ta.inventory.items = {}
-local tb = seat("du-t", tB, 19, 12)
-onlinePlayers = { tb }
-tick()
-tb.dead = true
-fire("OnCharacterDeath", tb)
+fire("OnNewGame", seat("du-t", nil, nil, 0), nil)
 crashTo(snapT)
 local ta2 = seat("du-t", tA, 19, 0.5)
 onlinePlayers = { ta2 }
@@ -22486,22 +20793,20 @@ local function brkLines(name)
     end
     return n
 end
-local za = seat("du-z", mgT(216), 20, 10)
+local za = seat("du-z", nil, 20, 10)
 onlinePlayers = { za }
 tick()
 local lz = M.add("du-z", { item = "Base.Bandage", qty = 1, kind = "shop" })
 assert(M.claim(za, lz.id).ok)
-for _ = 1, 10 do fire("OnNewGame", seat("du-z", mgT(216), nil, 0), nil) end
+for _ = 1, 10 do fire("OnNewGame", seat("du-z", nil, nil, 0), nil) end
 local tenZ = brkLines("du-z")
 local lz2 = M.add("du-z", { item = "Base.Bandage", qty = 1, kind = "shop" })
 assert(M.claim(za, lz2.id).ok)
-fire("OnNewGame", seat("du-z", mgT(216), nil, 0), nil)
+fire("OnNewGame", seat("du-z", nil, nil, 0), nil)
 check(tenZ == 1 and brkLines("du-z") == 2 and M.entryOf("du-z", lz.id).lifeBreak ~= nil
     and M.entryOf("du-z", lz2.id).lifeBreak ~= nil,
     "DU-10: ten CreatePlayers over the same claims write one ledger mark; a new claim after them one more")
 
--- DU-3..5 without Steam mode: the seat is the login, the question is only whether the death came
-steamModeActive = false
 -- DU-3: health 0, the event never came, and a new character took the seat in that window (its
 -- CreatePlayer row has zero hours; the login's old row coming back alive is scenario RS): the new
 -- object's first sighting settles the dead one
@@ -22577,10 +20882,10 @@ local function tick(ms)
     nowMs = nowMs + (ms or 100)
     fire("OnTickEvenPaused")
 end
-local function far() tick(Rc.RESPAWN_MS + 1000) end   -- past the seat rule's window
+local function far() tick(Rc.RESPAWN_MS + 1000) end
 local function hello(who) nowMs = nowMs + 600; fire("OnClientCommand", EC.COMMAND_MODULE, "hello", who, {}) end
-local function seat(name, text, id, hours, items)
-    local p = mgPlayer(name, text)
+local function seat(name, _, id, hours, items)
+    local p = fakePlayer(name)
     p.onlineId, p.hours, p.x, p.y = id, hours or 0, 101, 200
     p.inventory = fakeInventory(1000)
     for _ = 1, items or 0 do p.inventory:AddItem(instanceItem("Base.Hammer")) end
@@ -22606,13 +20911,13 @@ tick()
 
 -- RS-1: rs-a dies; the client re-adds the dead player object and the server loads the last saved
 -- row: alive, a little under the death's hours, carrying what the corpse holds too
-local a1 = seat("rs-a", mgT(301), 21, 10, 3)
+local a1 = seat("rs-a", nil, 21, 10, 3)
 online(a1)
 tick()
 a1.dead = true
 fire("OnCharacterDeath", a1)
 local lifeA = Rc.life("rs-a")
-local b1 = seat("rs-a", mgT(301), 21, 9.5, 4)
+local b1 = seat("rs-a", nil, 21, 9.5, 4)
 -- the old row also carries an old pending out: a reconcile of it would act on that
 b1.modData[EC.PLAYER_MODDATA_KEY] = { pendingOuts = { ["1600000000000:7"] = { protocol = 2, epoch = "1600000000000", seq = 7 } } }
 local startsA = #(md.recovery.lives["rs-a"].starts or {})
@@ -22629,7 +20934,7 @@ check(sent(b1, "hello.ack") == 0 and M.reconcile(b1) == true and Rc.isPhantom(b1
     "RS-1c: no economy command, reconcile or session start acts for it")
 fire("OnCharacterDeath", b1)
 check(Rc.life("rs-a") == lifeA, "RS-1d: its death is no character's death: no new life")
-local b2 = seat("rs-a", mgT(301), 21, 9.5, 4)
+local b2 = seat("rs-a", nil, 21, 9.5, 4)
 online(b2)
 tick()
 check(killed(b2) and mgAudits("RESURRECTION", "carried") == 1 and sent(adm, "recovery.resurrection") == 1,
@@ -22638,26 +20943,26 @@ check(killed(b2) and mgAudits("RESURRECTION", "carried") == 1 and sent(adm, "rec
 -- RS-2: rs-c dies and makes a new character: its CreatePlayer row has zero hours and is first
 -- seen a tick later, within FRESH_STEPS of the probe's step. Left alone, the death's note goes,
 -- and the new character's next login is just a login
-local c1 = seat("rs-c", mgT(302), 22, 10, 3)
+local c1 = seat("rs-c", nil, 22, 10, 3)
 online(c1)
 tick()
 c1.dead = true
 fire("OnCharacterDeath", c1)
-fire("OnNewGame", seat("rs-c", mgT(302), nil, 0), nil)
-local c2 = seat("rs-c", mgT(302), 22, 0.05, 2)
+fire("OnNewGame", seat("rs-c", nil, nil, 0), nil)
+local c2 = seat("rs-c", nil, 22, 0.05, 2)
 online(c2)
 tick()
 local freshKept = untouched(c2, 2)
 online()
 far()
-local c3 = seat("rs-c", mgT(302), 23, 6, 2)
+local c3 = seat("rs-c", nil, 23, 6, 2)
 online(c3)
 tick()
 check(freshKept and untouched(c3, 2), "RS-2: a new character is left alone, and so is its next login")
 
 -- RS-3: rs-d dies and its client leaves before the seat is given back (stage 1 alone): the row
 -- stays the living one. The login comes back on a new connection in the same uptime: refused
-local d1 = seat("rs-d", mgT(303), 24, 10, 3)
+local d1 = seat("rs-d", nil, 24, 10, 3)
 online(d1)
 tick()
 d1.dead = true
@@ -22666,8 +20971,8 @@ online()
 far()
 tick(M.PRUNE_EVERY_MS + 1000)
 -- an object made for OnNewGame (never online) is no sighting of the login
-Rc.session(seat("rs-d", mgT(303), nil, 0))
-local d2 = seat("rs-d", mgT(303), 25, 9.8, 4)
+Rc.session(seat("rs-d", nil, nil, 0))
+local d2 = seat("rs-d", nil, 25, 9.8, 4)
 online(d2)
 tick()
 check(killed(d2), "RS-3: past a prune and an OnNewGame object, the login's old row on a new connection is refused")
@@ -22676,133 +20981,58 @@ check(killed(d2), "RS-3: past a prune and an OnNewGame object, the login's old r
 -- first seen dead and the note goes. That object's own death is an earlier session's: it does not
 -- count as an unprocessed death (rs-e, before any prune), nor is it noted again when the prune
 -- settles it (rs-e2). A later living row of the login is left alone either way
-local e1 = seat("rs-e", mgT(304), 26, 10, 3)
+local e1 = seat("rs-e", nil, 26, 10, 3)
 online(e1)
 tick()
 e1.dead = true
 fire("OnCharacterDeath", e1)
 online()
 far()
-local e2 = seat("rs-e", mgT(304), 27, 10, 3)
+local e2 = seat("rs-e", nil, 27, 10, 3)
 e2.dead = true
 online(e2)
 tick()
 online()
 far()
-local e3 = seat("rs-e", mgT(304), 59, 10, 3)
+local e3 = seat("rs-e", nil, 59, 10, 3)
 online(e3)
 tick()
-local ee1 = seat("rs-e2", mgT(321), 62, 10, 3)
+local ee1 = seat("rs-e2", nil, 62, 10, 3)
 online(ee1)
 tick()
 ee1.dead = true
 fire("OnCharacterDeath", ee1)
 online()
 far()
-local ee2 = seat("rs-e2", mgT(321), 63, 10, 3)
+local ee2 = seat("rs-e2", nil, 63, 10, 3)
 ee2.dead = true
 online(ee2)
 tick()
 online()
 tick(M.PRUNE_EVERY_MS + 1000)
-local ee3 = seat("rs-e2", mgT(321), 64, 10, 3)
+local ee3 = seat("rs-e2", nil, 64, 10, 3)
 online(ee3)
 tick()
 check(e2.health == nil and e2.inventory.count() == 3 and untouched(e3, 3) and untouched(ee3, 3),
     "RS-4: an object of the login first seen dead shows the death was saved: the note goes, and its own death is not a new one")
 
--- RS-5: an impostor's death under a victim's name (another SteamID: unverified) is never noted,
--- and the victim's next login is left alone
-local v1 = seat("rs-v", mgT(305), 28, 20, 2)
-online(v1)
-tick()
-online()
-far()
-local i1 = seat("rs-v", mgT(306), 29, 3, 1)
-online(i1)
-tick()
-i1.dead = true
-fire("OnCharacterDeath", i1)
-online()
-far()
-local v2 = seat("rs-v", mgT(305), 30, 20, 2)
-online(v2)
-tick()
-check(untouched(v2, 2),
-    "RS-5: a death the binding does not vouch for pins nothing on the name: the victim's login is left alone")
-
--- RS-6: the seat rule. a) rs-f's seat is given back at once under another name (a suspected
--- rename, unverified) - still the login's old row: refused
-local f1 = seat("rs-f", mgT(307), 31, 10, 3)
+-- A seat does not carry a login when a new object arrives.
+local f1 = seat("rs-f", nil, 31, 10, 3)
 online(f1)
 tick()
 f1.dead = true
 fire("OnCharacterDeath", f1)
-local f2 = seat("rs-x", mgT(307), 31, 9.9, 3)
+local f2 = seat("rs-x", nil, 31, 9.9, 3)
 online(f2)
 tick()
-check(S.login(f2) == nil and killed(f2), "RS-6a: a seat given back at once under another name is refused by the seat rule")
--- b) another SteamID on that onlineID is no return
-local g1 = seat("rs-g", mgT(308), 32, 10, 3)
-online(g1)
-tick()
-g1.dead = true
-fire("OnCharacterDeath", g1)
-local g2 = seat("rs-h", mgT(309), 32, 30, 2)
-online(g2)
-tick()
-check(untouched(g2, 2), "RS-6b: the seat rule needs the same SteamID")
--- c) the occupant it replaced must be dead
-local h1 = seat("rs-i", mgT(310), 33, 12, 2)
-online(h1)
-tick()
-local h2 = seat("rs-i", mgT(310), 33, 12, 2)
-online(h2)
-tick()
-check(untouched(h2, 2), "RS-6c: the seat rule needs the occupant it replaced to be dead")
--- d) without Steam mode: the seat rule holds within RESPAWN_MS of the replaced object's last
--- sighting (kept by a prune between the two stages); after it nothing does, and a name's
--- unprocessed death condemns nothing
-steamModeActive = false
-local k1 = seat("rs-k", nil, 34, 10, 3)
-online(k1)
-tick(M.PRUNE_EVERY_MS + 1000)               -- a prune with k1 online
-tick(M.PRUNE_EVERY_MS - 3000)               -- k1 seen; the next prune is 3 s away
-k1.dead = true
-fire("OnCharacterDeath", k1)
-online()                                    -- stage 1 took it
-tick(3500)                                  -- the prune runs between the two stages and keeps it
-local k2 = seat("rs-k", nil, 34, 9.5, 3)
-online(k2)
-tick()
-local j1 = seat("rs-j", nil, 35, 10, 3)
-online(j1)
-tick()
-j1.dead = true
-fire("OnCharacterDeath", j1)
-online()
-tick(Rc.RESPAWN_MS + 1000)
-local j2 = seat("rs-j", nil, 35, 9.5, 3)
-online(j2)
-tick()
-local q1 = seat("rs-q", nil, 39, 3, 1)
-online(q1)
-tick()
-q1.dead = true
-local q2 = seat("rs-q", nil, 40, 20, 2)
-online(q2)
-tick()
-check(killed(k2) and untouched(j2, 3) and untouched(q2, 2),
-    "RS-6d: without Steam mode the seat rule holds within RESPAWN_MS and nothing is judged by name")
-steamModeActive = true
-
+check(S.login(f2) == "rs-x" and untouched(f2, 3), "RS-6: a replacement login never inherits a dead seat")
 -- RS-7: an animal on a dead seat's onlineID (IsoAnimal extends IsoPlayer) is never judged
-local m1 = seat("rs-m", mgT(311), 36, 10, 3)
+local m1 = seat("rs-m", nil, 36, 10, 3)
 online(m1)
 tick()
 m1.dead = true
 fire("OnCharacterDeath", m1)
-local cow = seat("rs-m", mgT(311), 36, 50, 1)
+local cow = seat("rs-m", nil, 36, 50, 1)
 cow.__class = "IsoAnimal"
 online(cow)
 tick()
@@ -22811,7 +21041,7 @@ check(untouched(cow, 1), "RS-7: an animal is never judged")
 -- RS-8: a processed death that did not stick (the same object alive again) never reached the
 -- row: the minute prune drops the note while the object is still around; the next login, after
 -- that object's session is gone too, is left alone
-local n1 = seat("rs-n", mgT(312), 37, 10, 2)
+local n1 = seat("rs-n", nil, 37, 10, 2)
 online(n1)
 tick()
 n1.dead = true
@@ -22820,20 +21050,20 @@ n1.dead = false
 tick(M.PRUNE_EVERY_MS + 1000)
 online()
 tick(M.PRUNE_EVERY_MS + 1000)               -- the next prune drops n1's session
-local n2 = seat("rs-n", mgT(312), 38, 10.5, 2)
+local n2 = seat("rs-n", nil, 38, 10.5, 2)
 online(n2)
 tick()
 check(untouched(n2, 2), "RS-8: a death that did not stick is dropped from the notes by the prune")
 
 -- RS-9: a verified death the server has not processed yet (health 0, no event yet: ConnectCoop can
 -- take the seat in that window) counts too: the login on a new connection is refused
-local z1 = seat("rs-z", mgT(313), 41, 10, 3)
+local z1 = seat("rs-z", nil, 41, 10, 3)
 online(z1)
 tick()
 z1.dead = true
 online()
 tick()
-local z2 = seat("rs-z", mgT(313), 42, 9.7, 3)
+local z2 = seat("rs-z", nil, 42, 9.7, 3)
 online(z2)
 tick()
 check(killed(z2), "RS-9: a verified death not processed yet counts as well (another onlineID: not the seat rule)")
@@ -22841,7 +21071,7 @@ check(killed(z2), "RS-9: a verified death not processed yet counts as well (anot
 -- still the login's newest one and is noted, so the next reload is refused too
 online()
 tick(M.PRUNE_EVERY_MS + 1000)
-local z3 = seat("rs-z", mgT(313), 53, 9.7, 3)
+local z3 = seat("rs-z", nil, 53, 9.7, 3)
 online(z3)
 tick()
 check(killed(z3), "RS-9b: a refused reload does not hide the death it came from")
@@ -22856,19 +21086,19 @@ end
 
 -- RS-10: a death, a world save, a new character (players.db keeps it, hours on) and a crash back
 -- to that world save: the notes are process memory, so the new character logs in untouched
-local r1 = seat("rs-r", mgT(314), 43, 10, 3)
+local r1 = seat("rs-r", nil, 43, 10, 3)
 online(r1)
 tick()
 r1.dead = true
 fire("OnCharacterDeath", r1)
 local snapR = proofSnapshot()
-local r2 = seat("rs-r", mgT(314), 43, 0, 2)
+local r2 = seat("rs-r", nil, 43, 0, 2)
 online(r2)
 tick()
 crashTo(snapR)
 online()
 tick()
-local r3 = seat("rs-r", mgT(314), 44, 4, 2)
+local r3 = seat("rs-r", nil, 44, 4, 2)
 online(r3)
 tick()
 check(untouched(r3, 2), "RS-10: a crash back to a world save made after the death: the new character is left alone")
@@ -22876,16 +21106,16 @@ check(untouched(r3, 2), "RS-10: a crash back to a world save made after the deat
 -- RS-11: the death event never came and a new character took the seat; its first sighting
 -- settles that death late, which notes nothing (not the newest object), and the new
 -- character's next login is left alone
-local w1 = seat("rs-w", mgT(315), 45, 10, 3)
+local w1 = seat("rs-w", nil, 45, 10, 3)
 online(w1)
 tick()
 w1.dead = true
-local w2 = seat("rs-w", mgT(315), 45, 0, 2)
+local w2 = seat("rs-w", nil, 45, 0, 2)
 online(w2)
 tick()
 online()
 tick(M.PRUNE_EVERY_MS + 1000)
-local w3 = seat("rs-w", mgT(315), 46, 3, 2)
+local w3 = seat("rs-w", nil, 46, 3, 2)
 online(w3)
 tick()
 check(untouched(w3, 2) and Rc.life("rs-w") == 1,
@@ -22893,7 +21123,7 @@ check(untouched(w3, 2) and Rc.life("rs-w") == 1,
 
 -- RS-12: the object whose death set the note came back to life and logged out; the next login
 -- comes before any prune: the judgment itself sees that the death did not stick
-local y1 = seat("rs-y", mgT(316), 47, 10, 2)
+local y1 = seat("rs-y", nil, 47, 10, 2)
 online(y1)
 tick()
 y1.dead = true
@@ -22901,164 +21131,39 @@ fire("OnCharacterDeath", y1)
 y1.dead = false
 online()
 tick(Rc.RESPAWN_MS + 1000)
-local y2 = seat("rs-y", mgT(316), 48, 10.5, 2)
+local y2 = seat("rs-y", nil, 48, 10.5, 2)
 online(y2)
 tick()
 check(untouched(y2, 2), "RS-12: a death that did not stick is seen at the next login itself")
 
--- RS-13: an old row first seen while its SteamID cannot be read (unverified) is judged by login
--- once it is verified: a) at its first command, b) at the once-a-second first-sighting retry
-local t1 = seat("rs-t", mgT(317), 49, 10, 3)
+local t1 = seat("rs-t", nil, 49, 10, 3)
 online(t1)
 tick()
 t1.dead = true
 fire("OnCharacterDeath", t1)
 online()
 tick(Rc.RESPAWN_MS + 1000)
-local t2 = seat("rs-t", mgT(317), 50, 9.6, 3)
-local sidT = t2.steamId
+local t2 = seat("rs-t", nil, 50, 9.6, 3)
 t2.steamId = nil
 online(t2)
 tick()
-local sparedT = untouched(t2, 3)
-t2.steamId = sidT
 hello(t2)
-check(sparedT and killed(t2) and sent(t2, "hello.ack") == 0,
-    "RS-13a: an object verified after its first sighting is judged by login at its first command")
-local u1 = seat("rs-u", mgT(318), 51, 10, 3)
-online(u1)
-tick()
-u1.dead = true
-fire("OnCharacterDeath", u1)
-online()
-tick(Rc.RESPAWN_MS + 1000)
-local u2 = seat("rs-u", mgT(318), 52, 9.6, 3)
-local sidU = u2.steamId
-u2.steamId = nil
-online(u2)
-tick()
-local sparedU = untouched(u2, 3)
-u2.steamId = sidU
-tick(1100)
-check(sparedU and killed(u2), "RS-13b: an object verified after its first sighting is judged by login at the retry")
-
--- RS-15: a new character (its CreatePlayer bound the name) first seen unverified dies before its
--- first verified sighting: that late judgment does not take its own death for a new
--- character's, and its old row is refused
-fire("OnNewGame", seat("rs-xx", mgT(320), nil, 0), nil)
-local x1 = seat("rs-xx", mgT(320), 60, 0, 2)
-local sidX = x1.steamId
-x1.steamId = nil
+check(killed(t2) and sent(t2, "hello.ack") == 0 and EC.v1.principalOf(t2) == nil,
+    "RS-13: the dead login is refused without platform data, including through v1")
+fire("OnNewGame", seat("rs-xx", nil, nil, 0), nil)
+local x1 = seat("rs-xx", nil, 60, 0, 2)
 online(x1)
 tick()
-x1.steamId = sidX
 x1.hours, x1.dead = 2, true
 fire("OnCharacterDeath", x1)
 tick(1100)
 online()
 far()
-local x2 = seat("rs-xx", mgT(320), 61, 1.9, 2)
+local x2 = seat("rs-xx", nil, 61, 1.9, 2)
 online(x2)
 tick()
 check(killed(x2), "RS-15: a judgment after the object's own death keeps that death noted")
 steamModeActive = false
-onlinePlayers = {}
-end)()
-
--- ===== 情境 PO：公開 v1.principalOf（其他 MOD 用來決定把錢記到哪個經濟帳戶）=====
--- 只讀：已綁定且驗證通過回帳戶（合併的登入名回主帳號）；Steam 模式下還沒綁定的名字、SteamID 不符、
--- 分割畫面座位、一人一帳號擋下的登入名、被拒回歸的舊存檔、不是玩家的值都回 nil，問過之後
--- 綁定檔、主帳號紀錄與身分警示都沒變。世界資料載入前回 nil 在情境一開頭（PO-0）。
-io.write("scenario PO: v1.principalOf answers the account without writing identity records\n")
-;(function()
-local V, Id, Rc = EC.v1, EC.Identity, S.Recovery
-local SV = SandboxVars.MinidoracatEconomy
-local md = mgWorld()
-local multiWas = SV.IdentityMultiAccount
-local adm = fakePlayer("po-admin")
-adm.role, adm.onlineId, adm.hours = "admin", 90, 1
--- the first online player is the probe of the tick step (scenario RS)
-local function tick(ms)
-    adm.hours = adm.hours + 0.01
-    nowMs = nowMs + (ms or 100)
-    fire("OnTickEvenPaused")
-end
-local function seat(name, text, id, hours)
-    local p = mgPlayer(name, text)
-    p.onlineId, p.hours, p.x, p.y = id, hours or 1, 101, 200
-    p.inventory = fakeInventory(1000)
-    p.setPrimaryHandItem = function(_, it) p.primary = it end
-    p.setSecondaryHandItem = function(_, it) p.secondary = it end
-    p.clearWornItems = function() end
-    p.clearAttachedItems = function() end
-    p.getBodyDamage = function() return { setOverallBodyHealth = function() end } end
-    p.setHealth = function(_, v) p.health = v; if v <= 0 then p.dead = true end end
-    return p
-end
-local function online(...) onlinePlayers = { adm, ... } end
-local function binds(name)
-    local n = 0
-    for _, r in ipairs(mgRecs("bind")) do if r.name == name then n = n + 1 end end
-    return n
-end
-local function ask(p)
-    local ok, account = pcall(V.principalOf, p)
-    if not ok then return "raised" end
-    return account
-end
-online()
-tick()
-check(type(V.principalOf) == "function" and V.CAPABILITIES.principalOf == true,
-    "PO-1: the server facade carries principalOf and declares CAPABILITIES.principalOf")
-
--- IdentityMultiAccount on (mgWorld): two logins of one Steam account both bind on first sight
-local A_ = mgT(401)
-local ann, alt = seat("po-ann", A_, 31), seat("po-alt", A_, 32)
-online(ann, alt)
-tick()
-check(binds("po-ann") == 1 and binds("po-alt") == 1 and ask(ann) == "po-ann",
-    "PO-2: a bound, verified player answers its own account")
-md.identity.merged["po-alt"] = { into = "po-ann" }
-local mergedAccount = ask(alt)
-md.identity.merged["po-alt"] = nil
-check(mergedAccount == "po-ann", "PO-3: a login merged into another answers the account it was merged into")
-
--- from here to PO-6 no tick runs: the per-tick first sighting would bind and judge for real
-local lines, alertsBefore = #mgRecs(), Id.status().alertCount
-SV.IdentityMultiAccount = nil
-md.firstSeen["po-ann"] = 0
-local blocked, primary = ask(alt), ask(ann)
-check(blocked == nil and primary == "po-ann",
-    "PO-4: with the one-account policy on, the login it keeps out answers nil and the Steam account's primary answers its account")
-local wrong = seat("po-ann", mgT(402), 33)
-local fresh = seat("po-new", mgT(403), 34)
-Id.observe(fresh)                 -- its seat is seen and not renamed: first sight would bind it
-local split = seat("po-ann", A_, 35); split.playerNum = 1
-check(ask(wrong) == nil and ask(fresh) == nil and ask(split) == nil
-    and ask("po-ann") == nil and ask({}) == nil and ask(nil) == nil,
-    "PO-5: nil, without raising, for a bound name on another SteamID, a name with no binding on file, a split-screen seat and a value that is not a player")
-check(#mgRecs() == lines and #mgRecs("primary") == 0 and binds("po-new") == 0 and Id.status().alertCount == alertsBefore,
-    "PO-6: asking wrote nothing: no binding for the unbound name, no one-account primary, no sid_mismatch or one_account alert")
-check(S.login(fresh) == "po-new" and binds("po-new") == 1 and ask(fresh) == "po-new",
-    "PO-7: once first sight binds the name (the player's own first command or the per-tick sighting), principalOf answers it")
-
--- PO-8: the dead login's old row given back alive is a refused return (scenario RS-1)
-local d1 = seat("po-dead", mgT(404), 41, 10)
-online(d1)
-tick()
-d1.dead = true
-fire("OnCharacterDeath", d1)
-local d2 = seat("po-dead", mgT(404), 41, 9.5)
-online(d2)
-tick()
-check(Rc.isPhantom(d2) and Id.principalOf(d2) == "po-dead" and ask(d2) == nil,
-    "PO-8: a refused return answers nil although its binding still matches")
-
-steamModeActive = false
-local free = seat("po-free", nil, 50)
-check(ask(free) == "po-free" and binds("po-free") == 0,
-    "PO-9: without Steam mode there is no binding to require: the login answers and nothing is bound")
-SV.IdentityMultiAccount = multiWas
 onlinePlayers = {}
 end)()
 
@@ -26167,8 +24272,8 @@ server("rewards.checkin", { requestId = claimId, ok = false, error = "stale_requ
     state = { canClaim = true, day = "20260906", claimedCount = 0 }, seq = 2 })
 server("rewards.state", { canClaim = true, day = "20260906", claimedCount = 0, seq = 3 })
 server("mail.claim", { unclaimed = 4 })
-check(C.rewards == nil and C.unclaimed == 0 and #heard == 1 and heard[1] == "checkin",
-    "RC-3: a claim reply, a push and a mail count that left before the refusal end the claim but bring none of it back")
+check(C.rewards == nil and C.unclaimed == 0 and #heard == 0,
+    "RC-3: after revocation a claim, push or mail reply for the old account cannot reach the new page")
 added.OnCreatePlayer(0)                      -- respawns as a character the server does verify
 local rehello = out[#out] == "hello"
 server("rewards.state", { canClaim = false, day = "20260906", claimedCount = 0, seq = 10 })   -- the handshake's push, ahead of hello.ack
@@ -26192,7 +24297,7 @@ check(C.rewards ~= nil and C.rewards.canClaim == true and C.rewards.seq == 12
     "RC-4: a claim reply or a push older than the snapshot shown ends the claim but never replaces the snapshot")
 local shown, asked = C.rewards, #out
 added.OnCreatePlayer(0)                      -- a verified respawn
-check(shown ~= nil and C.rewards == shown and #out == asked + 1 and out[#out] == "rewards.state",
+check(shown ~= nil and C.rewards == shown and #out == asked + 1 and out[#out] == "hello",
     "RC-2: a respawn keeps showing the account's reward state and asks for the new character's")
 local claim3 = C.checkin()
 server("rewards.checkin", { requestId = claim3, ok = true, amount = 10,
@@ -26221,6 +24326,29 @@ do
         and string.find(fromServer, key .. "QQ Bot|", 1, true) == 1 and string.find(noSource, key .. "Discord|", 1, true) == 1,
         "RC-8: the deposit notice names its source and formats its points like the amount (" .. tostring(fromTable) .. ")")
 end
+getPlayer = function() return { getUsername = function() return "Pine_04" end } end
+C.session, C.wallet = { login = "Pine_04" }, { balances = {} }
+server("identity.unverified", { seq = 100 })
+server("identity.verified", {})
+check(not C.session and not C.wallet and C.identityUnverified and out[#out] == "hello",
+    "a live rights change drops the old wallet and waits for a clean handshake")
+local notified
+C.onIdentity(function()
+    if not C.identityUnverified then notified = C.account() == "new-account" and C.unclaimed == 4 end
+end)
+server("hello.ack", { login = "new-login", account = "new-account", unclaimed = 4 })
+check(notified, "RC: the newly verified account and mail count are visible on the first redraw")
+C.session = { login = "old-login", account = "old-account" }
+C.myAuctions, C.auction, C.recoveryHeld = { selling = {} }, { items = {} }, 2
+local historySeen = false
+C.onWallet(function(kind) if kind == "history" then historySeen = true end end)
+server("identity.unverified", { seq = 200 })
+local wrong = C.login() == "Pine_04" and C.account() ~= "old-account"
+server("wallet.history", { entries = { { amount = 12 } } })
+server("auction.mine", { selling = { {} } })
+check(not historySeen and not C.myAuctions and not C.auction and C.recoveryHeld == 0,
+    "revocation drops auctions and history including delayed replies")
+check(wrong and C.identityUnverified, "the refused login never displays the previous wallet")
 require, EC.Client, Events, isClient = saved.require, saved.client, saved.events, saved.isClient
 sendClientCommand, getPlayer, getText = saved.send, saved.getPlayer, saved.getText
 if EC.v1 then EC.v1.Client = saved.v1client end

@@ -91,12 +91,6 @@ function Mk.ownerCount(username)
     return s and EC.countKeys(s) or 0
 end
 
--- An account merge (ECMerge) waits while the name still sells: a listing names its seller, and
--- after the merge nothing may point at the alias. It clears itself on sale, cancel or expiry.
-function Mk.mergeBlocker(name)
-    return Mk.ownerCount(name) > 0 and "live_listing" or nil
-end
-
 local function removeListing(id)
     local l = md.market.listings[id]
     if not l then return nil end
@@ -191,13 +185,12 @@ local function view(l)
     }
 end
 
--- Seller-side push: sold / expired / delisted happen without the seller asking, so the online
--- seller hears about it (toast + mailbox badge) instead of finding out on the next refresh.
-local function notify(username, fields)
-    local p = S.onlinePlayer(username)
-    if not p then return end
-    fields.unclaimed = M.unclaimed(username)
-    S.reply(p, "market.notice", fields)
+-- One account notice for each online login, with the badge after settlement.
+function Mk.notify(username, fields)
+    S.forAccount(S.accountOf(username), function(p)
+        fields.unclaimed = fields.unclaimed or M.unclaimed(username)
+        S.reply(p, "market.notice", fields)
+    end)
 end
 
 -- Search space on the server is what it can compare without translations: fullType, the script
@@ -551,7 +544,7 @@ function Mk.delist(admin, listingId, reason)
     returnListing(l, "delisted", { admin = admin, reason = reason })
     X.audit({ action = "delist", admin = admin, target = l.seller, field = listingId, before = tostring(l.item),
         after = tostring(l.price), currency = l.currency, reason = reason })
-    notify(l.seller, { kind = "delisted", listingId = l.id, item = l.item, qty = l.qty or 1, price = l.price,
+    Mk.notify(l.seller, { kind = "delisted", listingId = l.id, item = l.item, qty = l.qty or 1, price = l.price,
         currency = l.currency, reason = reason })
     return true
 end
@@ -627,7 +620,7 @@ function Mk.buy(player, args)
     X.emit("market.sold", { listingId = l.id, seller = l.seller, buyer = username, item = l.item, qty = qty, price = l.price, tax = tax, currency = currency, txId = res.txId, mailId = entry.id })
     X.market(l.seller, { kind = "sold", listingId = l.id, item = l.item, qty = qty, price = l.price, tax = tax, currency = currency, txId = res.txId, other = username })
     X.market(username, { kind = "bought", listingId = l.id, item = l.item, qty = qty, price = l.price, currency = currency, txId = res.txId, other = l.seller })
-    notify(l.seller, { kind = "sold", listingId = l.id, item = l.item, qty = qty, price = l.price, tax = tax, currency = currency, buyer = username })
+    Mk.notify(l.seller, { kind = "sold", listingId = l.id, item = l.item, qty = qty, price = l.price, tax = tax, currency = currency, buyer = username })
     local out = {
         ok = true, txId = res.txId, listingId = l.id, mailId = entry.id, item = l.item, qty = qty, price = l.price, tax = tax, currency = currency,
         balance = L.getBalance(username, currency).available,
@@ -658,7 +651,7 @@ function Mk.onTick()
     end
     for _, l in ipairs(dead) do
         returnListing(l, "expired")
-        notify(l.seller, { kind = "expired", listingId = l.id, item = l.item, qty = l.qty or 1, price = l.price,
+        Mk.notify(l.seller, { kind = "expired", listingId = l.id, item = l.item, qty = l.qty or 1, price = l.price,
             currency = l.currency })
     end
 end

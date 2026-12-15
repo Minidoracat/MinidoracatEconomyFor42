@@ -26,8 +26,6 @@ export interface CompanionConfig extends StorageLayout {
   /** Player <-> Steam mapping (read with zero locks: copy-then-open) */
   playersDb: string;
   whitelistDb: string;
-  /** SERVER_NAME: written into the identity export header so Lua can reject another server's file */
-  serverName: string;
   bind: string;
   port: number;
   /** HMAC-SHA256 shared with Watchcord. Empty secret is only tolerated on loopback (local dev). */
@@ -221,7 +219,6 @@ export function resolveConfig(envMap: NodeJS.ProcessEnv = process.env, cwd = pro
     playersDb: path.join(zomboidDir, "Saves", "Multiplayer", serverName, "players.db"),
     whitelistDb: path.join(zomboidDir, "db", `${serverName}.db`),
     stateDir,
-    serverName,
     bind: envOr(envMap, "BIND", "127.0.0.1"),
     port: envNumber(envMap, "PORT", 8477),
     hmacSecret: envMap.HMAC_SECRET ?? "",

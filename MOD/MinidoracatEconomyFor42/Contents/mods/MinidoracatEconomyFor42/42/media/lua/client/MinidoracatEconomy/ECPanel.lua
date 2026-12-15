@@ -2236,14 +2236,9 @@ end
 -- is where a long or a CJK name is read complete and handed to the clipboard by the window's own
 -- CopyAll. Pressing the row again closes it, the way every other note chip in this mod behaves;
 -- with no account to name there is nothing to open and nothing is opened.
--- While the server refuses this name (C.identityUnverified) the row says so and the window
--- carries the whole message with the login it was refused for - the one-account message when
--- that is the rule that refused it. A login merged into another account names both and says
--- whose money this window shows.
 function Panel:identityText()
     if C.identityUnverified then
-        local key = C.identityReason == "one_account" and "Player_IdentityOneAccountDetail" or "Player_IdentityUnverifiedDetail"
-        return getText(T .. key, C.login() or "-")
+        return getText(T .. "Player_IdentityUnverifiedDetail", C.login() or "-")
     end
     local account, login = self:username(), C.login()
     if account ~= nil and login ~= nil and account ~= login then
@@ -2263,15 +2258,27 @@ end
 -- follows it; a closed one is never reopened. Once the server answers this login again, what the
 -- open page asked while it was refused got no reply, so the page asks again.
 function Panel:onIdentityChanged()
+    if C.identityUnverified then
+        -- The page objects own copied rows, detail cards and outstanding reads. Drop them together.
+        local shown, record = self.shown, Detail.isOpen(self, "identity")
+        self:setVisible(false)
+        self:removeFromUIManager()
+        P.window = nil
+        if shown then
+            local win = P.instance()
+            if win then
+                win:setVisible(true)
+                if record then win:onIdentity() end
+            end
+        end
+        return
+    end
     self:layout()
     local body = self:identityText()
     if body ~= nil then
         Detail.update(self, "identity", getText(T .. "Player_IdentityTitle"), body, C.PanelCards.identity(self, body))
     end
-    if not C.identityUnverified and self.shown and not self.isCollapsed then
-        self:refresh()
-        if self.tab == "Wallet" then self:loadHistory() end
-    end
+    if self.shown and not self.isCollapsed then self:refresh() end
 end
 
 -- ----- market -----
@@ -4608,7 +4615,7 @@ function Panel:setVisible(visible)
         U.setAlpha(opacityPercent() / 100)   -- ModOptions may have changed it since the last open
         Keys.onFocus(self)
         self:layout()
-        self:refresh()
+        if not C.identityUnverified then self:refresh() end
         -- a player on a controller gets the window's focus the moment it appears
         if not was then Keys.takeJoypad(self, 0) end
     end

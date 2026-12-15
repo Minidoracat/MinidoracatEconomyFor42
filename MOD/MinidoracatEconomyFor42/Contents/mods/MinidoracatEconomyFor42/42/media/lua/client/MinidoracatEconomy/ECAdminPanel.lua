@@ -1474,7 +1474,7 @@ function Dialog:onAccept()
 end
 
 function Dialog:onCancel()
-    self.admin:closeDialog()
+    self.admin:closeDialog(true)
 end
 
 function Dialog:onConfirm()
@@ -1585,6 +1585,9 @@ function Dialog:layoutInside(maxW, maxH)
             hintNeed = math.max(hintNeed, PAD * 4 + labelW + (f.width or 200) + textWidth(f.hint))
         end
     end
+    if self.mode == "identity" then
+        hintNeed = textWidth(self.confirmLabel, UIFont.Medium) + textWidth(tr("Admin_Cancel")) + PAD * 2 + 76
+    end
     local width = math.min(maxW, math.max(560, math.min(720, math.floor(maxW * 0.7)), labelW + 380, hintNeed))
     -- a long label is truncated instead of pushing its field out of the dialog
     labelW = math.min(labelW, math.max(60, math.floor(width * 0.45)))
@@ -1607,6 +1610,7 @@ function Dialog:layoutInside(maxW, maxH)
     -- row plan: title, currency chips (adjust), one row per field (halves pair up when they fit),
     -- reason label + box, info lines, warning, message, buttons
     local rows = {}
+    if self.mode == "identity" then rows[#rows + 1] = { kind = "warn" } end
     if self.mode == "adjust" then rows[#rows + 1] = { kind = "currency" } end
     local pendingHalf = nil
     for _, f in ipairs(self.fields) do
@@ -1638,7 +1642,7 @@ function Dialog:layoutInside(maxW, maxH)
     -- The warning goes above the informational lines, and it is not one of them: a dialog that
     -- drops its own warning would be asking for a decision without saying what the decision
     -- means. Only the info and message rows may be dropped on a tight window.
-    if self.warnText then rows[#rows + 1] = { kind = "warn" } end
+    if self.warnText and self.mode ~= "identity" then rows[#rows + 1] = { kind = "warn" } end
     -- The acceptance sits directly under the warning it answers, and it is a core row like the
     -- warning: a window too small to show it would otherwise leave a confirm button that can
     -- never be enabled.
@@ -1658,7 +1662,7 @@ function Dialog:layoutInside(maxW, maxH)
     for level = 0, 2 do
         m = dialogMetrics(level)
         m.warn = math.min(#warnLines * (fontH.small + 4) + 12,
-            math.max(fontH.small + 12, math.floor(maxH * 0.3)))
+            math.max(fontH.small + 12, math.floor(maxH * (self.mode == "identity" and 0.5 or 0.3))))
         m.roles = math.min(#roleLines * (fontH.small + 4) + 12,
             math.max(fontH.small * 2 + 12, math.floor(maxH * 0.25)))
         core, total = m.title + PAD * 2, m.title + PAD * 2
@@ -1702,8 +1706,9 @@ function Dialog:layoutInside(maxW, maxH)
         if r.kind == "buttons" then
             r.y, r.h = buttonsY, m.button
             local slot = math.floor((width - PAD * 2 - 6) / 2)
-            local confirmW = math.max(90, math.min(textWidth(self.confirmLabel, UIFont.Medium) + 40, slot))
             local cancelW = math.max(60, math.min(textWidth(tr("Admin_Cancel")) + 30, slot))
+            if self.mode == "identity" then slot = width - PAD * 2 - 6 - cancelW end
+            local confirmW = math.max(90, math.min(textWidth(self.confirmLabel, UIFont.Medium) + 40, slot))
             self.confirmButton:setWidth(confirmW)
             self.confirmButton:setHeight(m.button)
             self.confirmButton:setX(width - PAD - confirmW)
@@ -2309,10 +2314,7 @@ function Admin:createChildren()
     self.wantedPage = C.AdminWanted.create(self, send, isPending, newRequestId)
     self:addChild(self.wantedPage)
 
-    -- The identity desk (ECAdminIdentity): SteamID bindings, the whitelist import, the
-    -- confirmation of conflicts and the choice of a main account. It sends admin.identity through
-    -- this controller's slot and nothing else; both confirmations are this controller's dialog
-    -- (mode "identity").
+    -- Both historical account actions require a name and a reason.
     self.identityPage = C.AdminIdentity.create(self, send, isPending, newRequestId)
     self:addChild(self.identityPage)
 
@@ -2424,8 +2426,6 @@ function Admin:setTab(tab)
     if self.tab ~= "Seasons" then self:leaveSeasons() end
     -- the overview always opens on its own first screen; the full supply view is a detail of it
     if tab == "Dashboard" then self.dashFull = false end
-    -- opening the identity page is what the overview's "new identity alerts" are new since
-    if tab == "Identity" then self:seeIdentityAlerts() end
     -- the detail window belongs to the page that opened it: leaving that page closes it
     D.close(self)
     filterCloseCombo(self.auditActorCombo)
@@ -2615,17 +2615,11 @@ end
 
 -- ----- the overview (tab "Dashboard") -----
 
--- The identity export states that leave an administrator something to do (Admin_Id_Export_*):
--- the file was refused or went missing, or bindings were applied without the reservations.
-P.EXPORT_PROBLEMS = { unreadable = true, server_mismatch = true, malformed = true, truncated = true,
-    replaced = true, reserve_suspect = true, missing = true }
-
 -- The "needs attention" rows and the two rail counts, rebuilt whenever one of their sources lands
 -- (admin.system: `attention` and the status blocks; the reconciliation overview's summary; the
 -- identity page's status; any supply) and never per frame. Only what has a problem is listed,
 -- each as a sentence, a muted detail and the page that deals with it (`go`; "full" = the full
--- supply view). The bubbles count what waits for a decision: records on the reconciliation desk;
--- conflicts, unread alerts and a broken binding file or export on the identity desk.
+-- supply view). Badges count recovery cases and incomplete legacy records.
 function Admin:rebuildAttention()
     local items = {}
     local function add(token, title, detail, go)
@@ -2641,31 +2635,9 @@ function Admin:rebuildAttention()
             getText(T .. "Admin_Ov_RecoveryDetail", numText(rec.accounts), numText(rec.online)), "Recovery")
     end
     local id = type(att.identity) == "table" and att.identity or EMPTY_ROW
-    local idCount = 0
-    if id.unreadable == true then
-        add("errorText", tr("Admin_Ov_IdFile"), tr("Admin_Ov_IdFileDetail"), "Identity")
-        idCount = idCount + 1
-    end
-    if id.damaged == true then
-        add("warn", tr("Admin_Ov_IdDamaged"), tr("Admin_Ov_IdDamagedDetail"), "Identity")
-        idCount = idCount + 1
-    end
-    local conflicts = tonumber(id.conflicts) or 0
-    if conflicts > 0 then
-        add("warn", getText(T .. "Admin_Ov_IdConflicts", numText(conflicts)), tr("Admin_Ov_IdConflictsDetail"), "Identity")
-        idCount = idCount + conflicts
-    end
-    -- the server counts alerts per uptime: a smaller count is a restart, and all of it is new
-    local alerts = tonumber(id.alerts) or 0
-    if alerts < self.alertsSeen then self.alertsSeen = 0 end
-    local fresh = alerts - self.alertsSeen
-    if fresh > 0 then
-        add("warn", getText(T .. "Admin_Ov_IdAlerts", numText(fresh)), tr("Admin_Ov_IdAlertsDetail"), "Identity")
-        idCount = idCount + fresh
-    end
-    if id.steam == true and P.EXPORT_PROBLEMS[id.export] then
-        add("warn", tr("Admin_Ov_IdExport"), getText(T .. "Admin_Id_Export_" .. id.export), "Identity")
-        idCount = idCount + 1
+    local review = tonumber(id.review) or 0
+    if id.unreadable or review > 0 then
+        add("warn", tr("Admin_Id_State_review"), tr("Admin_Tab_Identity"), "Identity")
     end
     local sys = type(self.system) == "table" and self.system or nil
     if sys then
@@ -2723,7 +2695,10 @@ function Admin:rebuildAttention()
     self.attentionItems = items
     for _, b in ipairs(self.subTabButtons) do
         if b.internal == "Recovery" then b.navBadge = held
-        elseif b.internal == "Identity" then b.navBadge = idCount end
+        elseif b.internal == "Identity" then
+            b.navBadge, b.navUnread = review, id.unreadable == true
+            b.tooltip = tr("Admin_Tab_Identity")
+        end
     end
     -- each row's button names where it goes; its tooltip carries the detail line whole
     for i, b in ipairs(self.attButtons) do
@@ -2737,18 +2712,6 @@ function Admin:rebuildAttention()
     if self.tab == "Dashboard" and self.g ~= nil then
         self:layout()
         if C.Keyboard then C.Keyboard.invalidate(self.owner) end
-    end
-end
-
--- The overview's identity alerts are the ones that arrived since the Identity page was last up.
--- Session memory only: nothing is acknowledged on the server, and a new session starts from the
--- whole uptime's count again.
-function Admin:seeIdentityAlerts()
-    local id = type(self.attention) == "table" and self.attention.identity or nil
-    local alerts = type(id) == "table" and tonumber(id.alerts) or nil
-    if alerts ~= nil and alerts ~= self.alertsSeen then
-        self.alertsSeen = alerts
-        self:rebuildAttention()
     end
 end
 
@@ -5080,7 +5043,7 @@ function Admin:onEscape()
         if combo and combo.expanded then filterCloseCombo(combo); return true end
         combo = self.dialog.roleHaveCombo
         if combo and combo.expanded then filterCloseCombo(combo); return true end
-        self:closeDialog()
+        self:closeDialog(true)
         return true
     end
     -- on the reconciliation page Escape stops a queue that is running; it is not a way out of the
@@ -5362,7 +5325,8 @@ function Admin:dialogError(dlg, body)
     if dlg then self:layoutDialog() end
 end
 
-function Admin:closeDialog()
+function Admin:closeDialog(...)
+    local restore = ...
     local dlg = self.dialog
     if not dlg then return end
     -- A rotation this very box confirmed and the client cooldown has not let out yet goes with
@@ -5370,12 +5334,17 @@ function Admin:closeDialog()
     -- a command that leaves *after* the host closed the question is a season turned by nobody.
     -- One already on the wire is left alone -- unknown is not cancelled.
     if dlg.mode == "season" then self:dropUnsentSeasonStart() end
+    if dlg.mode == "identity" and dlg.submitted and deferred["admin.identity"] then
+        deferred["admin.identity"], pendingAt["admin.identity"] = nil, nil
+        self.identityPage.sent, dlg.submitted = nil, nil
+    end
     self.dialog = nil
     self.modalGuard:setVisible(false)
     dlg:unfocusAll()
     dlg:setVisible(false)
     self:removeChild(dlg)
     self:updateEnabled()
+    if restore and dlg.mode == "identity" then self.identityPage:restoreRecord(dlg) end
 end
 
 -- Local validation first (the server re-validates everything); then one command with a fresh
@@ -5408,8 +5377,7 @@ function Admin:submitDialog(dlg)
         self:sendSeasons({ action = "start", expectedSeason = dlg.seasonExpected, reason = reason }, dlg)
         return
     end
-    -- The identity conflicts the box listed, moved to the whitelist's SteamID, or the login it named
-    -- made its Steam account's main account (ECAdminIdentity).
+    -- Only the login named by the confirmation, never the current selection.
     if dlg.mode == "identity" then
         self.identityPage:sendDialog(reason, dlg)
         return
@@ -6202,17 +6170,15 @@ function Admin:onReply(kind, args)
     elseif kind == "wanted" then
         self.wantedPage:onReply(args)
     elseif kind == "identity" then
+        if not self:readAllowed() then
+            self:clearData()
+            self:layout()
+            return
+        end
         self.identityPage:onReply(args)
-        -- the identity page's status carries the same counts as the overview's (Id.attention)
-        local st = type(args.status) == "table" and args.status or nil
-        if st then
+        if type(args.status) == "table" then
             self.attention = self.attention or {}
-            self.attention.identity = { steam = st.steam, unreadable = st.unreadable, damaged = st.damaged == true,
-                conflicts = st.conflictCount, alerts = st.alertCount,
-                export = type(st.export) == "table" and st.export.status or nil }
-            if self.tab == "Identity" then
-                self.alertsSeen = tonumber(st.alertCount) or self.alertsSeen
-            end
+            self.attention.identity = args.status
             self:rebuildAttention()
         end
     end
@@ -6304,13 +6270,7 @@ function Admin:onTimeout(command)
     if command == "admin.whitelist" then self.whitelistPage:onTimeout(command) end
     if command == "admin.entitlements" then self.entitlementsPage:onTimeout() end
     if command == "admin.wanted" then self.wantedPage:onTimeout() end
-    if command == "admin.identity" then
-        self.identityPage:onTimeout()
-        if self.dialog ~= nil and self.dialog.mode == "identity" then
-            self.dialog.message = { text = getText(T .. "Admin_Timeout", label), error = true }
-            self:layoutDialog()
-        end
-    end
+    if command == "admin.identity" then self.identityPage:onTimeout() end
     if command == "admin.adjust" or command == "admin.freeze" or command == "admin.config" or command == "admin.sources" or command == "admin.option" or command == "admin.catalog" or command == "admin.listings" or command == "admin.auctions" or command == "admin.reclaim" then
         if self.dialog then
             self.dialog.message = { text = getText(T .. "Admin_Timeout", label), error = true }
@@ -6509,10 +6469,7 @@ function Admin:rebuildAudit()
                 changeToken = change and "text" or "textFaint"
                 change = change or "-"
             end
-            -- a refused companion export carries no admin reason: its own detail (code and facts)
-            -- is why it was refused, worded the way the identity page words it
-            local reason = e.reason ~= nil and tostring(e.reason)
-                or (action == "IDENTITY_EXPORT_REJECTED" and C.AdminIdentity.exportDetailText(e.detail)) or "-"
+            local reason = e.reason ~= nil and tostring(e.reason) or "-"
             local txId = tostring(e.txId or "-")
             local admin = auditActorText(action, e)
             local actionText = auditActionText(action)
@@ -7285,6 +7242,7 @@ function Admin:updateEnabled()
         local mayConfirm = self:dialogAllowed()
         local busy = isPending("admin.adjust") or isPending("admin.freeze") or isPending("admin.config") or isPending("admin.sources") or isPending("admin.option") or isPending("admin.catalog") or isPending("admin.listings") or isPending("admin.auctions") or isPending("admin.recovery") or isPending("admin.seasons") or isPending("admin.reclaim")
         local ok = mayConfirm and not busy
+        if dlg.mode == "identity" then ok = ok and not dlg.submitted and self.identityPage:canWrite() end
         -- a decision over data the server could not prove needs its own explicit acceptance
         -- first: until the gate is ticked the confirm button is not pressable at all
         if dlg.requireAccept and dlg.accepted ~= true then ok = false end
@@ -9097,7 +9055,7 @@ function Admin:clearData()
     -- longer allowed to read
     self.pendingSeason, self.seasonUnknown = nil, nil
     -- an abandoned request that already left still counts as the previous one for the cooldown
-    for _, command in ipairs({ "admin.seasons", "admin.option" }) do
+    for _, command in ipairs({ "admin.seasons", "admin.option", "admin.identity" }) do
         if pendingAt[command] ~= nil and deferred[command] == nil then doneAt[command] = EC.now() end
         pendingAt[command] = nil
     end
@@ -9217,6 +9175,11 @@ function Admin:prerender()
     local rotation = deferred["admin.seasons"]
     if rotation ~= nil and rotation.args.action == "start" and not self:manageAllowed() then
         self:cancelDeferredSeason(rotation.args.requestId)
+    end
+    local identity = deferred["admin.identity"]
+    if identity and identity.args.action ~= "status" and not self:writeAllowed() then
+        deferred["admin.identity"], pendingAt["admin.identity"] = nil, nil
+        self.identityPage:onReply({ requestId = identity.args.requestId, ok = false, error = "forbidden" })
     end
     local adjustment = deferred["admin.adjust"]
     if adjustment and (not self:writeAllowed()
@@ -9664,7 +9627,6 @@ function P.create(owner)
     -- the window opens on the overview: what needs attention, then the money at a glance
     o.tab = "Dashboard"
     o.dashFull = false
-    o.alertsSeen = 0      -- identity alerts counted when the Identity page was last on screen
     -- the player tab opens on the account list: "who holds what" is a question the server can
     -- answer with nothing typed in, and the operate mode needs a target first
     o.playerMode = "list"

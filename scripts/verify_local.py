@@ -4,9 +4,7 @@
 
  翻譯檔分類              — IG_UI.json／UI.json／Sandbox.json 的鍵要以 IGUI_／UI_／Sandbox_ 開頭（JSON 壞掉也列）
  簡中帳目用「账」         — OpenCC tw2sp 把帳目的「帳」轉成「帐」（帳篷的帐）；CN 不得出現「帐」
- 12b. 伺服器身分入口     — getUsername() 是客戶端送的名字；server/、shared/ 只准身分模組
-                           （ECIdentity.lua）自由使用，ECServer.lua 只准持平或減少（S.login／
-                           S.onlineLogin／S.onlineNames／claimedName 的實作），其他檔一律 0；
+ 12b. 伺服器身分入口     — server/、shared/ 只有 ECIdentity.lua 和 ECServer.lua 可讀原登入名；
                            getOnlinePlayers() 只准 ECServer／ECIdentity（在線迭代必須經
                            S.forEachOnline 的身分過濾）
  12c. recovery 以登入名為範圍 — ECRecovery.lua、ECRecoveryJournal.lua、ECBoardDelivery.lua 不准出現 S.principal( 與
@@ -97,12 +95,10 @@ def iter_files(root, exts):
 
 
 # ---- 身分入口（第 12b 項）----
-# 家族約定「玩家身分」：伺服器上 getUsername() 是客戶端送來的名字，身分一律問 S.login（登入名）
-# 或 S.principal（帳號）。只有 ECServer 的身分輔助函式（S.login 的在線比對、claimedName、
-# onlineNames）讀原始名字；其他檔一律 0，要新增就改用那些函式，不是調高這裡的數字。
+# 原登入名由 ECIdentity 核對玩家物件；ECServer 只用於在線比對與日誌。
 IDENTITY_MODULE = "ECIdentity.lua"
 IDENTITY_ONLINE_OK = {"ECIdentity.lua", "ECServer.lua"}
-IDENTITY_BASELINE = {"ECServer.lua": 4}
+IDENTITY_BASELINE = {"ECServer.lua": 3}
 # ---- recovery 以登入名為範圍（第 12c 項）----
 # receipt／hold／journal／pendingOuts 屬於單一存檔（登入名）；帳號可能有多個登入名，拿帳號去找
 # 在線玩家會用 A 角色的背包判斷 B 存檔的 pending（合併設計 §3、§9-5、§9-9）。

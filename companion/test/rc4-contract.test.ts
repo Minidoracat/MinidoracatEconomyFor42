@@ -254,9 +254,6 @@ test("storage guard: .switch and symlinked subdirs block writes in events, order
       whitelistDb,
       playersDb,
       stateDir: cfg.stateDir,
-      identityFile: path.join(cfg.economyDir, "identity", "whitelist.json"),
-      serverName: "servertest",
-      economyDir: cfg.economyDir,
       storageGuard: guard,
       log: silent,
     });
@@ -288,9 +285,8 @@ test("storage guard: .switch and symlinked subdirs block writes in events, order
     // First observation of bin (not settled yet)
     assert.equal(poller.poll(), false);
     assert.equal(poller.state.durable, null);
-    // First read of whitelist (waiting_stable)
     accounts.refresh();
-    assert.equal(accounts.identity.status, "waiting_stable");
+    assert.equal(accounts.lastError, null);
 
     // Place .switch marker: ALL five subsystems must refuse to write/advance!
     fs.writeFileSync(cfg.switchFile, "switching\n");
@@ -313,7 +309,7 @@ test("storage guard: .switch and symlinked subdirs block writes in events, order
 
     // accounts
     accounts.refresh();
-    assert.equal(accounts.identity.status, "write_failed");
+    assert.match(accounts.lastError ?? "", /MinidoracatEconomy\.switch/);
     assert.equal(fs.existsSync(path.join(rc4Dir, "identity", "whitelist.json")), false);
 
     // durable.json (poll itself is guarded at entry: refuses to advance durable or write durable.json)
@@ -349,20 +345,20 @@ test("storage guard: .switch and symlinked subdirs block writes in events, order
     assert.equal(blockedReport.status, 1, "report-cli must refuse while .switch exists");
     assert.equal(fs.existsSync(outDir), false, "must not create report output dir while blocked");
 
-    // Remove .switch -> durable re-observes cleanly (2 polls) and publishes durable.json, accounts exports on second clean read, report succeeds
+    // Remove .switch -> durable re-observes cleanly (2 polls) and publishes durable.json, report succeeds
     fs.unlinkSync(cfg.switchFile);
     assert.equal(poller.poll(), false, "first clean poll after .switch removal stages observation");
     assert.equal(poller.poll(), true, "second clean poll settles and publishes durable.json");
     assert.equal(fs.existsSync(path.join(rc4Dir, "durable.json")), true);
     assert.equal(poller.state.publishError, null);
 
-    // Symlinked identity subdir pointing outside economyDir must block identity export
+    // The order index never writes or follows the retired export path.
     const outside = path.join(root, "outside");
     fs.mkdirSync(outside, { recursive: true });
     linkDir(outside, path.join(rc4Dir, "identity"));
     accounts.refresh();
     accounts.refresh();
-    assert.equal(accounts.identity.status, "write_failed");
+    assert.equal(accounts.lastError, null);
     assert.equal(fs.existsSync(path.join(outside, "whitelist.json")), false);
     fs.rmSync(path.join(rc4Dir, "identity"), { recursive: true, force: true });
 

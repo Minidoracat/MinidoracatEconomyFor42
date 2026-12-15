@@ -351,9 +351,8 @@ local function validate(tx)
         seen[key] = true
         sums[p.currency] = (sums[p.currency] or 0) + p.amount
         if not L.isSystemAccount(p.account) then
-            -- the exact release of this wallet's own reservation only moves buckets; an account
-            -- merge (tx.merge, server code only) only moves money that already exists
-            local moving = tx.merge == true or (bucket == "available" and release[p.account .. "\1" .. p.currency] == true)
+            -- Only a release moves money between buckets of the same wallet.
+            local moving = bucket == "available" and release[p.account .. "\1" .. p.currency] == true
             if not cur.enabled and p.amount > 0 and not moving then return "currency_disabled" end
             if L.isFrozen(p.account) and not tx.allowFrozen then return "account_frozen" end
             local w = wallet(p.account, p.currency, false)
@@ -384,11 +383,8 @@ function L.onCommitted(fn)
 end
 
 -- tx = { kind, requestId, reasonCode, reasonText?, actor?, payload?, allowFrozen?, idemMeta?, commit?,
---        merge?, postings = { { account, currency, amount, expectedRev? }, ... } }
+--        postings = { { account, currency, amount, expectedRev? }, ... } }
 -- Each posting's player account is resolved through S.accountOf in place before validation.
--- merge=true (the account merge only; set by server code, never by ECIntegration, whose G.post
--- rebuilds tx from whitelisted fields) exempts its postings from currency_disabled and
--- balance_cap like a release: it moves money that already exists.
 -- idemMeta is a small flat table kept with the idempotency entry (see L.priorResult).
 -- commit = { into, key, value, stamps } is internal data, never code (ECEntitlements through
 -- ECIntegration's private post; the public G.post rebuilds tx from whitelisted fields and never
@@ -409,6 +405,7 @@ function L.post(tx)
     if type(tx) == "table" and type(tx.postings) == "table" then
         for _, p in ipairs(tx.postings) do
             if type(p) == "table" and type(p.account) == "string" and not L.isSystemAccount(p.account) then
+                if not S.Identity or not S.Identity.settlementReady(p.account) then return { ok = false, error = "not_ready" } end
                 p.account = S.accountOf(p.account)
             end
         end
@@ -528,19 +525,6 @@ function L.sizeEstimate()
     end
     for _, ring in pairs(md.receipts) do receipts = receipts + #ring.items end
     return wallets * 125 + receipts * 168 + md.idempotency.count * 39
-end
-
--- ---------- account merge (ECMerge) ----------
-
--- Why this name's wallets cannot be merged yet, or nil: a currency this server does not know
--- (L.post would refuse it as unknown_currency) or money still reserved (an auction bid holds it;
--- only its own release may move it).
-function L.mergeBlocker(name)
-    for currency, w in pairs(md.wallets[name] or {}) do
-        if not EC.CURRENCIES[currency] then return "unknown_currency" end
-        if type(w) ~= "table" or (w.reserved or 0) ~= 0 then return "reserved_funds" end
-    end
-    return nil
 end
 
 S.Ledger = L

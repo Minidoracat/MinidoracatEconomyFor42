@@ -21,7 +21,7 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3801482125
 [*] [b]Two currencies[/b]: one chip per currency at the top of the window shows the available and reserved amounts; the server can rename them and change icons.
 [*] [b]Summary cards[/b]: four cards above the wallet show the available balance, reserved, this month's income and this month's spending, and say so while this month's records are still loading.
 [*] [b]Player ID[/b]: your login account (not your character name) sits at the bottom of the navigation rail, red while unverified; click it to open the full account name and copy it, and give it to an admin when you need help.
-[*] [b]Merged logins[/b]: logins of one Steam account that the server merged show "main account (login: current login)"; the wallet and records are one and the same.
+[*] [b]Legacy aliases[/b]: earlier merges show both the wallet account and your current login.
 [/list]
 [h3]Statement[/h3]
 [list]
@@ -256,7 +256,7 @@ A server option.
 [*] [b]Enable the mods[/b]: MinidoracatUIFor42 and MinidoracatEconomyFor42, UI Library first (Workshop IDs 3789836701 / 3801482125). UI Library needs API rev 11 or later; with an older one the economy interface won't open.
 [*] [b]Same versions[/b]: keep server and all clients on the same versions; fully restart both after each update.
 [*] [b]World saves[/b]: set a suitable world save interval and always shut down normally; with an interval of 0, this mod's World save assist asks the server for one save when a player's item transfers near their limit (see "World saves and companion").
-[*] [b]companion (recommended)[/b]: deploy it on the server host for more reliable save confirmation, paid slots without waiting for a restart, and automatic player identity import. Item transfers still get confirmed without it.
+[*] [b]companion (recommended)[/b]: deploy it on the server host for more reliable save confirmation and paid slots without waiting for a restart. Item transfers still get confirmed without it.
 [*] [b]Recommended: JavaPatch[/b]: dedicated servers should also install [url=https://github.com/Minidoracat/MinidoracatJavaPatchFor42]MinidoracatJavaPatchFor42[/url], which strengthens server-side validation of item data; see its README for installation.
 [*] [b]Review settings[/b]: in game, press Admin in the Economy Center to open [b]Economy Administration[/b] (it opens on Overview) and review each Settings tab and the authorized roles.
 [/olist]
@@ -264,13 +264,13 @@ A server option.
 {{img:08-admin-overview-en.jpg}}
 [h3]Needs attention[/h3]
 [list]
-[*] [b]Only problems[/b]: assets to reconcile, identity conflicts and new alerts, save confirmation, ledgers, shop catalog, whitelist, held listings and auctions, conservation gaps.
+[*] [b]Only problems[/b]: assets to reconcile, inconsistent legacy records, save confirmation, ledgers, shop catalog, whitelist, held listings and auctions, conservation gaps.
 [*] [b]Straight to the fix[/b]: each has a button to the page that fixes it; otherwise it reads "Nothing needs attention right now".
 [/list]
 [h3]Sidebar[/h3]
 [list]
 [*] [b]Six groups[/b]: Overview, Players, Market and shop, Money and audit, Currencies & mods, Server.
-[*] [b]Red counts[/b]: Reconciliation and Identity show how many items are waiting.
+[*] [b]Red counts[/b]: assets to reconcile and legacy records to check.
 [/list]
 [h3]Last 7 days and currencies[/h3]
 [list]
@@ -435,34 +435,11 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [*] [b]Your own balance[/b]: not allowed by default; your role must be on both the write-access and self-adjustment lists.
 [*] [b]Non-English role names[/b]: if a role name has non-English characters (Chinese, accented letters, etc.), pick it in the economy admin panel; typed into the sandbox fields, those characters get corrupted on every server restart and the role silently loses its economy permissions.
 [/list]
-=== ⚙️ Player identity and merging
-[h3]Identity check[/h3]
+=== Logins and existing servers
 [list]
-[*] [b]Steam servers[/b]: a name acts as its account only when its SteamID matches; otherwise it gets no wallet, trades or notices and sees "Identity not verified, please contact an administrator".
-[*] [b]No-steam servers[/b]: only split-screen is blocked.
-[*] [b]Split-screen[/b]: players 2-4 cannot use the economy; to keep split-screen off the server entirely, set AllowCoop=false in the server settings.
-[/list]
-[h3]Automatic binding[/h3]
-[list]
-[*] [b]When[/b]: at a player's first login and at character creation; a suspected impersonation is not bound and online admins are alerted at once.
-[*] [b]With companion[/b]: the server whitelist is read in automatically, binding every account in one go.
-[*] [b]Without companion[/b]: press Import identities on Admin - Identity.
-[*] [b]Conflicts[/b]: a name bound to another SteamID becomes a conflict, never rebound automatically; only if the owner really changed Steam accounts, use Confirm rebinding on the Identity page with a reason.
-[/list]
-[h3]One economy account per Steam account[/h3]
-[list]
-[*] [b]Default[/b]: a Steam account can use one economy account; other logins are told so, their wallets and assets untouched.
-[*] [b]Main account[/b]: the login that used the economy first; while none of a Steam account's logins has used it, each is let in and the first one to use it becomes the main account.
-[*] [b]Choose by hand[/b]: in the Identity page's multi-account list, pick a login and press Set as main account with a reason; the other logins keep their wallets and items but cannot use them, and a player who is online does not need to log in again. A Steam account whose logins were merged keeps its main account.
-[*] [b]Allow several[/b]: enable "Allow several economy accounts per Steam account" in Settings (role-management permission).
-[*] [b]Multi-account list[/b]: the Identity page lists every login with its main account, whether it can use the economy and its merge state; searchable and filterable.
-[/list]
-[h3]Merging[/h3]
-[list]
-[*] [b]What merges[/b]: logins of one Steam account can merge into one economy account: money, today's claims, daily limits and unclaimed mail go to the main account.
-[*] [b]Preview only by default[/b]: review the plan on the Identity page, then enable "Merge the login names of one Steam account" in Settings (role-management permission).
-[*] [b]Waits until clear[/b]: logins none of which has used the economy yet, or a login that is online, frozen, or still has listings, auctions or mail in delivery, merge once that is settled.
-[*] [b]Buy orders[/b]: a login with an open buy order cannot merge; cancel it or wait until it closes.
+[*] The primary player uses their exact, case-sensitive server login, even after a change of Steam account. Hosts must control login access and name reuse. The mod cannot reliably distinguish recreated names, every respawn, or hosted games. Split-screen seats 2–4 are excluded.
+[*] Check-ins keep their existing settings, server caps and counters. Separate logins count separately, including previously restricted ones. Earlier merges still share a wallet, mail and check-ins even when online together. Leases stay with their original login.
+[*] Stop the server and back up all data before upgrading. Under Admin > Legacy logins, writes need permission, a reason and confirmation and are audited. Disabling sharing does not split assets or open a new wallet. Releasing a reserved name gives its next user access to existing assets. Verify ownership first. Freezing is separate.
 [/list]
 === ⚙️ Seasons and integration plans
 [h3]Seasons[/h3]
@@ -515,7 +492,6 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [*] [b]What it is[/b]: a Node 24 tool shipped with the source; it [b]does not run with a Workshop subscription[/b]. Deploy it on the server host.
 [*] [b]Save confirmation[/b]: it reads the content of the world save, which is more reliable than the file time; once it has confirmed this run, the file time is normally not used. Paid slots also need it (or a restart) to start.
 [*] [b]Stopped mid-run[/b]: if it stops after it has confirmed this run, the world save time takes over for item transfers once companion has not caught up with a world save for 10 minutes and through the next world save, and the admin overview warns that the companion file is not being updated. It switches back when companion catches up. If you no longer use companion, you can delete the confirmation file: the warning goes away, but the wait above is not shortened. While the world save time stands in, the file-time limits above apply too.
-[*] [b]Identity import[/b]: it exports the server whitelist to the economy so player identities import automatically.
 [*] [b]Update together[/b]: if you run it, update it whenever you update this mod.
 [/list]
 [h3]Deploying[/h3]
@@ -524,13 +500,13 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [*] Copy .env.example to .env and set:
 [list]
 [*] ZOMBOID_DIR: the same data folder as the game server (empty = current user's Zomboid folder)
-[*] SERVER_NAME: must match the server name; the identity export checks it
+[*] SERVER_NAME: must match the server name
 [*] ECONOMY_DIR: empty = mod_storage/minidoracateconomyfor42/MinidoracatEconomy; if set, only that full path
 [*] COMPANION_STATE_DIR: private folder outside the economy root (keep old state)
 [*] REPORT_OUTPUT_DIR: reports; open a new one for 42.23 and keep old pending reports
 [/list]
 [*] In the companion folder run npm install, then keep npm start running.
-[*] Back in Economy Administration, check save confirmation on the System page and that the whitelist export was accepted on the Identity page.
+[*] Check save confirmation under System in Admin.
 [/olist]
 [h3]Daily report[/h3]
 [list]
@@ -621,8 +597,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [/list]
 [h3]It says "Identity not verified"?[/h3]
 [list]
-[*] The server checks your SteamID; another Steam account on this name, or split-screen players 2-4, cannot use the economy.
-[*] By default a Steam account uses the economy with one login only (the first); your other logins see their own explanation and keep their wallets.
+[*] Use the primary player and check your exact login spelling and case.
 [*] If it really is your account, give an admin your Player ID.
 [/list]
 [h3]The system took an item out of my bag?[/h3]
@@ -671,9 +646,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [/list]
 [h3]Server owners: a player sees "Identity not verified"?[/h3]
 [list]
-[*] Check the conflict list and identity alerts on Admin - Identity; use Confirm rebinding only if the owner really changed Steam accounts.
-[*] A second login of one Steam account cannot use the economy by default; to let a player use another login instead, pick it in the multi-account list and press Set as main account.
-[*] Borrowed login names and split-screen players never can.
+[*] Check Legacy logins for reservations and disabled or shared names. If records are unclear, stop the server and check backups. Never clear the old files.
 [/list]
 [h3]Server owners: a new shop item still can't be listed?[/h3]
 [list]
