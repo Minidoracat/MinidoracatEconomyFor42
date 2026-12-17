@@ -732,10 +732,8 @@ function Page:summary()
     return type(snap.summary) == "table" and snap.summary or nil
 end
 
--- A reply the controller has already matched to the request that was open (requestId, plus the
--- account for an account-scoped command or scope="all" for the overview), so what arrives here is
--- this page's own answer. `req` is that request, which is how a read, a single decision and a
--- queued one are told apart without trusting the reply to say.
+-- The controller already matched the request id and, except for a bare denial, the scope.
+-- Route by the original request, never by the reply.
 function Page:onReply(args, req)
     local job = self.job
     local sent = job ~= nil and job.sent or nil
@@ -749,7 +747,7 @@ function Page:onReply(args, req)
     local action = req.action or "list"
     if action == "resolve" then return self:onResolveReply(args, req) end
     if action == "overview" then
-        if args.scope ~= "all" or self.scope ~= "all" or (req.query or "") ~= (self.query or "")
+        if self.scope ~= "all" or (req.query or "") ~= (self.query or "")
             or (req.page or 1) ~= self.page then return end
     elseif self.scope ~= "user" or self.username ~= req.username or (req.page or 1) ~= self.page then
         return

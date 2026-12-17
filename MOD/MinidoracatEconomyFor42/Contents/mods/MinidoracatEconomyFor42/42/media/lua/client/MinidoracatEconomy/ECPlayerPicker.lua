@@ -15,8 +15,7 @@
 --   picker:setEditable(v)               a read-only role still sees the box, greyed
 --   picker:layout(x, y, w, maxH)        the box at (x, y, w); the list drops below it, capped
 --   picker:anchorDrop(maxH)             the host placed the box itself: re-hang the list under it
---   picker:onReply(args) -> bool        true when this picker owned the reply (context and the
---                                       requestId it is still waiting for)
+--   picker:onReply(args) -> bool        true if this picker owned and consumed the reply
 --   picker:owns(args) -> bool           the same match without consuming it: the host asks before
 --                                       it releases the shared command slot
 --   picker:onTimeout()                  the read never came back: ask again while the box is in use
@@ -26,8 +25,8 @@
 -- The debounce, the first read on focus, the IME read-back and the list geometry all run inside
 -- the framework field's own prerender, so no host ticks it any more.
 --
--- `context` travels with every request and comes back on the reply, so two pickers may share one
--- command without ever reading each other's answer. Five are known: "player" / "transactions"
+-- Candidate results need both the request id and context; a bare denial has just the id.
+-- Five contexts are known: "player" / "transactions"
 -- (the admin account box), "market" / "auction" (the seller box) and "transfer" (the recipient
 -- box of the wallet's transfer dialog, over transfer.recipients; ECClient names that reply).
 --
@@ -80,12 +79,19 @@ function Picker:close() self.ac:close() end
 function Picker:blur() self.ac:blur() end
 function Picker:dispose() self.ac:dispose() end
 
--- The reply this picker is still waiting for: its own context, and the requestId it sent. Asked
--- (without consuming) by the host before it releases the shared command slot.
+-- Both pickers and reconciliation match the request id first. A forbidden reply without
+-- context or scope can end the wait, but cannot carry records, permissions or other state.
+function P.isBareDenial(args)
+    if args.ok ~= false or args.error ~= "forbidden" then return false end
+    for key in pairs(args) do
+        if key ~= "requestId" and key ~= "ok" and key ~= "error" then return false end
+    end
+    return true
+end
+
 function Picker:owns(args)
-    if type(args) ~= "table" then return false end
-    if tostring(args.context or "") ~= self.context then return false end
-    return self.sentRequestId ~= nil and args.requestId == self.sentRequestId
+    if type(args) ~= "table" or not self.sentRequestId or args.requestId ~= self.sentRequestId then return false end
+    return args.context == self.context or P.isBareDenial(args)
 end
 
 -- A refusal is silent: the candidate list is a convenience, never a result. An answer for a text

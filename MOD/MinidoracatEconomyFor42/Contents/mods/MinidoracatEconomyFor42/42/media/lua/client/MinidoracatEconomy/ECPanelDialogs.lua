@@ -1709,6 +1709,7 @@ end
 -- like one; `currency` names the money when the reply does not.
 function D.transferError(args, currency)
     local code = tostring(args.error or "")
+    if code == "forbidden" then return getText(T .. "Ent_Error_forbidden") end
     local cur = args.currency or currency
     if code == "insufficient_funds" then
         return getText(T .. "Transfer_Error_insufficient_funds", moneyText(args.needed, cur))

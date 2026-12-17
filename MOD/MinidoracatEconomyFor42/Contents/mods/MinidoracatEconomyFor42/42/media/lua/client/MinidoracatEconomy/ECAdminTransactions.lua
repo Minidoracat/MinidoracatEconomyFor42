@@ -1363,10 +1363,7 @@ end
 -- reply must not release the slot owned by a newer read. Three commands are this page's --
 -- admin.transactions, admin.transaction, and the account picker's admin.players.
 function Page:matchesReply(kind, args)
-    -- the candidate read is the picker's: it answers by its own requestId and context, without
-    -- consuming the reply. A players answer this page never asked for must not release the slot
-    -- the player page (or a newer candidate read) is holding, so this is asked before the
-    -- requestId shortcut below -- a players reply with no requestId is nobody's.
+    -- Check the picker before the optional id shortcut: a players reply always needs an id.
     if kind == "players" then return self.txAccountPicker:owns(args) == true end
     if args.requestId == nil then return true end
     local expected
@@ -1376,9 +1373,7 @@ function Page:matchesReply(kind, args)
     return expected == nil or args.requestId == expected
 end
 
--- The account picker's own read. The controller routes an admin.players reply here by its
--- context, and the picker answers whether it was the one asking: nothing about the list read or
--- the player page is touched either way.
+-- Let the picker consume its own reply without disturbing the transaction list.
 function Page:onPlayersReply(args)
     local picker = self.txAccountPicker
     if picker == nil then return false end

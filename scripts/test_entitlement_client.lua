@@ -1531,5 +1531,138 @@ end)()
     known["IGUI_MinidoracatEconomy_Ent_Toast_paused_off"] = nil
 end)()
 
+-- Reconciliation, player suggestions and transfers can receive a refusal with only the request id.
+;(function()
+    local savedRequire, savedPanel = require, ISPanel
+    local classes, T = {}, "IGUI_MinidoracatEconomy_"
+    local function noop() end
+    local function yes() return true end
+    ISPanel = { derive = function(_, name)
+        local cls = {}
+        cls.__index = cls
+        classes[name] = cls
+        return cls
+    end }
+    local ac = { setVisible = noop, addTo = noop,
+        queryFailed = function(self, timedOut) self.timedOut = timedOut end,
+        setResults = function(self, text, rows) self.results = rows; return true end }
+    local client = { handlers = {}, onMarket = noop, onViews = noop, PanelWidgets = {},
+        UI = { T = T, PAD = 8, fontH = { small = 16, medium = 20 }, logUnknown = noop,
+            adminErrorText = function(code) return getText(T .. "Admin_Error_" .. code) end,
+            unknownText = function(_, code) return code end,
+            framework = { Autocomplete = { new = function() return setmetatable({}, { __index = ac }) end } } } }
+    MinidoracatEconomy.Client, require = client, noop
+    for _, name in ipairs({ "ECPlayerPicker", "ECAdminRecovery", "ECAdminTransactions", "ECAdminPanel", "ECPanelDialogs" }) do
+        dofile(MEDIA .. "/client/MinidoracatEconomy/" .. name .. ".lua")
+    end
+    MinidoracatEconomy.Client, require, ISPanel = C, savedRequire, savedPanel
+    local desk = setmetatable({ readAllowed = yes, writeAllowed = yes, updateEnabled = noop, syncPermissionContext = noop },
+        classes.MinidoracatEconomyAdminPanel)
+    client.AdminPanel.instance, client.AdminPanel.canRead = desk, yes
+    local page = setmetatable({ owner = desk, scope = "all", page = 1, getIsVisible = yes, updateEnabled = noop,
+        dropStalePicks = noop, rebuild = noop, layout = noop }, classes.MinidoracatEconomyAdminRecovery)
+    desk.recoveryPage = page
+    local receive = client.handlers["admin.recovery"]
+    local function denied(id) return { requestId = id, ok = false, error = "forbidden" } end
+    local function request(action, user)
+        nowMs = nowMs + 1000
+        assert(desk:sendRecovery({ action = action, username = user, page = 1 }))
+        return desk.pendingRecovery.requestId
+    end
+    local before = { records = { { key = "kept" } } }
+    page.snapshot = before
+    local id = request("overview")
+    receive(denied("stale"))
+    receive({ ok = false, error = "forbidden" })
+    receive({ ok = false, requestId = id, error = "forbidden", records = {} })
+    receive({ ok = true, requestId = id })
+    receive({ ok = false, requestId = id, error = "read_failed" })
+    receive({ ok = false, requestId = id, error = "forbidden", username = "other" })
+    check(desk.pendingRecovery and not page.readError and page.snapshot == before,
+        "overview: stale, unscoped or wrong-account replies keep waiting")
+    receive({ ok = true, requestId = id, scope = "all", username = "other" })
+    check(desk.pendingRecovery and not page.readError and page.snapshot == before,
+        "overview: a reply cannot name both an account and the whole server")
+    receive(denied(id))
+    check(not desk.pendingRecovery and page.readError == "forbidden" and page.snapshot == before
+        and desk.message.text == T .. "Admin_Error_forbidden", "overview: refusal ends waiting without replacing rows")
+    check(not desk:matchesReply("recovery", denied(id)), "a completed refusal cannot claim the slot twice")
+    check(not desk:matchesReply("recovery", { requestId = id, scope = "all", ok = false, error = "forbidden" }),
+        "an already consumed overview cannot claim a second denial with a scope")
+    local scoped = request("overview")
+    page.readError = nil
+    receive({ ok = false, requestId = scoped, error = "forbidden", scope = "all" })
+    check(page.readError == "forbidden" and not desk.pendingRecovery, "ordinary overview refusals still match")
+    local nextId = request("overview")
+    receive(denied(id))
+    local fresh = { requestId = nextId, scope = "all", ok = true, records = {} }
+    receive(fresh)
+    check(page.snapshot == fresh and not page.readError, "a late refusal cannot swallow a new overview")
+    page.scope, page.username = "user", "owner"
+    local uid = request("list", page.username)
+    receive({ requestId = uid, ok = false, error = "forbidden", scope = "all" })
+    receive({ requestId = uid, ok = true, username = "other" })
+    check(desk.pendingRecovery and page.snapshot == fresh, "account: wrong target or scope keeps waiting")
+    receive({ requestId = uid, ok = true, username = page.username, scope = "all" })
+    check(desk.pendingRecovery and page.snapshot == fresh, "account: a mixed scope cannot claim the request")
+    receive(denied(uid))
+    check(not desk.pendingRecovery and page.readError == "forbidden" and page.snapshot == fresh,
+        "account: the matching refusal keeps the previous results")
+
+    check(not desk:matchesReply("recovery", { requestId = uid, username = page.username, ok = false, error = "forbidden" }),
+        "a completed account read cannot claim a second denial with a target")
+    local scopedId = request("list", page.username)
+    page.readError = nil
+    receive({ requestId = scopedId, ok = false, username = page.username, error = "forbidden" })
+    check(page.readError == "forbidden" and not desk.pendingRecovery, "ordinary account refusals still match")
+
+    local job = { kind = "batch", items = { { key = "first" }, { key = "later" } }, i = 1,
+        sent = { requestId = request("resolve", page.username), index = 1 }, counts = {}, lines = {}, cardLines = {} }
+    page.job = job
+    receive(denied(job.sent.requestId))
+    check(not page.job and job.counts.refused == 1 and job.counts.notsent == 1 and page.snapshot == fresh,
+        "batch: a permission denial stops the queue without submitting the next record")
+
+    local late = request("list", page.username)
+    nowMs = nowMs + 9000
+    desk:onTimeout("admin.recovery")
+    local timeout = desk.message
+    nowMs = nowMs + 1000
+    receive({ requestId = late, ok = true, username = page.username, records = {} })
+    nowMs = nowMs + 649
+    local n = #sent
+    check(desk.message == timeout and page.snapshot == fresh and desk:sendRecovery({ action = "overview" })
+        and #sent == n and desk:cancelDeferredRecovery(desk.pendingRecovery.requestId), "timeout: a late answer restarts the cooldown but cannot repaint the page")
+
+    local picker = client.PlayerPicker.create(desk, nil, nil, nil, nil, "player")
+    local tx = client.PlayerPicker.create(desk, nil, nil, nil, nil, "transactions")
+    desk.picker = picker
+    desk.txPage = setmetatable({ txAccountPicker = tx }, classes.MinidoracatEconomyAdminTxPage)
+    local players = client.handlers["admin.players"]
+    local message = desk.message
+    picker.sentRequestId = "lookup"
+    players(denied("old"))
+    players({ ok = true, requestId = "lookup" })
+    players({ ok = false, requestId = "lookup", error = "read_failed" })
+    players({ ok = false, requestId = "lookup", error = "forbidden", players = {} })
+    players({ ok = false, requestId = "lookup", error = "forbidden", context = "transactions" })
+    check(picker.sentRequestId == "lookup" and picker.ac.timedOut == nil and not picker.ac.results,
+        "picker: stale, mismatched and data-bearing replies cannot consume the search")
+    players(denied("lookup"))
+    check(not picker.sentRequestId and picker.ac.timedOut == false and desk.message == message,
+        "picker: a matching denial ends the search silently")
+    tx.sentRequestId = "history"
+    players(denied("lookup"))
+    check(tx.sentRequestId == "history" and tx.ac.timedOut == nil, "a duplicate cannot consume the next search")
+    players(denied("history"))
+    check(not tx.sentRequestId and tx.ac.timedOut == false, "the transaction search consumes its own refusal")
+    picker.sentRequestId = "retry"
+    local rows = { { username = "found" } }
+    players({ requestId = "retry", context = "player", players = rows })
+    check(picker.ac.results == rows and not tx.ac.results, "only the requesting picker gets results on retry")
+    check(client.PanelDialogs.transferError(denied("transfer")) == T .. "Ent_Error_forbidden",
+        "transfer: a permission refusal has its own message instead of the generic error")
+end)()
+
 print(string.format("test_entitlement_client: %d checks, %d failed", checks, failures))
 if failures > 0 then os.exit(1) end

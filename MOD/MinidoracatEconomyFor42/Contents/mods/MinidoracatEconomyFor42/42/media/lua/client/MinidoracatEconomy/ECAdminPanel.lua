@@ -4808,12 +4808,8 @@ end
 -- selection, the queue and the drawing; this owns the shared slot, the request identity and every
 -- lifecycle rule around it.
 --
--- The request that is still open is remembered whole (requestId, scope, username, action, key,
--- decision), because a reply has to be placed before the slot may be freed: matchesReply compares
--- the requestId *and* the identity the request was sent under -- the account for an account-scoped
--- command, scope="all" for the overview -- so an answer about another account (or an account
--- answer arriving against a server-wide read) can neither land on what is on screen nor release
--- the slot the newer request owns.
+-- Keep the original request to route its reply. Data must match the account or the
+-- overview scope as well as the id. Only a bare permission denial can omit both.
 --
 -- `username` is the caller's, never the player page's lookup: a batch resolves records belonging
 -- to accounts nobody looked up, and the server-wide read belongs to no account.
@@ -4839,9 +4835,7 @@ function Admin:sendRecovery(args)
     end
     args.requestId = newRequestId()
     if not send("admin.recovery", args) then return false end
-    -- what reserved the slot (freed by this very pair, whatever happens to the page meanwhile).
-    -- recRequestUser is nil for the server-wide read, which is what makes scope="all" the only
-    -- answer that may free it.
+    -- Leaving the page is not a cancellation: the command can still be in flight.
     self.recRequestId, self.recRequestUser = args.requestId, username
     -- and what is still open: a reply that arrives after the page left frees the command and
     -- changes nothing
@@ -5693,22 +5687,12 @@ function Admin:matchesReply(kind, args)
     if kind == "currency" then
         return self.curRequestId ~= nil and args.requestId == self.curRequestId
     end
-    -- The reconciliation page is the strictest of the lot, because its writes remove real items
-    -- from a real inventory: an answer has to name both the request this page last sent *and* the
-    -- identity it was sent under. An account-scoped request is only answered by a reply naming
-    -- that very account; the server-wide read carries no account at all, so it is only answered by
-    -- a reply that declares scope="all" (which every overview reply does, refusals included).
-    -- An older answer, one that names no request, or one that answers the wrong scope is refused
-    -- here -- so it can neither land on what is on screen nor release the slot the newer request
-    -- owns; that slot is freed by its own timeout instead. The pair is remembered past the page
-    -- being left on purpose: the read this window abandoned still owns the command until its own
-    -- answer comes back, and freeing the slot then is what lets the next read go out at once
-    -- instead of after the timeout. Whether the answer may be *used* is a separate question,
-    -- asked in the page's onReply against what it is showing now.
+
     if kind == "recovery" then
         if self.recRequestId == nil or args.requestId ~= self.recRequestId then return false end
-        if self.recRequestUser == nil then return args.scope == "all" end
-        return args.username == self.recRequestUser
+        if args.scope == nil and args.username == nil then return PlayerPicker.isBareDenial(args) end
+        if self.recRequestUser == nil then return args.scope == "all" and args.username == nil end
+        return args.username == self.recRequestUser and args.scope == nil
     end
     -- One option slot, several pages writing through it (a settings row, its dialog, a group
     -- reset, the season desk's length chip), so the write that is open is named by id and
@@ -5797,6 +5781,7 @@ function Admin:onAuctionHistoryReply(args)
 end
 
 function Admin:onReply(kind, args)
+    if kind == "recovery" then self.recRequestId, self.recRequestUser = nil, nil end
     -- Hello/config owns the live permission source. A complete admin reply may bootstrap it,
     -- but a delayed write reply must not restore a grant revoked by a newer config broadcast.
     local options = kind == "system" and args.sandbox or args.options
@@ -6135,8 +6120,7 @@ function Admin:onReply(kind, args)
             self.message = { text = errorText(args.error), error = true }
         end
     elseif kind == "players" then
-        -- two pickers share this command: the context and the requestId on the reply say which
-        -- one asked for it. Neither ever takes the other's answer.
+        -- A bare refusal names only the request, so ask each picker before consuming it.
         if not self.picker:onReply(args) then self.txPage:onPlayersReply(args) end
     elseif kind == "marketHistory" then
         -- the reply names the account it answered for: anything else is a late answer to an
@@ -6277,6 +6261,7 @@ function Admin:onTimeout(command)
         -- the request that was open travels in: a read the page merely owes again is one thing, a
         -- write whose outcome nobody can know is another, and only the page can tell them apart
         local req = self.pendingRecovery
+        -- A late reply still restarts the cooldown, but has no page request left to update.
         self.pendingRecovery = nil
         self.recoveryPage:onTimeout(req)
         if self.dialog then

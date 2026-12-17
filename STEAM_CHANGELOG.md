@@ -8,6 +8,7 @@
 [*] Switching wallets now refreshes buyback limits, and late updates no longer roll back shop quantities.
 [*] The inventory error clears after a successful retry, but price changes still need confirmation.
 [*] With the new UI library, quantities appear centered between the minus and plus buttons when buying, selling or filling buy orders.
+[*] If permission is denied, transfers show a clear message and reconciliation or player searches stop waiting for a reply.
 [/list]
 
 [h3]🔄 變更[/h3]
@@ -23,4 +24,5 @@
 [list]
 [*] [b]賣回商店[/b]：背包重新讀取成功後，出售視窗會清掉「背包讀取失敗」提示，仍需確認的改價提醒會保留
 [*] [b]商店數量不再跳回舊值[/b]：換日、開放新一批收購或其他玩家買走限量商品時，較晚送達的舊資料不會蓋掉新的數量。中間少收到更新時，商店會自動重新讀取
+[*] [b]沒有權限時的提示[/b]：因權限不足而無法轉帳時，視窗會顯示「沒有權限」。管理台對帳或搜尋玩家收到簡短的權限拒絕通知時，會立刻結束等待
 [/list]
