@@ -114,6 +114,15 @@ function getRoles()
     return javaList(roles)
 end
 
+-- getRandomUUID()：UUID.randomUUID().toString()，帶橫線的小寫 v4。以計數器產生，每次跑都一樣。
+-- 全域：主函式的 local 額度已接近上限。
+uuidSerial = 0
+function getRandomUUID()
+    uuidSerial = uuidSerial + 1
+    return string.format("%08x-%04x-4%03x-a%03x-%012x", (uuidSerial * 2654435761) % 4294967296,
+        (uuidSerial * 40503) % 65536, (uuidSerial * 977) % 4096, (uuidSerial * 613) % 4096, uuidSerial)
+end
+
 local events = {}
 Events = setmetatable({}, {
     __index = function(_, name)
@@ -1274,6 +1283,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: unknown existence, torn 
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: inaccessible inbox masquerading as empty
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: pending clear denied and legacy device paths
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: return receipts across saves (scenario 42: open, pruning, reopening, failed and recovered lookup, claim, repeat, retirement, missing)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 24   -- +24: egg buyback schedule regression (EG): explicit 0:20,720:20, unscheduled egg cap 40 open all day, daily coins, rollback, restart and day boundaries
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 43   -- +43: skateboard delivery, swaps, lost claims, evidence gaps and review (BD)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 19   -- +19: login-only migration, concurrent aliases, early character events and offline decisions
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: read and spend a pre-combined wallet through both logins (LN-20..21)
@@ -1281,6 +1291,11 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: inert transfer receipts,
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 12   -- +12: three mixed-version sources across four renewal states
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 6    -- +6: LN-25..30 shared access, notices, statements, adjustment retries
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: account wins, individual delivery notices, shared history
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 34   -- +34: configurable buyback schedules (scripts/test_buyback_schedule.lua BS-1..34)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 11   -- +11: scheduled buyback across login and wallet changes (BS-35..37, RC-9..16)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 13   -- +13: daily random buyback (BS-38..50): validation edges, per-lot properties over many days, restart/reload/rollback stability, edits with sales, buckets, first-lot pushes, batch atomicity, privacy, seed file
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: daily draw outages, repayment and one-batch views (BS-51..53)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 20   -- +20: shop snapshot, release, stock and candidate ordering (SO-1..20)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -4961,6 +4976,187 @@ local lostHold = lostOp and S.Recovery.heldRecord("zed", "pend:" .. lostOp) or n
 check(bal() == beforeHold and zed.inventory.count("Base.Axe") == axesBefore
     and lostHold ~= nil and lostHold.reason == "journal_missing" and lostHold.resolvedAt == nil,
     "a restart takes the memory of the failed write with it: the record is held as one nobody can find, never repaid from the player's own copy, and no axe is conjured back")
+
+-- EG: reuse the buyback command and save fixtures, with a fresh day and sellers.
+;(function()
+local sb = SandboxVars.MinidoracatEconomy
+local oldHour, oldZone, oldTime = sb.RewardDayResetHour, sb.RewardTimezoneUTC, nowMs
+sb.RewardDayResetHour, sb.RewardTimezoneUTC = 0, 8
+sb.ShopBuybackPerAccountDaily, sb.ShopBuybackServerDaily = 30, 1500
+nowMs = R.nextResetMs(nowMs)
+local midnight, noon = nowMs, nowMs + 43200000
+knownItems["Base.Egg"] = { w = 0.1, cat = "Food", main = "Food" }
+local function add(id, item, cap, sched)
+    assert(Shop.add({ id = id, item = item, qty = 10, enabled = false, buybackCap = cap,
+        buybackSchedule = sched,
+        prices = { survivor = { price = 10, bidPrice = 5, buyback = true } } }, "boss", "EG"))
+end
+add("eggs", "Base.Egg", 40, "0:20,720:20")
+add("plain_eggs", "Base.Egg", 40)
+add("uncapped", "Base.Egg", 0)
+add("custom", "Base.Egg", 50)
+add("apples", "Base.Apple", 40)
+local B = EC.BuybackSchedule
+local function room(ms) return Shop.buybackSkuRoom("eggs", ms) end
+local function seller(name)
+    local p = fakePlayer(name)
+    onlinePlayers[#onlinePlayers + 1] = p
+    return p
+end
+local function order(p, n)
+    local ids = {}
+    for i = 1, n * 10 do ids[i] = p.inventory:AddItem(instanceItem("Base.Egg")).id end
+    return { id = "eggs", itemIds = ids, currency = "survivor", revision = Shop.revision(), requestId = "eg" .. ids[1] }
+end
+local first = seller("eg-first")
+local row, plainRow
+for _, v in ipairs(Shop.snapshot("eg-first", midnight).items) do
+    if v.id == "eggs" then row = v elseif v.id == "plain_eggs" then plainRow = v end
+end
+local n1, c1, q1, t1
+if B and row then n1, c1, q1, t1 = B.next(row.bs) end
+check(row ~= nil and row.buybackCap == 40 and row.buybackRemaining == 20 and row.buybackSchedule == nil
+    and n1 == 2 and c1 == "12:00" and q1 == 20 and t1 == false
+    and room(noon - 1) == 20 and room(noon) == 40,
+    "EG-1: explicit 0:20,720:20 releases 20 of 40 at midnight and the other 20 at noon, not one millisecond earlier")
+check(plainRow ~= nil and plainRow.buybackRemaining == 40 and plainRow.bs == nil
+    and Shop.buybackSkuRoom("plain_eggs", midnight) == 40
+    and Shop.buybackSkuRoom("uncapped", midnight) == nil and Shop.buybackSkuRoom("custom", midnight) == 50
+    and Shop.buybackSkuRoom("apples", midnight) == 40,
+    "EG-2: unscheduled eggs with cap 40, uncapped eggs, custom caps and other foods stay open all day")
+local saleArgs = order(first, 6)
+local paid = cmd(first, "shop.sell", saleArgs)
+check(paid.ok and paid.total == 30 and paid.buyback.skuRemaining == 14 and first.inventory.count("Base.Egg") == 0,
+    "EG-3: 60 eggs earn 30 coins and consume six shares")
+proofSettle()
+fire("OnServerStarted")
+check(room(nowMs) == 14 and L.getBalance("eg-first", "survivor").available == 30,
+    "EG-17: restarting in the morning preserves both the sale and the remaining shares")
+local second = seller("eg-second")
+local args = order(second, 1)
+local cand = cmd(second, "shop.candidates", { id = "eggs", currency = "survivor" })
+local cn, cc, cq, ct
+if B and cand.buyback then cn, cc, cq, ct = B.next(cand.buyback.bs) end
+check(cand.buyback.skuRemaining == 14 and cn == 2 and cc == "12:00" and cq == 20 and ct == false
+    and room(noon) == 34 and Shop.buybackRoom("eg-first", "eggs", noon, "cat").sku == 34,
+    "EG-4: the unsold 14 carry over; all currencies share the same 34")
+proofSettle()
+local checkpoint = deepCopyTable(modDataStore[EC.MODDATA_KEY])
+check(cmd(second, "shop.sell", args).ok and room(nowMs) == 13, "EG-5: one more sale after the save point")
+proofSettle()
+modDataStore[EC.MODDATA_KEY] = checkpoint
+nowMs = noon
+fire("OnServerStarted")
+check(room(nowMs) == 34 and L.getBalance("eg-second", "survivor").available == 0,
+    "EG-6: restarting at noon with the earlier world restores only the first sale")
+cmd(second, "hello")
+proofPump("eg-second")
+local restored = Shop.buybackRoom("eg-second", "eggs", nowMs, "survivor")
+check(restored.sku == 33 and restored.account == 25 and restored.server == 1465 and L.getBalance("eg-second", "survivor").available == 5,
+    "EG-7: recovering the morning sale after noon consumes one share and five coins exactly once")
+check(cmd(first, "shop.sell", saleArgs).duplicate and room(nowMs) == 33,
+    "EG-8: a resend after noon does not consume a second allowance")
+check(cmd(first, "shop.sell", order(first, 1)).error == "buyback_cap_account" and first.inventory.count("Base.Egg") == 10
+    and room(nowMs) == 33 and Shop.buybackStatus(nowMs).byCurrency.survivor.mintedToday == 35,
+    "EG-9: noon does not replenish personal coin limits")
+local function pushedRoom(player)
+    local from = #sentCommands + 1
+    fire("OnTickEvenPaused")
+    for i = from, #sentCommands do
+        local s = sentCommands[i]
+        if s.player == player and (s.command == "shop.list" or s.command == "shop.slots") then
+            for _, sku in ipairs(s.args.items) do
+                if sku.id == "eggs" then return sku.buybackRemaining end
+            end
+        end
+    end
+end
+nowMs = midnight + 86400000
+check(pushedRoom(first) == 20 and pushedRoom(first) == nil, "EG-18: midnight refreshes the catalog only once")
+check(room(nowMs) == 20 and Shop.buybackRoom("eg-first", "eggs", nowMs, "survivor").account == 30,
+    "EG-10: midnight starts fresh without yesterday's unused shares")
+local function sell(name, n)
+    local p = seller(name)
+    return cmd(p, "shop.sell", order(p, n)).ok
+end
+assert(sell("eg-a", 6) and sell("eg-b", 6) and sell("eg-c", 6))
+local over = seller("eg-over")
+local denied = cmd(over, "shop.sell", order(over, 3))
+check(denied.error == "buyback_cap_sku" and denied.remaining == 2 and over.inventory.count("Base.Egg") == 30
+    and room(nowMs) == 2 and Shop.buybackStatus(nowMs).byCurrency.survivor.mintedToday == 90,
+    "EG-19: a three-share sale cannot partially fill the last two shares")
+check(sell("eg-d", 2) and room(nowMs) == 0, "EG-11: four accounts can sell exactly 20 shares before noon")
+local late = seller("eg-late")
+local waiting = order(late, 1)
+local refused = cmd(late, "shop.sell", waiting)
+check(refused.error == "buyback_cap_sku" and refused.remaining == 0 and late.inventory.count("Base.Egg") == 10
+    and Shop.buybackStatus(nowMs).byCurrency.survivor.mintedToday == 100, "EG-12: share 21 is refused whole in the morning")
+nowMs = noon + 86400000 - 1
+local early = pushedRoom(late)
+local from = #sentCommands + 1
+nowMs = nowMs + 1
+check(early == nil and pushedRoom(late) == 20 and pushedRoom(late) == nil,
+    "EG-20: a sold-out catalog reopens at noon without another command or a second push")
+nowMs = nowMs + 101
+fire("OnTickEvenPaused")
+local notified = {}
+for i = from, #sentCommands do
+    local s = sentCommands[i]
+    if s.command == "views.changed" then
+        for _, scope in ipairs(s.args.scopes) do
+            if scope == "shop" then notified[s.player] = true end
+        end
+    end
+end
+check(notified[boss] and not notified[late], "EG-23: only admins need a shop read after the catalog push")
+nowMs = noon + 86400000 - 600 -- cmd advances the clock by 600 ms
+check(cmd(late, "shop.sell", waiting).ok and room(nowMs) == 19 and room(nowMs - 1) == 0,
+    "EG-13: the same order settles at noon; a clock step back gives no extra room")
+check(sell("eg-e", 6) and sell("eg-f", 6) and sell("eg-g", 6) and sell("eg-h", 1) and room(nowMs) == 0
+    and cmd(late, "shop.sell", order(late, 1)).error == "buyback_cap_sku"
+    and Shop.buybackStatus(nowMs).byCurrency.survivor.mintedToday == 200, "EG-14: 400 eggs earn 200 coins; share 41 is refused")
+-- As with other buybacks, a lost payment uses the day it actually gets credited.
+local night, full = seller("eg-night"), seller("eg-full")
+local reset = R.nextResetMs(nowMs) + 86400000
+nowMs = reset - 1201
+proofSettle()
+checkpoint = deepCopyTable(modDataStore[EC.MODDATA_KEY])
+local nightSale = cmd(night, "shop.sell", order(night, 1))
+assert(cmd(full, "shop.sell", order(full, 1)).ok)
+proofSettle()
+modDataStore[EC.MODDATA_KEY] = checkpoint
+nowMs = reset
+fire("OnServerStarted")
+cmd(night, "hello")
+proofPump("eg-night")
+local repaid = Shop.buybackRoom("eg-night", "eggs", nowMs, "survivor")
+check(nightSale.ok and nightSale.buyback.skuRemaining == 39 and room(reset - 1) == 40 and repaid.sku == 19
+    and repaid.account == 25 and repaid.server == 1495 and L.getBalance("eg-night", "survivor").available == 5,
+    "EG-15: a sale rolled back across midnight consumes one share only on the day of repayment")
+sb.BalanceMax = 1000
+L.credit("eg-full", "survivor", 1000, "SYSTEM_MINT", { requestId = "fill-eg-full", reasonCode = "t" })
+cmd(full, "hello")
+proofPump("eg-full")
+check(M.unclaimed("eg-full") == 1 and room(nowMs) == 19 and Shop.buybackStatus(nowMs).byCurrency.survivor.mintedToday == 5,
+    "EG-21: returning the eggs by mail instead of repaying consumes no quota")
+sb.BalanceMax = nil
+nowMs = reset + 10 * 3600000
+assert(EC.Config.setOption("RewardDayResetHour", 22, "boss", "EG"))
+nowMs = nowMs + 1000
+check(pushedRoom(first) == 40 and pushedRoom(first) == nil,
+    "EG-22: a live reset-hour change moves the second release from noon to 10:00")
+assert(EC.Config.setOption("RewardDayResetHour", 10, "boss", "EG"))
+nowMs = nowMs + 1000
+check(pushedRoom(first) == 19, "EG-24: a 12-hour shift keeps the repaid share even when the next deadline is unchanged")
+assert(EC.Config.setOption("RewardDayResetHour", nil, "boss", "EG"))
+sb.RewardDayResetHour, sb.RewardTimezoneUTC = 4, 5.5
+local shifted = R.nextResetMs(nowMs + 86400000) -- the next local reset still names the repayment date
+check(room(shifted + 43200000 - 1) == 20 and room(shifted + 43200000) == 40,
+    "EG-16: a custom reward day releases its second half 12 hours after reset")
+assert(Shop.remove({ "eggs", "plain_eggs", "uncapped", "custom", "apples" }, "boss", "EG", Shop.revision()))
+sb.RewardDayResetHour, sb.RewardTimezoneUTC, nowMs = oldHour, oldZone, oldTime
+knownItems["Base.Egg"] = nil
+end)()
 SandboxVars.MinidoracatEconomy.ShopBuybackEnabled = nil
 SandboxVars.MinidoracatEconomy.ShopBuybackPerAccountDaily = nil
 SandboxVars.MinidoracatEconomy.ShopBuybackServerDaily = nil
@@ -6085,6 +6281,15 @@ io.write("scenario 39: quotas, consent and bounded batch attempts\n")
     end
     check(delta and delta.id == "small" and delta.remaining == 0 and delta.used == 5 and delta.revision == Shop.revision(),
         "other buyers receive the shared row's remaining and used shares without a whole-catalog refresh")
+    local otherStock
+    for _, reply in ipairs(sentCommands) do
+        if reply.player == b and reply.command == "shop.stock" then otherStock = reply.args end
+    end
+    local fresh = request(a, "shop.list")
+    check(delta and delta.shopSeq and otherStock and otherStock.shopSeq == delta.shopSeq
+        and otherStock.through == delta.through and delta.shopSeq > delta.through
+        and fresh.through == delta.shopSeq and fresh.shopSeq > delta.shopSeq,
+        "SO-13: a shared stock update is a single broadcast, not one sequence per buyer")
     local switched = request(admin, "admin.catalog", { action = "batch", ids = { "small" }, fields = { dailyCapScope = "player" }, revision = Shop.revision() })
     check(switched.ok and Shop.used("quota-a", "small", nowMs) == 2 and Shop.used("quota-b", "small", nowMs) == 3,
         "switching back to per-player limits preserves both players' own usage")
@@ -23535,6 +23740,8 @@ local function derive(self) return setmetatable({}, { __index = self }) end
 require = function() return true end
 ISButton, ISPanel = { derive = derive }, { derive = derive }
 EC.Client = { onMarket = function() end }
+EC.Client.itemLabel = function(ft) return ft end
+EC.Client.moveableSprite = function() return nil end   -- this shop row is food, not furniture
 getTextOrNull = function() return nil end
 getText = function(key) return key end
 local okU = pcall(dofile, MEDIA .. "/client/MinidoracatEconomy/ECWidgets.lua")
@@ -23565,6 +23772,40 @@ call(Buy.onMaxCount, twine)
 call(Buy.onConfirm, twine)
 check(typed == 25 and cut == 30 and cutBox == "30" and emptySent == nil and twine.count == 30 and box.text == "30" and sent == 30,
     "BQ-10: a typed count is the order, one past the most is cut to it in the box too, an empty box orders nothing, Max fills the box and orders the most")
+-- Real panel and dialog, without installing game window hooks in the other scenarios.
+do
+    local window, events, Panel = ISCollapsableWindow, Events, {}
+    ISCollapsableWindow = { derive = function() return Panel end }
+    Events = setmetatable({}, { __index = function() return { Add = function() end } end })
+    local C = EC.Client
+    C.PanelLayout, C.PanelPreferences, C.AdminWindow, C.PanelEntitlements = {}, {}, {}, {}
+    dofile(MEDIA .. "/client/MinidoracatEconomy/ECPanel.lua")
+    ISCollapsableWindow, Events = window, events
+    C.currencyName = function(id) return id end
+    local reads = 0
+    C.requestSellCandidates = function(id, cur)
+        assert(id == "egg" and cur == "survivor")
+        reads = reads + 1
+    end
+    local sku = { id = "egg", item = "Base.Egg", name = "Eggs", qty = 1, buybackCap = 40,
+        prices = { survivor = { price = 10, bidPrice = 5, buyback = true } }, buybackRemaining = 10, bs = -1 }
+    local bb = { enabled = true, byCurrency = { survivor = { enabled = true, serverRemaining = 500 } } }
+    local snap = { shopSeq = 10, through = 9, items = { sku }, buyback = bb }
+    local dlg = dialog(C.PanelWidgets.shopRow(sku, "survivor", bb, snap))
+    dlg.sell, dlg.currency = true, "survivor"
+    dlg.cand = { shopSeq = 11, currency = "survivor", serverRemaining = 450, count = 20, unitQty = 1,
+        buyback = { enabled = true, skuRemaining = 0, bs = -1 } }
+    local function refresh()
+        Panel:refreshBuyRow(dlg, snap.items, bb, "one", snap)
+        return dlg.cand.buyback.skuRemaining
+    end
+    check(refresh() == 0 and reads == 0, "SO-15: a newer empty batch quote wins over a delayed ten-share list")
+    snap.through = 12
+    check(refresh() == 0 and reads == 0, "SO-16: another product's release cannot refill this quote from an old row")
+    sku.slotSeq, snap.through = 13, 13
+    check(refresh() == 10 and reads == 1 and dlg.cand.serverRemaining == 450,
+        "SO-17: releasing the same ten random shares again refills the empty quote but preserves the newer coin limit")
+end
 require, getText, getTextOrNull, EC.Client = saved.require, saved.getText, saved.getTextOrNull, saved.client
 ISButton, ISPanel = saved.ISButton, saved.ISPanel
 end)()
@@ -24246,7 +24487,12 @@ require = function(name)
     elseif name == "MinidoracatEconomy/ECEntitlementClient" then EC.Client.Entitlements = { RENTAL_PERIODS_MAX = 12 } end
 end
 isClient = function() return true end
-sendClientCommand = function(_, _, command) out[#out + 1] = command end
+local shopRequest, candidateRequest
+sendClientCommand = function(_, _, command, args)
+    out[#out + 1] = command
+    if command == "shop.list" then shopRequest = args.requestId end
+    if command == "shop.candidates" then candidateRequest = args.requestId end
+end
 getPlayer = function() return {} end
 getText = function(key) return key end
 EC.Client = nil
@@ -24259,7 +24505,12 @@ added.OnCreatePlayer(0)                      -- a login's own: before OnGameStar
 local quietBeforeHello = #out == 0
 added.OnGameStart()
 added.OnTick()                               -- the one-shot first tick sends hello
+local loginSent = #out
+server("shop.slots", { revision = "loading", items = {} })
+local deferred = #out == loginSent
 server("hello.ack", { unclaimed = 2 })
+check(deferred and #out == loginSent + 1 and out[#out] == "shop.list",
+    "RC-13: a release during login does not delay the wallet's first catalog read")
 server("rewards.state", { canClaim = true, day = "20260906", claimedCount = 0, seq = 1 })
 local told = C.rewards ~= nil and C.rewards.canClaim == true and C.unclaimed == 2
 local claimId = C.checkin()                  -- a claim in flight when the name is refused
@@ -24338,6 +24589,186 @@ C.onIdentity(function()
 end)
 server("hello.ack", { login = "new-login", account = "new-account", unclaimed = 4 })
 check(notified, "RC: the newly verified account and mail count are visible on the first redraw")
+nowMs = nowMs + C.ReadGate.MIN_MS
+added.OnTick()
+local prior = { account = "new-account", requestId = shopRequest, revision = "same", items = { { id = "food", buybackRemaining = 19 } },
+    buyback = { byCurrency = { survivor = { accountRemaining = 0 } } } }
+server("shop.list", prior)
+local held = C.shop == prior
+nowMs = nowMs + 371
+added.OnCreatePlayer(0)
+server("hello.ack", { login = "new-login", account = "other", unclaimed = 1 })
+local clean = held and not C.shop and C.account() == "other" and out[#out] == "hello"
+nowMs = nowMs + C.ReadGate.MIN_MS - 372
+added.OnTick()
+local quiet = out[#out] == "hello"
+nowMs = nowMs + 1
+added.OnTick()
+check(clean and quiet and out[#out] == "shop.list" and shopRequest ~= prior.requestId,
+    "RC-9: a new wallet clears the old allowance now, then reads after the login's cooldown")
+server("shop.list", prior)
+server("shop.slots", { revision = "same", items = { { id = "food", buybackRemaining = 39 } } })
+check(not C.shop and C.unclaimed == 1, "RC-10: a late list and a release cannot restore the former wallet")
+server("shop.list", { account = "other", revision = "same", items = { { id = "food", buybackRemaining = 19 } },
+    buyback = { byCurrency = { survivor = { accountRemaining = 30 } } } })
+server("shop.slots", { revision = "same", items = { { id = "food", buybackRemaining = 39 } } })
+check(C.shop and C.shop.items[1].buybackRemaining == 39 and C.shop.buyback.byCurrency.survivor.accountRemaining == 30,
+    "RC-11: the next release updates shares and keeps the second wallet's budget")
+do
+    local shop, sent, lost = C.shop, #out, false
+    C.onIdentity(function() if C.identityUnverified then lost = true end end)
+    added.OnCreatePlayer(0)
+    server("hello.ack", { login = "alias", account = "other", unclaimed = 1 })
+    check(shop and C.shop == shop and not lost and C.login() == "alias" and #out == sent + 1 and out[#out] == "hello",
+        "RC-12: another login for the same wallet keeps the current shop and identity")
+end
+do
+    local pending, history = shopRequest, C.requestHistory("202612")
+    server("hello.ack", { login = "alias", account = "replaced" })
+    local waiting = not C.shop and shopRequest == pending
+    local page = C.ReadGate.create(function(month, id) C.requestHistory(month, id) end)
+    page:want("202612", true)
+    local delayed = page:busy() and not page.pending
+    nowMs = nowMs + C.ReadGate.MIN_MS
+    added.OnTick()
+    check(waiting and shopRequest ~= pending and out[#out] == "shop.list",
+        "RC-14: an unanswered read also keeps the login cooldown but not the former wallet's pending slot")
+    page:pump(true)
+    server("shop.list", { requestId = pending, ok = false, error = "reply_too_large" })
+    check(delayed and page.pending and page:accept({ requestId = history }, "202612") == "stale"
+        and not C.shopError and not C.shop, "RC-15: a rebuilt statement and shop ignore late answers even after new reads start")
+    local previous, oldMail, oldBalance = shopRequest, C.newRequestId(), C.newRequestId()
+    server("hello.ack", { login = "alias", account = "third", unclaimed = 1 })
+    nowMs = nowMs + 260
+    server("mail.list", { requestId = oldMail, unclaimed = 7 })
+    server("wallet.state", { requestId = oldBalance, balances = {} })
+    server("shop.list", { requestId = previous, account = "replaced" })
+    nowMs = nowMs + C.ReadGate.MIN_MS - 1
+    added.OnTick()
+    local paced = shopRequest == previous
+    nowMs = nowMs + 1
+    added.OnTick()
+    check(paced and shopRequest ~= previous and not C.shop and not C.mail and not C.wallet and C.unclaimed == 1,
+        "RC-16: a late previous-wallet reply advances the cooldown, not the new wallet's data")
+end
+do
+    local function tick()
+        nowMs = nowMs + C.ReadGate.MIN_MS
+        added.OnTick()
+    end
+    local function list(n, through, remaining, requestId, rev)
+        server("shop.list", { account = C.account(), revision = rev or "same", shopSeq = n, through = through,
+            requestId = requestId, unclaimed = n, items = { { id = "egg", buybackRemaining = remaining },
+                { id = "fruit", remaining = 5, used = 0 } } })
+    end
+    local function slots(n, through, remaining, rev)
+        server("shop.slots", { revision = rev or "same", shopSeq = n, through = through, nowMinute = remaining,
+            items = { { id = "egg", buybackRemaining = remaining, bs = -1 } } })
+    end
+    local function stock(n, through, remaining)
+        server("shop.stock", { revision = "same", shopSeq = n, through = through,
+            id = "fruit", remaining = remaining, used = 5 - remaining })
+    end
+    local function left() return C.shop.items[1].buybackRemaining end
+    local count, seen = 0, nil
+    C.onShop(function(kind, args)
+        count = count + 1
+        if kind == "candidates" then seen = args end
+    end)
+    local sent = #out
+    slots(4, 2, 8)
+    list(3, 2, 4, shopRequest)
+    tick()
+    check(left() == 4 and #out == sent + 1 and out[#out] == "shop.list",
+        "SO-1: a release before the first read is recovered by one paced reread")
+    list(5, 4, 8, shopRequest)
+    list(10, 9, 1)
+    sent = #out
+    local unchanged = count
+    list(8, 7, 20, nil, "old")
+    slots(7, 4, 15)
+    stock(6, 4, 1)
+    tick()
+    check(count == unchanged and left() == 1 and C.shop.items[2].remaining == 5 and C.unclaimed == 10 and #out == sent,
+        "SO-2: old catalog, pre-reset slots and old shared stock cannot repaint a newer list or trigger more reads")
+    stock(12, 11, 2)
+    slots(11, 9, 7)
+    check(left() == 7 and C.shop.items[2].remaining == 5 and #out == sent + 1,
+        "SO-3: a stock change cannot skip another product's release; the missing release can still arrive")
+    list(14, 12, 7, shopRequest)
+    stock(15, 12, 2)
+    stock(15, 12, 3)
+    slots(16, 15, 3)
+    check(left() == 3 and C.shop.nowMinute == 3 and C.shop.items[2].remaining == 2 and C.shop.items[2].used == 3,
+        "SO-4: ordered independent deltas survive a clock rollback; duplicate stock is ignored")
+    tick()
+    C.requestShop()
+    sent = #out
+    slots(18, 16, 12)
+    list(17, 16, 3, shopRequest)
+    local before = left() == 12 and C.unclaimed == 14 and #out == sent
+    tick()
+    check(before and #out == sent + 1 and out[#out] == "shop.list",
+        "SO-5: an overtaken full read frees the gate, keeps the newer release and requests a fresh wallet after cooldown")
+    list(19, 18, 12, shopRequest)
+    slots(22, 20, 10)
+    local yesterday = left()
+    list(21, 20, 0)
+    slots(18, 16, 12)
+    check(yesterday == 12 and left() == 0, "SO-6: a new-day delta waits for its reset list even at the same revision")
+    slots(25, 23, 13, "new")
+    list(24, 23, 6, nil, "new")
+    local newDay = C.shop.revision == "new" and left() == 6
+    tick()
+    check(newDay and #out == sent + 2, "SO-7: a missing revision and a missing reset coalesce into a single repair read")
+    list(26, 25, 13, shopRequest, "new")
+    C.requestSellCandidates("egg", "survivor")
+    local asked = candidateRequest
+    slots(28, 25, 23, "new")
+    server("shop.candidates", { requestId = asked, id = "egg", currency = "survivor", shopSeq = 27,
+        revision = "new", ok = true, buyback = { skuRemaining = 13 } })
+    sent = #out
+    tick()
+    local retried = not seen and asked ~= candidateRequest and #out == sent + 1 and out[#out] == "shop.candidates"
+    server("shop.candidates", { requestId = candidateRequest, id = "egg", currency = "survivor", shopSeq = 29,
+        revision = "new", ok = true, buyback = { skuRemaining = 23 } })
+    check(retried and seen and seen.buyback.skuRemaining == 23, "SO-8: a late backpack reply cannot put the previous batch in the sell dialog")
+    sent = #out
+    server("hello.ack", { account = "third", login = "same", shopThrough = 28 })
+    local quiet = #out == sent
+    server("hello.ack", { account = "third", login = "alias", shopThrough = 31 })
+    tick()
+    check(quiet and #out == sent + 1 and out[#out] == "shop.list", "SO-9: same-wallet login asks again only for missed broadcasts")
+    server("hello.ack", { account = "next", login = "alias" })
+    list(2, 1, 40)
+    check(C.shop and left() == 40 and C.shop.account == "next", "SO-10: a different wallet starts with no ordering state")
+    tick()
+    C.requestSellCandidates("egg", "survivor")
+    local cancelled = candidateRequest
+    C.cancelSellCandidates()
+    slots(5, 1, 10)
+    sent = #out
+    server("shop.candidates", { requestId = cancelled, id = "egg", currency = "survivor", shopSeq = 4,
+        ok = true, buyback = { skuRemaining = 0 } })
+    tick()
+    local quietAfterClose = #out == sent
+    C.requestSellCandidates("fruit", "survivor")
+    check(cancelled ~= asked and quietAfterClose and #out == sent + 1 and candidateRequest ~= cancelled,
+        "SO-14: a stale reply after closing cannot requeue a backpack scan or delay the next dialog")
+    seen = nil
+    slots(7, 5, 20)
+    server("shop.candidates", { requestId = candidateRequest, id = "fruit", currency = "survivor", shopSeq = 6,
+        ok = true, buyback = { skuRemaining = 4 } })
+    tick()
+    check(seen and seen.id == "fruit" and seen.buyback.skuRemaining == 4 and #out == sent + 1,
+        "SO-20: another product's release cannot starve a valid backpack reply")
+    server("hello.ack", { account = "fresh", login = "one", shopThrough = 9 })
+    server("hello.ack", { account = "fresh", login = "one", shopThrough = 7 })
+    list(8, 7, 23)
+    local skipped = not C.shop
+    list(10, 9, 3)
+    check(skipped and left() == 3, "SO-19: a delayed handshake cannot revive a full list from before a known reset")
+end
 C.session = { login = "old-login", account = "old-account" }
 C.myAuctions, C.auction, C.recoveryHeld = { selling = {} }, { items = {} }, 2
 local historySeen = false
@@ -26005,6 +26436,15 @@ do
             store = function() return modDataStore end })
     end
 end
+
+-- ===== 通用收購時段排程（情境在 scripts/test_buyback_schedule.lua；共用本檔的假全域與 check）=====
+assert(loadfile("scripts/test_buyback_schedule.lua"))({
+    check = check, fire = fire, fakePlayer = fakePlayer,
+    now = function() return nowMs end, setNow = function(v) nowMs = v end,
+    files = function() return files end, clearFiles = function() files = {} end,
+    sent = function() return sentCommands end, clearSent = function() sentCommands = {} end,
+    setOnline = function(list) onlinePlayers = list end, store = function() return modDataStore end,
+})
 
 files = {}
 assert(loadfile("scripts/test_storage.lua"))(check, files, MEDIA .. "/client/MinidoracatEconomy/ECIconCache.lua")

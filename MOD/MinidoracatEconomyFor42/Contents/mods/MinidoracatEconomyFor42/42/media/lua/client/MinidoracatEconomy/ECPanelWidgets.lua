@@ -1,6 +1,7 @@
 -- Economy Center controls and row presentation shared by its window, dialogs and layout.
 -- Owns cached item labels, row formatting, cells and geometry helpers; no window or requests.
 require "ISUI/ISComboBox"
+require "MinidoracatEconomy/ECBuybackSchedule"
 require "MinidoracatEconomy/ECWidgets"
 require "MinidoracatEconomy/ECKeyboard"
 require "MinidoracatEconomy/ECRowActions"
@@ -788,6 +789,13 @@ local function candidateRow(it)
     }
 end
 
+-- "UTC+08:00": an offset in minutes, beside a real-world clock time.
+local function zoneText(offsetMin)
+    local off = offsetMin or 0
+    local abs = math.abs(off)
+    return "UTC" .. (off < 0 and "-" or "+") .. U.pad2(math.floor(abs / 60)) .. ":" .. U.pad2(abs % 60)
+end
+
 -- Whether the shop is buying back in this currency at all right now: the server-wide switch and
 -- this currency's own cap block are both open. A sku's own direction is its quote's `buyback`,
 -- read beside this; the row and the page's row filter ask the same question this one way.
@@ -797,6 +805,147 @@ local function buybackOpen(buyback, currency)
     end
     local by = buyback.byCurrency[currency]
     return type(by) == "table" and by.enabled == true
+end
+
+-- Single O(1) truth for one SKU's buyback state in `currency` (parses the short `bs` once via
+-- ECBuybackSchedule.next, never per frame). Priority: buyback switches -> personal coin room
+-- below 1 lot -> server coin room below 1 lot -> SKU share room 0 (scheduled next/next-reward-day
+-- or unscheduled full) -> open (scheduled next/all-open or unscheduled plain).
+local function buybackInfo(args)
+    local bid = tonumber(args.bid)
+    local cur = args.currency
+    local bb = type(args.buyback) == "table" and args.buyback or nil
+    local by = bb ~= nil and type(bb.byCurrency) == "table" and bb.byCurrency[cur] or nil
+    local open = buybackOpen(bb, cur)
+    local acctRem = tonumber(args.accountRemaining)
+    if acctRem == nil and type(by) == "table" then acctRem = tonumber(by.accountRemaining) end
+    local srvRem = tonumber(args.serverRemaining)
+    if srvRem == nil and type(by) == "table" then srvRem = tonumber(by.serverRemaining) end
+    local skuRem = tonumber(args.skuRemaining)
+    local resetMin = tonumber(args.resetMinute)
+    local zoneMin = tonumber(args.zoneMinutes)
+    local B = EC.BuybackSchedule
+    local resetClock = nil
+    if resetMin ~= nil and B ~= nil and type(B.time) == "function" then
+        resetClock = B.time(resetMin)
+    end
+    local count, nextClock, nextQty, nextDay = nil, nil, nil, false
+    local bs = args.bs
+    if bs ~= nil and B ~= nil and type(B.next) == "function" then
+        count, nextClock, nextQty, nextDay = B.next(bs)
+    end
+    local random = B and B.isRandom(bs)
+    local scheduled = count ~= nil or random == true
+    nextDay = nextDay == true
+    local qtyNum = tonumber(nextQty)
+    local hasNext = type(nextClock) == "string" and nextClock ~= "" and qtyNum ~= nil and qtyNum > 0
+    local qtyStr = hasNext and tostring(math.floor(qtyNum)) or nil
+    local out = {
+        open = open,
+        canSell = false,
+        code = "open",
+        token = "textMuted",
+        text = nil,
+        textWithZone = nil,
+        shortText = nil,
+        hasTime = false,
+        scheduled = scheduled,
+        hasNext = hasNext,
+        nextClock = hasNext and nextClock or nil,
+        nextQty = hasNext and math.floor(qtyNum) or nil,
+        nextDay = nextDay,
+        resetClock = resetClock,
+        zoneMinutes = zoneMin,
+        accountRemaining = acctRem,
+        serverRemaining = srvRem,
+        skuRemaining = skuRem,
+    }
+    if not open then
+        local paused = bb == nil or bb.enabled ~= true
+        out.code = paused and "paused" or "currency_off"
+        out.token = "warn"
+        out.text = paused and getText(T .. "Shop_BuybackPaused")
+            or getText(T .. "Shop_BuybackOffCurrency", currencyLabel(cur))
+    elseif acctRem ~= nil and bid ~= nil and bid > 0 and acctRem < bid then
+        out.code = "account_cap"
+        out.token = "warn"
+        local amt = moneyText(acctRem, cur)
+        if resetClock ~= nil then
+            out.text = getText(T .. "Shop_BuybackAccountShort", amt, resetClock)
+            out.hasTime = true
+        else
+            out.text = getText(T .. "Shop_Error_buyback_cap_account", amt)
+        end
+        out.shortText = getText(T .. "Shop_BuybackRowAccount")
+    elseif srvRem ~= nil and bid ~= nil and bid > 0 and srvRem < bid then
+        out.code = "server_cap"
+        out.token = "warn"
+        local amt = moneyText(srvRem, cur)
+        if resetClock ~= nil then
+            out.text = getText(T .. "Shop_BuybackServerShort", amt, resetClock)
+            out.hasTime = true
+        else
+            out.text = getText(T .. "Shop_Error_buyback_cap_server", amt)
+        end
+        out.shortText = getText(T .. "Shop_BuybackRowServer")
+    elseif random then
+        if skuRem and skuRem > 0 then
+            out.canSell = true
+            out.text = getText(T .. (bs == B.RANDOM_MORE and "Shop_RandOpen" or "Shop_RandFinalOpen"))
+            out.shortText = out.text
+        elseif bs == B.RANDOM_MORE then
+            out.code, out.token = "random_wait", "warn"
+            out.text = getText(T .. "Shop_RandMore")
+            out.shortText = getText(T .. "Shop_RandWait")
+        else
+            out.code, out.token = "random_done", "warn"
+            out.text = getText(T .. "Shop_RandLast")
+            out.shortText = getText(T .. "Shop_RandDone")
+        end
+    elseif skuRem ~= nil and skuRem <= 0 then
+        out.token = "warn"
+        if scheduled and hasNext and not nextDay then
+            out.code = "batch_full"
+            out.text = getText(T .. "Shop_BuybackClosedNext", nextClock, qtyStr)
+            out.shortText = getText(T .. "Shop_BuybackRowClosedNext", nextClock, qtyStr)
+            out.hasTime = true
+        elseif scheduled and hasNext and nextDay then
+            out.code = "day_full_next_day"
+            out.text = getText(T .. "Shop_BuybackFullNextDay", nextClock, qtyStr)
+            out.shortText = getText(T .. "Shop_BuybackRowNextDay", nextClock, qtyStr)
+            out.hasTime = true
+        else
+            out.code = "day_full"
+            if resetClock ~= nil then
+                out.text = getText(T .. "Shop_BuybackFull", resetClock)
+                out.hasTime = true
+            else
+                out.text = getText(T .. "Shop_BuybackRowFull")
+            end
+            out.shortText = getText(T .. "Shop_BuybackRowFull")
+        end
+    else
+        out.canSell = true
+        if scheduled and hasNext and not nextDay then
+            out.code = "open_next"
+            out.token = "accent"
+            out.text = getText(T .. "Shop_BuybackNext", nextClock, qtyStr)
+            out.shortText = getText(T .. "Shop_BuybackRowNext", nextClock, qtyStr)
+            out.hasTime = true
+        elseif scheduled then
+            out.code = "open_all"
+            out.token = "textMuted"
+            out.text = getText(T .. "Shop_BuybackAllOpen")
+        end
+    end
+    if out.text ~= nil then
+        if out.hasTime and zoneMin ~= nil then
+            out.textWithZone = getText(T .. "Paren", out.text, zoneText(zoneMin))
+        else
+            out.textWithZone = out.text
+        end
+    end
+    return out
 end
 
 -- One catalog row, in the currency the page is trading in: every string the cell paints is built
@@ -813,7 +962,7 @@ end
 -- A sku the admin took off the shelf (enabled = false) sells in no currency, whatever its quotes
 -- still hold, and carries a "buyback only" tag with its bid on the second line; its buyback is
 -- untouched (ECShop: the sale switch closes the way in only), so on the page it is a sell-only row.
-local function shopRow(it, currency, buyback)
+local function shopRow(it, currency, buyback, snap)
     local cap = tonumber(it.dailyCap) or 0
     local remaining = tonumber(it.remaining)
     -- Three cap modes share this one column, and the scope is what says which sentence "used
@@ -848,8 +997,33 @@ local function shopRow(it, currency, buyback)
     -- this currency's own cap block all have to be open
     local canBuyback = q ~= nil and q.buyback == true and bid ~= nil
     local open = canBuyback and buybackOpen(buyback, currency)
-    -- a sale that can never happen has no purchase allowance worth a column
-    if delisted then remainText, remainToken, remainFull = "-", "textFaint", "-" end
+    local bbCap = tonumber(it.buybackCap) or 0
+    local bbRem = tonumber(it.buybackRemaining)
+    local bbBs = it.bs
+    local meta = type(snap) == "table" and snap or C.shop
+    local bbReset = type(meta) == "table" and tonumber(meta.resetMinute) or nil
+    local bbZone = type(meta) == "table" and tonumber(meta.zoneMinutes) or nil
+    local bbState = nil
+    if canBuyback then
+        bbState = buybackInfo({
+            bid = bid, currency = currency, buyback = buyback, skuRemaining = bbRem,
+            bs = bbBs, resetMinute = bbReset, zoneMinutes = bbZone,
+        })
+    end
+    -- a delisted buyback-only row has no purchase allowance: show its buyback share room instead
+    if delisted then
+        soldOut = false
+        if canBuyback and bbRem ~= nil then
+            local left = math.max(0, math.floor(bbRem))
+            remainText = tostring(left)
+            remainToken = left <= 0 and "warn" or "text"
+            remainFull = bbCap > 0 and (remainText .. " / " .. tostring(bbCap)) or remainText
+        elseif canBuyback and bbCap <= 0 then
+            remainText, remainToken, remainFull = getText(T .. "Shop_Unlimited"), "textMuted", getText(T .. "Shop_Unlimited")
+        else
+            remainText, remainToken, remainFull = "-", "textFaint", "-"
+        end
+    end
     -- every other currency this sku quotes, named on the second line
     local alt, quotes = {}, {}
     for _, id in ipairs(currencyIds()) do
@@ -902,7 +1076,18 @@ local function shopRow(it, currency, buyback)
         buyLabel = getText(T .. (soldOut and "Shop_SoldOutButton" or "Shop_Buy")),
         -- Keep the configured price visible while the server-wide switch pauses buyback.
         bidPrice = bid, buyback = canBuyback, buybackOpen = open,
-        buybackCap = tonumber(it.buybackCap) or 0, buybackRemaining = tonumber(it.buybackRemaining),
+        buybackCap = bbCap, buybackRemaining = bbRem,
+        buybackBs = bbBs, buybackReset = bbReset, buybackZone = bbZone,
+        buybackState = bbState,
+        buybackCanSell = bbState ~= nil and bbState.canSell == true,
+        buybackAcct = bbState and bbState.accountRemaining or nil,
+        buybackServer = bbState and bbState.serverRemaining or nil,
+        buybackStatusText = bbState and bbState.text or nil,
+        buybackStatusWithZone = bbState and bbState.textWithZone or nil,
+        buybackStatusToken = bbState and bbState.token or nil,
+        buybackHasTime = bbState ~= nil and bbState.hasTime == true,
+        buybackRowText = bbState and bbState.shortText or nil,
+        buybackRowToken = bbState and bbState.token or nil,
         sellLabel = getText(T .. "Shop_Sell", bid ~= nil and amountText(bid) or getText(T .. "Shop_NoQuote")),
     }
 end
@@ -938,7 +1123,14 @@ function ShopCell:render()
         local altW = cols.name + cols.nameW - altX
         if altW > 20 then text(self, fitText(e.altName, altW), altX, nameY, litToken(lit, "textFaint")) end
     end
-    text(self, e.qtyText, cols.name, half + 2, litToken(lit, "textFaint"))
+    local subW = cols.nameW
+    if e.buybackRowText then
+        local bw = math.min(textWidth(e.buybackRowText), math.floor(cols.nameW * 0.65))
+        local bText = fitText(e.buybackRowText, bw)
+        textRight(self, bText, cols.name + cols.nameW, half + 2, litToken(lit, e.buybackRowToken or "textMuted"))
+        subW = math.max(0, subW - textWidth(bText) - 8)
+    end
+    text(self, fitText(e.qtyText, subW), cols.name, half + 2, litToken(lit, "textFaint"))
     local ty = math.floor((h - fontH.small) / 2)
     textRight(self, e.priceText, cols.priceR, ty, e.hasQuote and "accent" or litToken(lit, "textFaint"))
     local coinX = cols.priceR - textWidth(e.priceText) - COIN_SMALL - 4
@@ -952,8 +1144,11 @@ function ShopCell:render()
         R.put(self, "buy", e.buyLabel, cols.buyX, chipY, cols.buyW, chipH,
             self.list.buyDisabled ~= true and not e.soldOut and e.hasQuote)
     elseif e.buyback then
-        R.put(self, "sell", e.sellLabel, cols.buyX, chipY, cols.buyW, chipH,
-            e.buybackOpen == true and self.list.buyDisabled ~= true and e.buybackRemaining ~= 0)
+        local sellBtn = R.put(self, "sell", e.sellLabel, cols.buyX, chipY, cols.buyW, chipH,
+            e.buybackCanSell == true and self.list.buyDisabled ~= true)
+        if not sellBtn.autoTooltip then
+            sellBtn.tooltip = (e.buybackCanSell ~= true) and (e.buybackStatusWithZone or e.buybackStatusText) or nil
+        end
     end
     R.finish(self)
 end
@@ -1638,7 +1833,9 @@ W.currencyLabel = currencyLabel
 W.moneyText = moneyText
 W.currencySample = currencySample
 W.quoteOf = quoteOf
+W.zoneText = zoneText
 W.buybackOpen = buybackOpen
+W.buybackInfo = buybackInfo
 W.isPriceSort = isPriceSort
 W.sortKeysFor = sortKeysFor
 W.itemRowHeight = itemRowHeight
@@ -1748,25 +1945,35 @@ function W.modeTabs(owner, items, selected, onSelect)
     return tabs
 end
 
--- The shop row that buys `fullType` back right now - the sku's own switch, the server-wide one and
--- the currency's cap block all open, and allowance left - trying currency `first` before the
--- others: the row and its currency, or nil. Read from the catalog the client holds (the page and
--- the item menu share it); the server quotes again when the sale goes out.
-function W.buybackRow(shop, fullType, first)
-    if type(shop) ~= "table" then return nil end
-    local order = { first }
+-- The shop row that buys `fullType` back right now - the sku's own switch, the server-wide one,
+-- the currency's cap block and coin room for at least one lot, and SKU share room all open -
+-- trying currency `first` before the others: the row and its currency, or nil. Read from the
+-- catalog the client holds (the page and the item menu share it); the server quotes again when
+-- the sale goes out.
+local function currencyOrder(first)
+    local order = {}
+    if first ~= nil then order[1] = first end
     for _, id in ipairs(currencyIds()) do
         if id ~= first then order[#order + 1] = id end
     end
-    for _, cur in ipairs(order) do
+    return order
+end
+
+function W.buybackRow(shop, fullType, first)
+    if type(shop) ~= "table" then return nil end
+    -- A different currency or SKU may still be open. Keep the first refusal for the
+    -- menu only if none can buy; no refusal means the shop never buys this item.
+    local refusal
+    for _, cur in ipairs(currencyOrder(first)) do
         for _, it in ipairs(shop.items or {}) do
             if it.item == fullType then
-                local row = shopRow(it, cur, shop.buyback)
-                if row.buyback == true and row.buybackOpen == true and row.buybackRemaining ~= 0 then return row, cur end
+                local row = shopRow(it, cur, shop.buyback, shop)
+                if row.buybackCanSell then return row, cur end
+                if row.buyback and not refusal then refusal = row.buybackStatusWithZone end
             end
         end
     end
-    return nil
+    return nil, nil, refusal
 end
 
 return W

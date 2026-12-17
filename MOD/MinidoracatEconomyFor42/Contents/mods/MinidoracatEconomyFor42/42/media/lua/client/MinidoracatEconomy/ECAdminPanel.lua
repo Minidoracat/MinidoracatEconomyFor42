@@ -2338,7 +2338,7 @@ end
 function Admin:itemVerdict(tab, item)
     local isItem = type(item) ~= "string"
     local function no(text) return { ok = false, item = isItem and item or nil, text = text } end
-    if self.dialog ~= nil or (self.tab == "Shop" and self.shopPage.confirm:getIsVisible()) then
+    if self.dialog ~= nil or (self.tab == "Shop" and self.shopPage:isModal()) then
         return no(tr("Drop_Busy"))
     end
     local fullType = isItem and item:getFullType() or item
@@ -3003,6 +3003,17 @@ end
 
 -- The audit line: what was done to what, by whom and why; the full file text (or every legacy
 -- candidate sharing the key) below it, and which of the two the reader is looking at as a chip.
+-- The list deliberately omits large catalog values. Both the card and Copy use
+-- the matching file entry, never an ambiguous candidate or another selection.
+local function auditDetailChange(self, d)
+    local entry = self.auditDetailEntries and self.auditDetailEntries[1]
+    if self.auditDetailState == "full" and self.auditSelected == d
+        and type(entry) == "table" and entry.action == "catalog" then
+        return auditChangeText(entry) or d.changeFull
+    end
+    return d.changeFull
+end
+
 function Admin:auditCard(d)
     local did = d.id
     local state = self.auditDetailState
@@ -3010,7 +3021,13 @@ function Admin:auditCard(d)
     P.cardRow(rows, tr("Admin_Audit_Col_Admin"), d.adminName)
     P.cardRow(rows, tr("Wallet_Col_Time"), d.stamp)
     P.cardRow(rows, tr("Admin_Col_Currency"), d.currency and currencyName(d.currency) or nil)
-    P.cardRow(rows, tr("Admin_Audit_Col_Change"), d.changeFull)
+    local change = auditDetailChange(self, d)
+    -- Wrap long schedules in small groups on the card; Copy keeps the original string.
+    if change and #change > 512 and self.auditDetailEntries and self.auditDetailEntries[1]
+        and self.auditDetailEntries[1].action == "catalog" then
+        change = string.gsub(change, "(" .. string.rep("%d+:%d+,", 8) .. ")", "%1\n")
+    end
+    P.cardRow(rows, tr("Admin_Audit_Col_Change"), change, nil, nil)
     P.cardRow(rows, tr("Admin_Audit_Col_Reason"), d.reasonFull)
     local extra = nil
     local list = self.auditDetailEntries
@@ -3468,7 +3485,7 @@ function Admin:buildAuditDetail(refreshOnly)
     if d == nil then return end
     local body = d.actionText .. " / " .. d.targetText
     if d.rawShown and d.rawTarget ~= d.targetText then body = body .. "\n" .. d.rawTarget end
-    body = body .. "\n" .. d.adminName .. " / " .. d.stamp .. "\n" .. d.changeFull
+    body = body .. "\n" .. d.adminName .. " / " .. d.stamp .. "\n" .. auditDetailChange(self, d)
     if d.txId ~= nil then body = body .. "\n" .. getText(T .. "Admin_Rcpt_Tx", tostring(d.txId)) end
     body = body .. "\n" .. getText(T .. "Admin_Audit_ReasonLine", d.reasonFull)
     local list = self.auditDetailEntries
@@ -4334,6 +4351,18 @@ function Admin:requestCatalog()
     if not send("admin.catalog", args) then return false end
     self.catalogRequestId = args.requestId
     return true
+end
+
+function Admin:requestCatalogSchedule(id, revision)
+    if not self:readAllowed() then return nil, "forbidden" end
+    if type(id) ~= "string" or id == "" then return nil, "invalid_args" end
+    local args = { action = "schedule", id = id, revision = revision, requestId = newRequestId() }
+    local ok, err = send("admin.catalog", args)
+    if not ok then return nil, err end
+    self.catalogRequestId = args.requestId
+    self.scheduleReadId = args.requestId
+    self:updateEnabled()
+    return args.requestId
 end
 
 function Admin:requestWhitelist()
@@ -5918,7 +5947,9 @@ function Admin:onReply(kind, args)
         self.shopPage:onReply(kind, args)
     elseif kind == "catalog" then
         local req = self.pendingCatalog
-        local mine = req == nil or args.requestId == nil or req.requestId == args.requestId
+        local schedule = self.scheduleReadId ~= nil and self.scheduleReadId == args.requestId
+        self.scheduleReadId = nil
+        local mine = not schedule and (req == nil or args.requestId == nil or req.requestId == args.requestId)
         if mine then
             self.pendingCatalog = nil
             if not args.ok then
@@ -6186,6 +6217,11 @@ function Admin:onReply(kind, args)
 end
 
 function Admin:onTimeout(command)
+    if command == "admin.catalog" and self.scheduleReadId ~= nil and self.scheduleReadId == self.catalogRequestId then
+        self.shopPage:onTimeout(command)
+        self:updateEnabled()
+        return
+    end
     -- a candidate query is a background nicety: it never takes over the footer, and the same
     -- text may be asked for again by whichever picker was waiting for it
     if command == "market.sellers" then
@@ -9451,6 +9487,11 @@ function Admin:onMouseUp(x, y) return true end
 -- tab switch simply skips the extra request.
 function Admin:refresh()
     if not self:readAllowed() then return end
+    -- A single schedule read cannot satisfy a catalog refresh.
+    if self.tab == "Shop" and isPending("admin.catalog") then
+        self.dirty.Shop = true
+        return
+    end
     -- the views.changed mark is cleared by the read it asked for, never by the notice itself
     self.dirty[self.tab] = nil
     if self.tab == "Player" then
@@ -9590,6 +9631,7 @@ function Admin:dispose()
     self.resetQueue = nil
     self.pendingCatalog = nil
     self.catalogRequestId = nil
+    self.scheduleReadId = nil
     self.listings = nil
     self.pendingListings = nil
     self.auctions = nil

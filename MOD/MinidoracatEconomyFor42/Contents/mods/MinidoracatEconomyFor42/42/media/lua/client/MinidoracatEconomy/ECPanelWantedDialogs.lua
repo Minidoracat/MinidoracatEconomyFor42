@@ -65,9 +65,10 @@ local Dlg = ISPanel:derive("MinidoracatEconomyWantedDialog")
 
 -- ---------- controls ----------
 
-local function field(dlg, width, maxLen, numbers, placeholder)
+local function field(dlg, width, maxLen, numbers, placeholder, centerNumbers)
     local f = U.framework.TextField.new({ width = width, height = math.max(26, fontH.small + 12), theme = U.theme,
         onlyNumbers = numbers, maxLength = maxLen, placeholder = placeholder,
+        centerNumbers = centerNumbers and U.centerNumbers,
         onChange = function() dlg:edited() end })
     dlg:addChild(f)
     return f
@@ -276,11 +277,11 @@ end
 function Dlg:buildCreate()
     local info = self:policy()
     self.itemButton = self:add(button(self, tr("Wanted_PickItem"), Dlg.onPickItem))
-    self.qtyField = self:add(field(self, 80, 2, true, "1-" .. QTY_MAX))
+    self.qtyField = self:add(field(self, 80, 2, true, "1-" .. QTY_MAX, false))
     self.condTabs = self:add(W.modeTabs(self, { { id = "any", label = tr("Wanted_Cond_Any") },
         { id = "new", label = tr("Wanted_Cond_NewTab") }, { id = "min", label = tr("Wanted_Cond_MinTab") } }, "any",
         function(dlg) dlg:edited(); dlg.panel:layoutDialog(dlg) end))
-    self.pctField = self:add(field(self, 70, 3, true, "1-100"))
+    self.pctField = self:add(field(self, 70, 3, true, "1-100", false))
     self.opt = {}
     local ids = W.currencyIds()
     for i = 1, OPTIONS_MAX do
@@ -291,9 +292,9 @@ function Dlg:buildCreate()
         o.cur = self:add(W.newCombo(self, 120, Dlg.onComboEdit))
         W.comboFill(o.cur, ids, W.currencyLabel, ids[math.min(i, #ids)])
         o.cur:setWidth(W.comboWidth(o.cur, 120, 220))
-        o.price = self:add(field(self, 100, 9, true, tr("Wanted_PriceHint", tostring(info.priceMin))))
+        o.price = self:add(field(self, 100, 9, true, tr("Wanted_PriceHint", tostring(info.priceMin)), false))
         o.group = self:add(W.newCombo(self, 220, Dlg.onComboEdit))
-        o.per = self:add(field(self, 70, 2, true, tr("Wanted_PerHint")))
+        o.per = self:add(field(self, 70, 2, true, tr("Wanted_PerHint"), false))
         o.remove = self:add(button(self, tr("Wanted_RemoveOption"), Dlg.onRemoveOption))
         o.remove.internal = i
         self.combos[#self.combos + 1] = o.cur
@@ -667,7 +668,7 @@ function Dlg:buildFill()
     local step = math.max(CHIP_H, fontH.small + 8)
     self.minus = self:add(U.Button.create(0, 0, step + 6, step, "-", self, Dlg.onStep, "chip"))
     self.minus.internal = -1
-    self.qtyField = self:add(field(self, 70, 2, true, nil))
+    self.qtyField = self:add(field(self, 70, 2, true, nil, true))
     self.plus = self:add(U.Button.create(0, 0, step + 6, step, "+", self, Dlg.onStep, "chip"))
     self.plus.internal = 1
     self.first = self.optButtons[1]
@@ -823,10 +824,10 @@ function Dlg:buildOffer()
             self.choice = self.choice or i
         end
     end
-    self.priceField = self:add(field(self, 100, 9, true, nil))
-    self.qtyField = self:add(field(self, 70, 2, true, "1-" .. tostring(int(v.qty))))
+    self.priceField = self:add(field(self, 100, 9, true, nil, false))
+    self.qtyField = self:add(field(self, 70, 2, true, "1-" .. tostring(int(v.qty)), false))
     self.qtyField:setText(tostring(int(v.qty)))
-    self.memoField = self:add(field(self, 260, MEMO_MAX, false, tr("Wanted_MemoHint")))
+    self.memoField = self:add(field(self, 260, MEMO_MAX, false, tr("Wanted_MemoHint"), false))
     self.first = self.priceField
 end
 

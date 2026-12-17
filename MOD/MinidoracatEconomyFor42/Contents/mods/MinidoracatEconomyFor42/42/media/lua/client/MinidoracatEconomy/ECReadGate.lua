@@ -31,11 +31,15 @@ G.MIN_MS = MIN_MS
 local Gate = {}
 Gate.__index = Gate
 
--- `send(query, requestId)` is the page's own request call. `query` is whatever identifies the
--- question this page asks: a month key, a pinned auction, a search text, or a constant for a
--- page that takes no parameters at all.
+-- Rebuilt pages have no old gate, but the login's command cooldown still applies.
+local retiredThrough, changedAt
+function G.changeAccount(lastRequest)
+    retiredThrough, changedAt = lastRequest, EC.now()
+end
+
+-- `send(query, requestId)` sends the page's query: a month, a pinned auction, or a constant.
 function G.create(send)
-    local gate = { send = send }
+    local gate = { send = send, doneAt = changedAt }
     return setmetatable(gate, Gate)
 end
 
@@ -82,6 +86,14 @@ function Gate:accept(args, query)
     local current = self.query
     local id = args ~= nil and args.requestId or nil
     local owns = id ~= nil and id == self.sentId
+    if not owns and retiredThrough and type(id) == "string" then
+        -- C.newRequestId ends in a monotonic counter, even when the clock moves back.
+        local seq = string.match(id, "%-(%d+)$")
+        if seq and tonumber(seq) <= retiredThrough then
+            self.doneAt = EC.now()
+            return "stale"
+        end
+    end
     if owns then self.pending, self.timedOut, self.doneAt = nil, nil, EC.now() end
     if query ~= nil and current ~= nil and query ~= current then return "stale" end
     if not owns then

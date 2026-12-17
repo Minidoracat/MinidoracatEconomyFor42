@@ -1107,6 +1107,7 @@ handlers.hello = function(player, args)
         account = account,              -- whose money and mail this session is
         login = S.login(player),        -- the login name (character save) it came in with
         epoch = md.meta.epoch,
+        shopThrough = S.Shop and S.Shop.pushedSeq,
         loadedSeq = md.meta.loadedSeq,
         schemaVersion = md.schemaVersion,
         version = EC.VERSION,

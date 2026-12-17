@@ -138,7 +138,7 @@ function BuyDialog:createChildren()
     -- may carry
     local digits = #tostring(EC.OPTION_BY_KEY.ShopMaxPerOrder.max)
     self.countEntry = U.newEntry(math.max(48, textWidth(string.rep("0", digits)) + 28), step,
-        { maxLen = digits, numbers = true })
+        { maxLen = digits, numbers = true, centerNumbers = true })
     self.countEntry._entry.target = self
     self.countEntry._entry.onTextChangeFunction = BuyDialog.onCountTyped
     U.setEntryText(self.countEntry, tostring(self.count or 1))
@@ -277,10 +277,12 @@ function BuyDialog:maxCount()
     if self.sell then
         local c = self.cand
         if not c then return 0 end
+        local bid = self:unitBid()
+        if bid == nil or bid <= 0 then return 0 end
         local unitQty = math.max(1, math.floor(tonumber(c.unitQty) or 1))
         local units = math.floor((tonumber(c.count) or 0) / unitQty)
         local room = sellRoom(c, self.currency)
-        local bid = math.max(1, math.floor(self:unitBid() or 1))
+        bid = math.max(1, math.floor(bid))
         if room.sku ~= nil then units = math.min(units, math.floor(room.sku)) end
         if room.account ~= nil then units = math.min(units, math.floor(room.account / bid)) end
         if room.server ~= nil then units = math.min(units, math.floor(room.server / bid)) end
@@ -372,6 +374,81 @@ function BuyDialog:onSpec()
     self.panel:layoutBuy()
 end
 
+-- Live buyback schedule and coin-cap state for this sell dialog's active currency: reads the
+-- latest candidate reply when present (its buyback.bs and room), falling back to the catalog
+-- snapshot while candidates are loading or after a currency switch.
+function BuyDialog:buybackInfo()
+    if not self.sell then return nil end
+    local c, row, cur = self.cand, self.row, self.currency
+    local shop = C.shop
+    local hasCand = c ~= nil and c.currency == cur
+    local candBb = hasCand and type(c.buyback) == "table" and c.buyback or nil
+    local bb = candBb or (shop and shop.buyback)
+    local room = hasCand and sellRoom(c, cur) or nil
+    local acct, srv, skuRem, bs = nil, nil, nil, nil
+    if room ~= nil then
+        acct, srv, skuRem = room.account, room.server, room.sku
+    elseif row ~= nil then
+        skuRem = row.buybackRemaining
+    end
+    if candBb ~= nil then
+        bs = candBb.bs
+    elseif row ~= nil then
+        bs = row.buybackBs
+    end
+    local resetMin = (shop and tonumber(shop.resetMinute)) or (row and row.buybackReset)
+    local zoneMin = (shop and tonumber(shop.zoneMinutes)) or (row and row.buybackZone)
+    return W.buybackInfo({
+        bid = self:unitBid(),
+        currency = cur,
+        buyback = bb,
+        accountRemaining = acct,
+        serverRemaining = srv,
+        skuRemaining = skuRem,
+        bs = bs,
+        resetMinute = resetMin,
+        zoneMinutes = zoneMin,
+    })
+end
+
+-- A sale's status, boxed under the price (approved design 2026-12-17): what the shop can still take
+-- on the left, when the next lots open on the right. A coin cap or a closed buyback is said as
+-- itself, never as a full batch; waitClock is when the confirm can open again (nil: unknown).
+function BuyDialog:buildStatus(st, width)
+    local left, lTok, right, rTok, wait = nil, "text", nil, "text", nil
+    local code = st and st.code
+    if code == "open" or code == "open_next" or code == "open_all" then
+        if st.skuRemaining ~= nil then
+            left, lTok = getText(T .. "Shop_SellBatchRoom", tostring(math.max(0, math.floor(st.skuRemaining)))), "accent"
+        end
+        right = st.textWithZone
+    elseif code == "random_wait" or code == "random_done" then
+        left, right = st.shortText, st.text
+        lTok, rTok = "warn", "textMuted"
+    elseif code == "batch_full" or code == "day_full_next_day" or code == "day_full" then
+        -- Zero can also mean the first release has not opened yet.
+        left, right, rTok = getText(T .. "Shop_SellBatchRoom", "0"), st.textWithZone, "accent"
+        if code == "batch_full" then
+            right = getText(T .. "Shop_BuybackNext", st.nextClock, tostring(st.nextQty))
+            if st.zoneMinutes ~= nil then right = getText(T .. "Paren", right, W.zoneText(st.zoneMinutes)) end
+        end
+        wait = code == "day_full" and st.resetClock or st.nextClock
+    elseif code ~= nil then
+        left, lTok = st.textWithZone, "warn"
+        if code == "account_cap" or code == "server_cap" then wait = st.resetClock end
+    end
+    self.statusLeft, self.statusRight, self.waitClock = left, right, wait
+    -- one row when both halves fit, else each half wrapped on its own lines (long translations)
+    local rows, inner = {}, width - 16
+    if left and right and textWidth(left) + 12 + textWidth(right) <= inner then
+        rows[1] = { l = left, lt = lTok, r = right, rt = rTok }
+    else
+        for _, s in ipairs(left and U.wrapText(left, inner) or {}) do rows[#rows + 1] = { l = s, lt = lTok } end
+        for _, s in ipairs(right and U.wrapText(right, inner) or {}) do rows[#rows + 1] = { l = s, lt = rTok } end
+    end
+    self.statusRows = rows
+end
+
 -- The values the dialog states outright, rebuilt by every layout and never per frame: the item
 -- line, the server's word, what the cap (or the backpack) leaves, the totals block and the
 -- confirm label that repeats the consequence. A total that is unknown is said to be unknown.
@@ -382,34 +459,54 @@ function BuyDialog:buildFacts(width)
     local available = self:available()
     self.subText = getText(T .. (sell and "Shop_SellUnitLine" or "Shop_UnitLine"),
         tostring(math.max(1, math.floor(tonumber(row.qty) or 1))), moneyText(unit, cur))
-    -- every line: a refusal is read in full, and a long one moves into the reader (compact layout)
-    self.msgLines = self.message and U.wrapText(self.message, width) or {}
-    local remain = nil
+    local remainLines, remainTokens = {}, {}
+    local function addRemain(line, tok, ...)
+        if line == nil or line == "" then return end
+        local limit = ...
+        local colorTok = tok or "textMuted"
+        for _, part in ipairs(U.wrapText(line, width, limit or math.huge)) do
+            remainLines[#remainLines + 1] = part
+            remainTokens[#remainTokens + 1] = colorTok
+        end
+    end
+    local bbInfo = sell and self:buybackInfo() or nil
+    self.buybackState = bbInfo
     if sell then
-        if not c then remain = getText(T .. "Wallet_Loading")
-        elseif (tonumber(c.count) or 0) < 1 then remain = getText(T .. "Shop_SellNone")
+        if not c then
+            addRemain(getText(T .. "Wallet_Loading"), "textMuted", 2)
+        elseif (tonumber(c.count) or 0) < 1 then
+            addRemain(getText(T .. "Shop_SellNone"), "textMuted", 2)
         else
-            remain = getText(T .. "Shop_SellHave", tostring(math.floor(tonumber(c.count) or 0)),
-                tostring(math.floor(tonumber(c.unitQty) or 1)), amountOrDash(unit))
+            -- what the backpack holds against what of it this order can really take (every cap)
+            addRemain(getText(T .. "Shop_SellPackRoom", tostring(math.floor(tonumber(c.count) or 0)),
+                tostring(self:maxCount())), "textMuted", 2)
         end
     elseif row.dailyCap > 0 and row.remaining ~= nil then
-        remain = getText(T .. "Shop_Left_" .. row.dailyCapScope, tostring(math.max(0, math.floor(row.remaining))))
+        addRemain(getText(T .. "Shop_Left_" .. row.dailyCapScope,
+            tostring(math.max(0, math.floor(row.remaining)))), "textMuted", 2)
     end
-    self.remainLines = remain and U.wrapText(remain, width, 2) or {}
     -- copies the shop takes too, but as a lot of their own (shop.candidates `later`): not refused
     if sell and c and (tonumber(c.later) or 0) > 0 then
-        local later = getText(T .. "Shop_SellLater", tostring(math.floor(tonumber(c.later))))
-        for _, part in ipairs(U.wrapText(later, width, math.huge)) do self.remainLines[#self.remainLines + 1] = part end
+        addRemain(getText(T .. "Shop_SellLater", tostring(math.floor(tonumber(c.later)))), "textMuted")
     end
     -- a sale also says, on its face, how many copies the server will not take and why (wrapped,
     -- never cut): the reason a backpack full of apples sells only five is not a spec detail
     if sell and c and type(c.refused) == "table" then
         local refused = {}
         W.sellRefusedLines(c.refused, refused)
-        for _, line in ipairs(refused) do
-            for _, part in ipairs(U.wrapText(line, width, math.huge)) do self.remainLines[#self.remainLines + 1] = part end
-        end
+        for _, line in ipairs(refused) do addRemain(line, "textMuted") end
     end
+    self.remainLines = remainLines
+    self.remainTokens = remainTokens
+    self:buildStatus(bbInfo, width)
+    -- the sale's daily coin room sits under the totals, wrapped (never cut) in a long translation
+    self.roomLine, self.roomLines = nil, {}
+    if sell and c then
+        local room = sellRoom(c, cur)
+        self.roomLine = getText(T .. "Shop_SellRoom", amountOrDash(room.account), amountOrDash(room.server))
+        self.roomLines = U.wrapText(self.roomLine, width)
+    end
+    self.cancelLabel = getText(T .. ((sell and bbInfo ~= nil and bbInfo.canSell ~= true) and "Detail_Close" or "Admin_Cancel"))
     local totals = {}
     local function add(labelKey, value, token, coin, full)
         local label = getText(T .. labelKey)
@@ -434,7 +531,11 @@ function BuyDialog:buildFacts(width)
         add("Shop_Bag", value, token, nil, value)
     end
     self.totals = totals
-    if sell then
+    if bbInfo and (bbInfo.code == "random_wait" or bbInfo.code == "random_done") then
+        self.confirmLabel = bbInfo.shortText
+    elseif sell and self.waitClock ~= nil then
+        self.confirmLabel = getText(T .. "Shop_SellWait", self.waitClock)
+    elseif sell then
         self.confirmLabel = (total ~= nil and c ~= nil) and getText(T .. "Shop_SellFor",
             tostring(self.count * math.max(1, math.floor(tonumber(c.unitQty) or 1))), moneyText(total, cur))
             or getText(T .. "Shop_SellConfirm")
@@ -461,14 +562,14 @@ function BuyDialog:summaryLines()
         -- with nothing sellable the spec adds the rule that decides it
         if c and (tonumber(c.count) or 0) < 1 then out[#out + 1] = getText(T .. "Shop_SellRule") end
         out[#out + 1] = detailLine("Shop_Col_Bid", moneyText(unit, cur))
-        if c then
-            local room = sellRoom(c, cur)
-            out[#out + 1] = getText(T .. "Shop_SellRoom", amountOrDash(room.account),
-                amountOrDash(room.server))
-            if room.sku ~= nil then
-                out[#out + 1] = getText(T .. "Shop_SellRoomSku", tostring(math.floor(room.sku)))
-            end
+        -- the schedule's word and the reset time; the coin room is stated under the totals
+        local st = self.buybackState
+        if st ~= nil and st.textWithZone ~= nil then out[#out + 1] = detailLine("Shop_BuybackStatus", st.textWithZone) end
+        if st ~= nil and st.resetClock ~= nil and st.zoneMinutes ~= nil then
+            out[#out + 1] = getText(T .. "Admin_Shop_SchedReset", st.resetClock, W.zoneText(st.zoneMinutes))
         end
+        local sku = c and sellRoom(c, cur).sku
+        if sku ~= nil then out[#out + 1] = getText(T .. "Shop_SellRoomSku", tostring(math.floor(sku))) end
     else
         out[#out + 1] = row.qtyText
         out[#out + 1] = detailLine("Shop_Col_Price", moneyText(unit, cur))
@@ -503,8 +604,8 @@ function BuyDialog:watchMoved()
         d, e = c or -1, c and c.bidPrice or nil
     end
     local moved = summaryMoved(self, self.count, self:available(), self.message, d, e)
-    if self.sumCur ~= self.currency then moved = true end
-    self.sumCur = self.currency
+    if self.sumCur ~= self.currency or self.sumRow ~= self.row then moved = true end
+    self.sumCur, self.sumRow = self.currency, self.row
     return moved
 end
 
@@ -520,6 +621,18 @@ function BuyDialog:layoutInside(maxW, maxH)
     self.lineH = lh
     self:refreshPreview()
     self:buildFacts(innerW)
+    local message = self.message
+    local readError = self.cand and self.cand.readError
+    if readError and readError ~= message then
+        message = message and (message .. "\n" .. readError) or readError
+    end
+    self.msgLines = message and U.wrapText(message, innerW) or {}
+    -- the cancel chip reads "Close" while the sale cannot go through
+    local cancel = self.cancelButton
+    if cancel.fullTitle ~= self.cancelLabel then
+        cancel:setWidth(textWidth(self.cancelLabel) + 30)
+        U.setButtonTitle(cancel, self.cancelLabel)
+    end
     self.headY = PAD
     self.headH = math.max(ITEM_ICON, fontH.medium + 2 + fontH.small)
     self.titleY = PAD + math.floor((self.headH - fontH.medium - 2 - fontH.small) / 2)
@@ -532,9 +645,14 @@ function BuyDialog:layoutInside(maxW, maxH)
     if chipsH > 0 then chipsH = chipsH + 8 end
     local buttonsH = self.confirmButton.height + PAD
     local msgH = #self.msgLines > 0 and (#self.msgLines * lh + 6) or 0
-    local totalsH = #self.totals * lh + 10
-    local specH = self.specButton.height + 8
-    local stated = top + msgH + chipsH + step + 6 + #self.remainLines * lh + totalsH + specH + buttonsH
+    local statusH = #self.statusRows > 0 and (#self.statusRows * lh + 20) or 0
+    local totalsH = (#self.totals + #self.roomLines) * lh + 10
+    local spec = self.specButton
+    -- the spec chip shares the action row (approved design) only while the whole confirm label
+    -- still fits beside it; otherwise it keeps its own row above the actions
+    local specInline = spec.width + PAD + cancel.width + 8 + textWidth(self.confirmLabel, UIFont.Medium) + 40 <= innerW
+    local specH = specInline and 0 or spec.height + 8
+    local stated = top + msgH + chipsH + statusH + step + 6 + #self.remainLines * lh + totalsH + specH + buttonsH
     local minBox = fontH.small + 12
     local lines = self:summaryLines()
     self.compact = stated > maxH or (self.specOpen == true and stated + minBox + 6 > maxH)
@@ -546,9 +664,12 @@ function BuyDialog:layoutInside(maxW, maxH)
         -- the spec, and only the controls stay outside it
         local all = {}
         -- the message as written: the reader wraps it to its own width (msgLines would be cut twice)
-        if self.message then all[#all + 1] = self.message; all[#all + 1] = "" end
+        if message then all[#all + 1] = message; all[#all + 1] = "" end
+        if self.statusLeft then all[#all + 1] = self.statusLeft end
+        if self.statusRight then all[#all + 1] = self.statusRight end
         for _, s in ipairs(self.remainLines) do all[#all + 1] = s end
         for _, t in ipairs(self.totals) do all[#all + 1] = t.full end
+        if self.roomLine then all[#all + 1] = self.roomLine end
         all[#all + 1] = ""
         for _, s in ipairs(lines) do all[#all + 1] = s end
         lines = all
@@ -566,6 +687,10 @@ function BuyDialog:layoutInside(maxW, maxH)
         self.curLabelW = chipsX - PAD * 2
         y = placeChips(self.currencyButtons, chipsX, y, w - PAD, 8)
     end
+    if not self.compact then
+        self.statusY = y
+        y = y + statusH
+    end
     self.countY = y
     -- the stepper row keeps the right edge, [-] [box] [+] [Max], and the label whatever is left of
     -- the row: a wide translation at the largest font is cut, never painted over the controls
@@ -578,7 +703,6 @@ function BuyDialog:layoutInside(maxW, maxH)
     self.minusButton:setY(y)
     self.countLabelW = math.max(0, self.minusButton.x - PAD * 2)
     y = y + step + 6
-    local spec = self.specButton
     spec:setVisible(not self.compact)
     spec.active = self.specOpen == true
     if self.compact then
@@ -588,8 +712,10 @@ function BuyDialog:layoutInside(maxW, maxH)
         y = y + #self.remainLines * lh
         self.totalsY = y + 6
         y = y + totalsH
-        spec:setX(PAD); spec:setY(y)
-        y = y + specH
+        if not specInline then
+            spec:setX(PAD); spec:setY(y)
+            y = y + specH
+        end
         if self.specOpen == true then
             box:setY(y)
             box:setHeight(math.max(minBox, math.min(readerHeight(lines, innerW), maxH - y - buttonsH - 6)))
@@ -607,12 +733,15 @@ function BuyDialog:layoutInside(maxW, maxH)
     -- chip before it would ever run past the dialog, and a cut label keeps its tooltip
     local confirm = self.confirmButton
     confirm:setWidth(math.max(120, math.min(textWidth(self.confirmLabel, UIFont.Medium) + 40,
-        w - PAD * 3 - self.cancelButton.width)))
+        w - PAD * 3 - cancel.width)))
     U.setButtonTitle(confirm, self.confirmLabel, UIFont.Medium)
     confirm:setX(w - PAD - confirm.width)
     confirm:setY(self.buttonY)
-    self.cancelButton:setX(confirm.x - 8 - self.cancelButton.width)
-    self.cancelButton:setY(self.buttonY)
+    cancel:setX(confirm.x - 8 - cancel.width)
+    cancel:setY(self.buttonY)
+    if specInline and not self.compact then
+        spec:setX(PAD); spec:setY(self.buttonY + math.floor((confirm.height - spec.height) / 2))
+    end
     self:watchMoved()      -- prime the change guard with the values this layout was built from
 end
 
@@ -644,6 +773,9 @@ function BuyDialog:prerender()
     if max >= 1 then
         self:clampCount()
         if self.count < 1 then self:setCount(1) end
+    elseif sell and self.cand ~= nil and self.count ~= 0 and not self:frozen() then
+        -- a sale the server has quoted at no lots reads 0; the first lot that opens puts 1 back
+        self:setCount(0)
     end
     -- a moved value lays the dialog out again before anything of it is painted
     self:syncSummary()
@@ -658,18 +790,31 @@ function BuyDialog:prerender()
     local lh = self.lineH
     if not self.compact then
         for i = 1, #self.msgLines do text(self, self.msgLines[i], PAD, self.msgY + (i - 1) * lh, "warn") end
+        local rows = self.statusRows
+        if #rows > 0 then
+            border(self, PAD, self.statusY, w - PAD * 2, #rows * lh + 12, "border")
+            for i = 1, #rows do
+                local r, ry = rows[i], self.statusY + 6 + (i - 1) * lh
+                text(self, r.l, PAD + 8, ry, r.lt)
+                if r.r then textRight(self, r.r, w - PAD - 8, ry, r.rt) end
+            end
+        end
         for i = 1, #self.remainLines do
-            text(self, self.remainLines[i], PAD, self.remainY + (i - 1) * lh, "textMuted")
+            local tok = (self.remainTokens and self.remainTokens[i]) or "textMuted"
+            text(self, self.remainLines[i], PAD, self.remainY + (i - 1) * lh, tok)
         end
         fill(self, PAD, self.totalsY - 5, w - PAD * 2, 1, "border")
         local coinS = fontH.small
         for i = 1, #self.totals do
             local t = self.totals[i]
             local ty = self.totalsY + (i - 1) * lh
-            text(self, t.label, PAD, ty, "textMuted")
+            -- a long label gives way to its value, never painted under it
+            text(self, fitText(t.label, w - PAD * 2 - t.valueW - (t.coin and coinS + 4 or 0) - 8), PAD, ty, "textMuted")
             textRight(self, t.value, w - PAD, ty, t.token)
             if t.coin then U.drawCoin(self, t.coin, w - PAD - t.valueW - coinS - 4, ty, coinS) end
         end
+        local roomY = self.totalsY + #self.totals * lh
+        for i = 1, #self.roomLines do text(self, self.roomLines[i], PAD, roomY + (i - 1) * lh, "textMuted") end
     end
     local stepH = self.minusButton.height
     if self.curY then
@@ -684,12 +829,21 @@ function BuyDialog:prerender()
     self.minusButton:setEnable(self.count > 1 and not pending)
     self.plusButton:setEnable(self.count < max and not pending)
     self.maxButton:setEnable(max >= 1 and (self.count < max or self.countBad == true) and not pending)
-    U.setEntryEditable(self.countEntry, not pending)
+    U.setEntryEditable(self.countEntry, not pending and not (sell and self.cand ~= nil and max < 1))
     -- the order on the wire owns the currency too: the chips read as shut while it is out
     for _, b in ipairs(self.currencyButtons) do b:setEnable(not pending) end
     -- A fresh zero allowance disables confirmation even if this dialog was already open.
-    local ok = total ~= nil and max >= 1 and self.count >= 1 and not self.countBad and (sell or after >= 0)
+    -- a sale also needs the shop's own word that it is buying now (switch, coin room, batch)
+    local canSell = not sell or (self.buybackState ~= nil and self.buybackState.canSell == true)
+    local ok = canSell and total ~= nil and max >= 1 and self.count >= 1 and not self.countBad and (sell or after >= 0)
     self.confirmButton:setEnable(ok and not pending and self.panel:tradeAllowed())
+    if not self.confirmButton.autoTooltip then
+        local tip = nil
+        if sell and not ok and self.buybackState ~= nil and self.buybackState.canSell ~= true then
+            tip = self.buybackState.textWithZone or self.buybackState.text
+        end
+        self.confirmButton.tooltip = tip
+    end
 end
 
 function BuyDialog:render() end

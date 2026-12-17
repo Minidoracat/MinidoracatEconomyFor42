@@ -24,7 +24,7 @@ An economy system for Build 42 [b]dedicated multiplayer servers[/b]: earn Surviv
 [h2]✨ Features[/h2]
 [list]
 [*] [b]Login and wallet[/b]: the same server login keeps both currencies, even if you switch Steam accounts. Merged logins still share a wallet.
-[*] [b]Shop and market[/b]: buy and sell items, bid at auctions or place buy orders
+[*] [b]Shop and market[/b]: buy and sell items, bid at auctions or place buy orders. Shops can buy items back in batches at fixed or random times.
 [*] [b]Transfers[/b]: send money directly to another player if the server allows it
 [*] [b]Terminals and radio[/b]: follow the arrow to a terminal or tune in for market news
 [*] [b]Mailbox[/b]: collect purchases and returns, even after your character dies

@@ -138,6 +138,10 @@ local function applyRadio(info)
 end
 
 handlers["hello.ack"] = function(args)
+    -- An account change has already cleared the previous session.
+    if C.session and C.session.shopThrough and args.shopThrough then
+        args.shopThrough = math.max(C.session.shopThrough, args.shopThrough)
+    end
     C.session = args
     C.options = type(args.options) == "table" and args.options or nil
     C.seasonState = type(args.seasonState) == "table" and args.seasonState or nil
@@ -152,10 +156,8 @@ handlers["hello.ack"] = function(args)
         .. " server=" .. tostring(args.version) .. " remoteReadOnly=" .. tostring(args.remoteReadOnly)
         .. " currencies=" .. tostring(args.currencies and #args.currencies or 0)
         .. " terminals=" .. tostring(args.terminals and #args.terminals or 0))
-    -- The item menu offers "sell to the shop" only for an item some SKU buys back, and builds
-    -- itself from what is cached (no request while a menu opens): the catalog is read once per
-    -- session here, and every catalog change after that is pushed (ECShop Shop.pushAll).
-    if C.shop == nil then C.requestShop() end
+    -- The item menu uses the cached catalog. Refresh on login if this wallet missed a broadcast.
+    if not C.shop or (args.shopThrough and args.shopThrough > (C.shop.through or 0)) then C.requestShop() end
 end
 
 -- Who this client is to the server (hello.ack): `account` owns the money, the mail and the
@@ -338,10 +340,9 @@ end, function(query, requestId)
 end)
 
 handlers["leaderboard"] = function(args)
-    if args.requestId ~= leaderboardGate.sentId then return end
     local query = leaderboardGate.sentQuery
     local generation = leaderboardSentGeneration
-    if leaderboardGate:accept(args, query) == "stale" then return end
+    if leaderboardGate:accept(args, query) ~= "ok" then return end
     local expected = leaderboardArgs(query)
     local matches = args.kind == expected.kind and args.currency == expected.currency and args.season == expected.season
     if expected.kind == "survival" then
@@ -541,12 +542,38 @@ C.shopError = nil
 C.shopListeners = {}
 function C.onShop(fn) C.shopListeners[#C.shopListeners + 1] = fn end
 
+-- shopSeq dates the last full list. through advances on deltas without replacing that list.
+local function latestShopSeq(shop)
+    return math.max(shop.shopSeq or 0, shop.through or 0)
+end
+
+local function deltaBase(args)
+    local shop = C.shop
+    if shop and args.shopSeq and args.shopSeq <= latestShopSeq(shop) then return nil end
+    if not shop or shop.revision ~= args.revision or (args.through and args.through ~= shop.through) then
+        -- Another product or a day reset may have changed in the gap. Keep the current base.
+        C.requestShop()
+        return nil
+    end
+    if args.shopSeq then shop.through = args.shopSeq end
+    return shop
+end
 
 handlers["shop.list"] = function(args)
+    -- Catalog revisions are shared, but allowances on a pushed list belong to one wallet.
     if args.requestId ~= nil and shopSnapshot:accept(args) == "stale" then return end
+    if args.account and (not C.session or args.account ~= C.session.account) then return end
     if args.ok == false then
         C.shopError = tostring(args.error or "unknown")
         notify(C.shopListeners, "shop", "error", args)
+        return
+    end
+    local shop = C.shop
+    if args.shopSeq and shop and args.shopSeq <= (shop.shopSeq or 0) then return end
+    if args.through and ((shop and args.through < (shop.through or 0))
+        or (C.session and args.through < (C.session.shopThrough or 0))) then
+        -- A delta overtook this read. Its private balances still need a fresh full answer.
+        C.requestShop()
         return
     end
     C.shopError = nil
@@ -554,12 +581,24 @@ handlers["shop.list"] = function(args)
     setUnclaimed(args)
     notify(C.shopListeners, "shop", "list", args)
 end
-handlers["shop.stock"] = function(args)
-    if not C.shop or C.shop.revision ~= args.revision then
-        notify(C.viewListeners, "views", "shop", args)
-        return
+handlers["shop.slots"] = function(args)
+    local shop = deltaBase(args)
+    if not shop then return end
+    local changed = {}
+    for _, row in ipairs(args.items) do changed[row.id] = row end
+    for _, item in ipairs(shop.items) do
+        local row = changed[item.id]
+        if row then
+            item.buybackRemaining, item.bs, item.slotSeq = row.buybackRemaining, row.bs, args.shopSeq
+        end
     end
-    for _, item in ipairs(C.shop.items or {}) do
+    shop.nowMinute = args.nowMinute
+    notify(C.shopListeners, "shop", "slots", shop)
+end
+handlers["shop.stock"] = function(args)
+    local shop = deltaBase(args)
+    if not shop then return end
+    for _, item in ipairs(shop.items or {}) do
         if item.id == args.id then
             item.remaining = args.remaining
             -- Clear missing used values rather than pairing stale usage with fresh remaining.
@@ -595,14 +634,28 @@ local sellCandidatesGate = snapshotRead("shop.candidates", sellCandidatesArgs, f
     handlers["shop.candidates"](args)
 end)
 
+-- A list includes every quote, but a release only affects the products it names.
+local function quoteSuperseded(args)
+    local shop, seq = C.shop, args.shopSeq
+    if not shop or not seq or seq >= latestShopSeq(shop) then return false end
+    if seq < (shop.shopSeq or 0) then return true end
+    for _, item in ipairs(shop.items) do
+        if item.id == args.id then return seq < (item.slotSeq or 0) end
+    end
+    return false
+end
+
 handlers["shop.candidates"] = function(args)
-    if args.requestId ~= sellCandidatesGate.sentId then return end
     local query = sellCandidatesGate.sentQuery
-    if sellCandidatesGate:accept(args, query) == "stale" then return end
+    if sellCandidatesGate:accept(args, query) ~= "ok" or not sellCandidatesGate.query then return end
     local expected = sellCandidatesArgs(query)
     if args.ok == true and (args.id ~= expected.id or args.currency ~= expected.currency) then
         args = { ok = false, error = "read_failed", id = expected.id,
             currency = expected.currency, requestId = args.requestId }
+    elseif quoteSuperseded(args) then
+        -- Keep the backpack and allowances from a single read, but not a superseded batch.
+        askSnapshot(sellCandidatesGate, query)
+        return
     end
     notify(C.shopListeners, "shop", "candidates", args)
 end
@@ -624,7 +677,10 @@ handlers["exchange.notice"] = function(args)
         money(math.floor(tonumber(args.points) or 0))))
 end
 
-function C.requestShop() askSnapshot(shopSnapshot) end
+function C.requestShop()
+    -- Until hello identifies the wallet, even a successful reply would be discarded.
+    if C.session then askSnapshot(shopSnapshot) end
+end
 function C.buy(id, count, currency, revision, requestId, acceptMail)
     send("shop.buy", { id = id, count = count, currency = currency, revision = revision, requestId = requestId, acceptMail = acceptMail })
 end
@@ -634,7 +690,10 @@ end
 function C.requestSellCandidates(id, currency)
     askSnapshot(sellCandidatesGate, pairQuery(id, currency))
 end
-function C.cancelSellCandidates() sellCandidatesGate:clear() end
+function C.cancelSellCandidates()
+    sellCandidatesGate:clear()
+    sellCandidatesGate.query = nil   -- settle the in-flight read, but never retry it for a closed dialog
+end
 
 -- Mailbox: { entries = { {id, kind, item, qty, price, currency, seller?, txId, at}, ... }, unclaimed,
 -- atTerminal }. `seller` is the account on the other side of a real trade, written by the server
@@ -1281,9 +1340,12 @@ local function setIdentity(unverified)
 end
 
 local function clearAccount()
+    if C.session then C.ReadGate.changeAccount(requestCounter) end
     for _, gate in ipairs(snapshotGates) do
+        -- The server paces reads by login, not wallet. Keep only the cooldown.
+        if gate.pending then gate.doneAt = EC.now() end
         gate.query, gate.wanted, gate.pending = nil, nil, nil
-        gate.doneAt, gate.sentId, gate.sentQuery = nil, nil, nil
+        gate.sentId, gate.sentQuery = nil, nil
         gate.settled, gate.timedOut = nil, nil
     end
     if snapshotPumping then
@@ -1342,6 +1404,12 @@ local function onServerCommand(module, command, args)
         and command ~= "identity.unverified" and command ~= "identity.verified" then return end
     local handler = handlers[command]
     if not handler then return end
+    -- A replacement player can get a new wallet without a preceding refusal.
+    if command == "hello.ack" and type(args) ~= "table" then return end
+    if command == "hello.ack" and C.session and C.session.account ~= args.account then
+        clearAccount()
+        setIdentity(true)
+    end
     local ok, err = pcall(handler, args or {})
     if not ok then
         EC.log("server command " .. tostring(command) .. " failed: " .. tostring(err))

@@ -2,7 +2,7 @@
 --
 -- The catalog is a server-owned file, MinidoracatEconomy/catalog.json (one JSON
 -- document: {"items":[{"id","item","name"?,"qty","category","enabled","dailyCap","dailyCapScope",
--- "buybackCap","prices":{"<currency>":{"price","bidPrice","enabled","buyback"}}}]}), read at
+-- "buybackCap","buybackSchedule"?,"prices":{"<currency>":{"price","bidPrice","enabled","buyback"}}}]}), read at
 -- start, on admin.catalog{action="reload"} and by itself within about half a minute of a hand
 -- edit (S.watchFile); a broken file keeps the previous catalog and the
 -- error is shown in the panel. A SKU carries one quote per currency it trades in: `price` is
@@ -38,7 +38,7 @@
 -- the items in the same tick through the mailbox's three-phase list-out (M.beginOut /
 -- M.abortOut / M.finishOut, pending kind "buyback": a crash between the removal and the credit
 -- is repaired by ECMailbox.reconcileOuts, rows 4-6). Three gross mint caps per reward day, none
--- reopened by burns: per SKU (shares, catalog buybackCap - one pool across currencies), and per
+-- reopened by burns: per SKU (shares available so far, one pool across currencies), and per
 -- account and server-wide (coins, per currency, ECConfig buybackCaps). A currency whose account
 -- or server cap is 0 does not buy back at all; the sandbox ShopBuybackEnabled switch closes the
 -- faucet for every currency at once. ECCodec and ECMarket load after this file (they require
@@ -48,6 +48,8 @@ if not MinidoracatEconomy or not MinidoracatEconomy.Mailbox then
     require "MinidoracatEconomy/ECMailbox"
 end
 local EC = MinidoracatEconomy
+if EC and not EC.BuybackSchedule then require "MinidoracatEconomy/ECBuybackSchedule" end
+local B = EC and EC.BuybackSchedule
 local S = EC and EC.Server
 local L = EC and EC.Ledger
 local X = EC and EC.Export
@@ -63,15 +65,15 @@ EC.Shop = EC.Shop or {}
 local Shop = EC.Shop
 
 Shop.FILE = X.ROOT .. "/catalog.json"
+Shop.SEED_FILE = X.ROOT .. "/buyback-seed.txt"
 Shop.FILE_ACTOR = "catalog.json"   -- who the audit names when the server took a hand edit in by itself
 Shop.BURN_ACCOUNT = "SYSTEM_BURN"
 Shop.MINT_ACCOUNT = "SYSTEM_MINT"
 -- The hard ceiling on the catalog's size, and the top of the ShopMaxItems option (ECCore: one
 -- number). Every reply that carries the catalog (shop.list, admin.catalog) holds every row, and
--- one reply must stay under S.REPLY_MAX_BYTES: a row is at most ~790 bytes on the wire (an id, a
--- category and a send name at their maximum in 3-byte characters, a 128-character item, both
--- quotes, every count; S.wireBytes, harness SD-12), so 1000 rows stay near 790 KB, under 90% of
--- the limit. A longer NAME_MAX has to be paid for here first. The host's own limit is
+-- one reply must stay under S.REPLY_MAX_BYTES. Only a single number per row represents the
+-- next release. The editor can request one complete schedule, never all of them (SD-12).
+-- A longer NAME_MAX has to be paid for here first. The host's own limit is
 -- ShopMaxItems (Shop.maxItems): a catalog change is pushed whole to every online player, so a
 -- bigger shop costs that much more on every edit. A file over the hard ceiling is refused at load;
 -- the option only ever refuses an add.
@@ -94,7 +96,7 @@ Shop.BUYBACK_DAY_VERSION = 2
 -- Fields of a SKU an admin patch may change on an existing row. id and item are fixed once the
 -- row exists; the per-currency numbers live under `prices` and are patched leaf by leaf. An empty
 -- name clears it.
-Shop.UPDATE_FIELDS = { "qty", "category", "name", "dailyCap", "dailyCapScope", "enabled", "buybackCap" }
+Shop.UPDATE_FIELDS = { "qty", "category", "name", "dailyCap", "dailyCapScope", "enabled", "buybackCap", "buybackSchedule" }
 Shop.QUOTE_FIELDS = { "price", "bidPrice", "enabled", "buyback" }
 
 -- Written when the file is missing so the host sees the shape. Prices are in the survivor
@@ -229,7 +231,7 @@ end
 -- One raw catalog row -> normalised sku or nil, failure. A failure is a code plus the facts the
 -- panel words it from (ECWidgets U.fileErrorText) - the row's index and, once it is valid, its
 -- id, the JSON field, the bounds - never a sentence.
-local function validateSku(raw, index)
+local function validateSku(raw, index, schedules)
     local at = { index = index }
     local function fail(failure)
         failure.index, failure.id = at.index, at.id
@@ -269,6 +271,18 @@ local function validateSku(raw, index)
     if raw.enabled ~= nil and type(raw.enabled) ~= "boolean" then return fail({ code = "not_boolean", field = "enabled" }) end
     local bcap = raw.buybackCap == nil and 0 or raw.buybackCap
     if not isInt(bcap, 0, Shop.CAP_MAX) then return fail({ code = "range", field = "buybackCap", min = 0, max = Shop.CAP_MAX }) end
+    local text, schedule = raw.buybackSchedule
+    if text == "" then text = nil end
+    if type(text) == "string" and string.sub(text, 1, 2) == "R:" then
+        schedule = B.random(text, bcap)
+        if not schedule then return fail({ code = "invalid_schedule", field = "buybackSchedule" }) end
+    elseif text ~= nil then
+        schedule = schedules and schedules[text] or B.parse(text, bcap)
+        if not schedule or schedule.totals[#schedule.totals] ~= bcap then
+            return fail({ code = "invalid_schedule", field = "buybackSchedule" })
+        end
+        if schedules then schedules[text] = schedule end
+    end
     local prices, quoted = {}, 0
     if raw.prices ~= nil then
         if type(raw.prices) ~= "table" then return fail({ code = "not_object", field = "prices" }) end
@@ -297,6 +311,7 @@ local function validateSku(raw, index)
     return {
         id = raw.id, item = raw.item, name = name, qty = qty, dailyCap = cap, dailyCapScope = scope,
         category = category, enabled = raw.enabled ~= false, buybackCap = bcap, prices = prices,
+        buybackSchedule = text, schedule = schedule,
     }
 end
 
@@ -405,9 +420,9 @@ local function parseCatalog(text)
     -- the decoder reads {} and [] alike: an object where the list belongs would be an empty shop
     if not string.find(text, '"items"%s*:%s*%[') then return nil, { code = "no_items", field = "items" } end
     if #rows > Shop.MAX_SKUS then return nil, { code = "too_many", field = "items", max = Shop.MAX_SKUS } end
-    local items, byId = {}, {}
+    local items, byId, schedules = {}, {}, {}
     for i, raw in ipairs(rows) do
-        local sku, e = validateSku(raw, i)
+        local sku, e = validateSku(raw, i, schedules)
         if not sku then return nil, e end
         if byId[sku.id] then return nil, { code = "duplicate_id", field = "id", index = i, id = sku.id } end
         byId[sku.id] = sku
@@ -415,7 +430,7 @@ local function parseCatalog(text)
     end
     local conflict = arbitrage(items)
     if conflict then return nil, conflict, "arbitrage_rejected" end
-    return { items = items, byId = byId }
+    return { items = items, byId = byId, schedules = schedules }
 end
 
 -- ---------- file ----------
@@ -437,7 +452,7 @@ local function rowDocument(row)
         id = row.id, item = row.item, name = row.name, qty = row.qty, category = row.category,
         enabled = row.enabled ~= false, dailyCap = row.dailyCap,
         dailyCapScope = row.dailyCapScope,
-        buybackCap = row.buybackCap or 0, prices = prices,
+        buybackCap = row.buybackCap or 0, buybackSchedule = row.buybackSchedule, prices = prices,
     }
 end
 
@@ -456,6 +471,119 @@ local function hashOf(text)
     return EC.hashHex(EC.hashUpdate(EC.hashInit(), text))
 end
 
+local function anyBuyback(sku)
+    for _, q in pairs(sku.prices) do
+        if q.buyback and q.bidPrice > 0 then return true end
+    end
+    return false
+end
+
+-- Both the open lots and the next usable release use a sorted cumulative column.
+local function lastAtMost(values, key)
+    local lo, hi = 0, #values
+    while lo < hi do
+        local mid = math.floor((lo + hi + 1) / 2)
+        if values[mid] <= key then lo = mid else hi = mid - 1 end
+    end
+    return lo
+end
+
+local function resetMinute()
+    local hour = EC.sandbox("RewardDayResetHour", 0)
+    return (hour >= 0 and hour <= 23) and hour * 60 or 0
+end
+
+-- A single private draw key survives world rollbacks. Never adopt a new key just
+-- because an existing file was unreadable, empty or left with a pending write.
+local drawKey
+local function readDrawKey()
+    local path, storage = Shop.SEED_FILE, EC.Storage
+    if not storage.clear(path) then return nil end
+    local rows = storage.read(path, 1)
+    if not rows then return nil end
+    local uuid = rows[1]
+    if not uuid then
+        if storage.exists(path) ~= false or storage.exists(path .. ".pending.json") ~= false then return nil end
+        uuid = getRandomUUID()
+    end
+    if type(uuid) ~= "string" or #uuid ~= 36 or string.find(uuid, "%u") then return nil end
+    if not string.match(uuid, "^%x%x%x%x%x%x%x%x%-%x%x%x%x%-4%x%x%x%-[89ab]%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$") then
+        return nil
+    end
+    if not rows[1] and not storage.commit(path, { uuid }, 1, false, 0) then return nil end
+    local hex, key = string.gsub(uuid, "-", ""), {}
+    for i = 1, 32, 4 do key[#key + 1] = tonumber(string.sub(hex, i, i + 3), 16) end
+    return key
+end
+
+local function prepareDraws(items)
+    if drawKey then return true end
+    for _, sku in ipairs(items) do
+        if sku.schedule and sku.schedule.minB then
+            drawKey = readDrawKey()
+            if not drawKey then EC.log("buyback draw key unavailable; check " .. Shop.SEED_FILE .. " and its .pending.json") end
+            return drawKey ~= nil
+        end
+    end
+    return true
+end
+
+-- Keep products exact in doubles and the quotient below Kahlua's signed int limit.
+-- The draw sequence depends only on the server, reward date and SKU, not read order.
+local PRIME = 67108859
+local function mix(value)
+    for i = 1, 8 do
+        local x = (value + drawKey[i]) % PRIME
+        value = ((x * x) % PRIME * x) % PRIME
+    end
+    return value
+end
+
+local function scheduleAt(sku, key)
+    local rule = sku.schedule
+    if not rule or not rule.minB then return rule end
+    if sku.drawDay ~= key then
+        local label = key .. ":" .. sku.id
+        local state = 0
+        for i = 1, #label do state = mix(state + string.byte(label, i)) end
+        local counter = 0
+        sku.draw = B.roll(rule, sku.buybackCap, function(n)
+            counter = counter + 1
+            return math.floor(mix(state + counter) * n / PRIME)
+        end)
+        sku.drawDay = key
+    end
+    return sku.draw
+end
+
+-- One ordered list of distinct minutes for the entire catalog. At most one refresh per
+-- boundary, even if hundreds of rows have the same schedule or a clock jump skips a day.
+local boundaries = {}
+local lastCheck, windowDay, windowEnd, windowReset
+local function setWindow(ms, start, reset)
+    local index = lastAtMost(boundaries, math.floor((ms - start) / 60000))
+    windowDay = start
+    windowEnd = start + (boundaries[index + 1] or 1440) * 60000
+    windowReset, lastCheck = reset, ms
+end
+
+local function indexSchedules(ms)
+    boundaries = {}
+    local seen, key = {}, R.dayKey(ms)
+    for _, schedule in pairs(file.schedules) do
+        for _, minute in ipairs(schedule.minutes) do seen[minute] = true end
+    end
+    for _, sku in ipairs(file.items) do
+        if sku.schedule and sku.schedule.minB then
+            for _, minute in ipairs(scheduleAt(sku, key).minutes) do seen[minute] = true end
+        end
+    end
+    for minute = 0, 1439 do
+        if seen[minute] then boundaries[#boundaries + 1] = minute end
+    end
+    setWindow(ms, R.dayStartMs(ms), resetMinute())
+end
+
 -- Adopt only a fully parsed read. Failed panel writes must not alter the live catalog.
 -- Returns ok, error code, failure: the code is what a reply carries (a refused reload says
 -- arbitrage_rejected, not just "the file is invalid") and the failure is the code-and-facts
@@ -468,13 +596,21 @@ local function loadCatalog(text)
         EC.log("catalog.json rejected: " .. EC.jsonEncode(failure))
         return false, file.errorCode, failure
     end
+    if not prepareDraws(parsed.items) then
+        file.errorCode, file.errorDetail = "buyback_seed", nil
+        return false, file.errorCode
+    end
     file.items, file.byId, file.count = parsed.items, parsed.byId, #parsed.items
+    file.schedules = parsed.schedules
     -- the per-copy weight estimate is taken once here (cached per fullType in ECMailbox), so a
     -- snapshot never builds items just to say how heavy a purchase would be
-    for _, sku in ipairs(file.items) do sku.weight = M.scriptWeight(sku.item) end
     file.loadedAt = EC.now()
+    local revision = hashOf(text)
+    -- A same-content reload between a release and the tick must not consume the release.
+    if revision ~= file.hash or not windowDay then indexSchedules(file.loadedAt) end
+    for _, sku in ipairs(file.items) do sku.weight = M.scriptWeight(sku.item) end
     file.errorCode, file.errorDetail = nil, nil
-    file.hash = hashOf(text)
+    file.hash = revision
     return true
 end
 
@@ -498,7 +634,8 @@ end
 
 function Shop.fileStatus()
     return { count = file.count, loadedAt = file.loadedAt,
-        errorCode = file.errorCode, errorDetail = file.errorDetail, path = Shop.FILE }
+        errorCode = file.errorCode, errorDetail = file.errorDetail,
+        path = file.errorCode == "buyback_seed" and Shop.SEED_FILE or Shop.FILE }
 end
 
 -- ---------- catalog view ----------
@@ -519,14 +656,6 @@ function Shop.sku(id)
         dailyCap = base.dailyCap, dailyCapScope = base.dailyCapScope or "player", enabled = base.enabled,
         weight = base.weight, buybackCap = base.buybackCap, prices = prices,
     }
-end
-
--- Does any currency buy this SKU back at all (whatever today's caps say)?
-local function anyBuyback(sku)
-    for _, q in pairs(sku.prices) do
-        if q.buyback and q.bidPrice > 0 then return true end
-    end
-    return false
 end
 
 -- The one place a request's currency becomes a price. `direction` is "buy" or "sell". It never
@@ -666,17 +795,64 @@ function Shop.buybackEnabled()
     return EC.sandbox("ShopBuybackEnabled", false) == true
 end
 
--- Shares of this SKU the whole server may still buy back today, or nil when the row has no
--- share cap. One pool across currencies.
-function Shop.buybackSkuRoom(id, ms)
-    local sku = type(id) == "string" and file.byId[id] or nil
-    if not sku or (sku.buybackCap or 0) <= 0 then return nil end
-    local t = buybackDay(ms, false)
-    return math.max(0, sku.buybackCap - (t and t.skus[id] or 0))
+-- Changing a schedule never changes the daily bucket. If today's sales already exceed
+-- the edited split, skip releases that still leave zero room.
+local function availability(sku, day, minute, reset, key)
+    if not sku or sku.buybackCap == 0 then return nil end
+    local used = day and day.skus[sku.id] or 0
+    local schedule = scheduleAt(sku, key)
+    if not schedule then return math.max(0, sku.buybackCap - used) end
+    local times, totals = schedule.minutes, schedule.totals
+    local open = totals[lastAtMost(times, minute)] or 0
+    local spent = math.max(open, used)
+    if sku.schedule.minB then
+        return math.max(0, open - used), spent < sku.buybackCap and B.RANDOM_MORE or B.RANDOM_LAST
+    end
+    local i = lastAtMost(totals, spent) + 1
+    local nextDay = i > #times
+    if nextDay then i, spent = 1, 0 end
+    return math.max(0, open - used), B.summary(#times, reset + times[i], totals[i] - spent, nextDay)
 end
 
--- Remaining room today for one more sale in `currency`: coins for the account and the server
--- (per currency), shares for the SKU (shared by every currency).
+local function skuAvailability(id, ms)
+    local sku = type(id) == "string" and file.byId[id] or nil
+    if not sku or sku.buybackCap == 0 then return nil end
+    local minute = sku.schedule and math.floor((ms - R.dayStartMs(ms)) / 60000)
+    return availability(sku, buybackDay(ms, false), minute, sku.schedule and resetMinute(),
+        sku.schedule and sku.schedule.minB and R.dayKey(ms))
+end
+
+function Shop.buybackSkuRoom(id, ms)
+    local remaining = skuAvailability(id, ms)
+    return remaining
+end
+
+-- The editor fetches the full text for one SKU, tied to the revision being edited.
+function Shop.scheduleDetail(id, revision, ms)
+    if not validId(id) then return { ok = false, error = "invalid_args" } end
+    if revision ~= file.hash then return { ok = false, error = "catalog_stale" } end
+    local row = file.byId[id]
+    if not row then return { ok = false, error = "unknown_sku" } end
+    local day = buybackDay(ms, false)
+    local reset = resetMinute()
+    local today, key
+    if row.schedule and row.schedule.minB then
+        key = R.dayKey(ms)
+        local schedule, parts = scheduleAt(row, key), {}
+        for i, offset in ipairs(schedule.minutes) do
+            parts[i] = offset .. ":" .. (schedule.totals[i] - (schedule.totals[i - 1] or 0))
+        end
+        today = table.concat(parts, ",")
+    end
+    return { ok = true, revision = revision, scheduleId = id, buybackSchedule = row.buybackSchedule or "",
+        buybackToday = today, day = key,
+        resetMinute = reset, zoneMinutes = reset - R.resetShiftMs() / 60000,
+        nowMinute = (reset + math.floor((ms - R.dayStartMs(ms)) / 60000)) % 1440,
+        buybackUsed = day and day.skus[id] or 0 }
+end
+
+-- Room for a sale now: daily coins per currency for the account and server, and currently
+-- available shares for the SKU across currencies.
 function Shop.buybackRoom(username, id, ms, currency)
     local t = buybackDay(ms, false)
     local caps = buybackCaps(currency)
@@ -711,7 +887,8 @@ end
 -- share room of that SKU beside it (shares are one pool across currencies, so they are a single
 -- number and not part of byCurrency).
 function Shop.buybackView(username, ms, id)
-    return { enabled = Shop.buybackEnabled(), skuRemaining = Shop.buybackSkuRoom(id, ms),
+    local remaining, bs = skuAvailability(id, ms)
+    return { enabled = Shop.buybackEnabled(), skuRemaining = remaining, bs = bs,
         byCurrency = Shop.buybackByCurrency(username, ms) }
 end
 
@@ -737,18 +914,24 @@ end
 
 -- The client list: every SKU with this player's remaining caps. A disabled one is in it too: the
 -- admin page edits it, and the player's page still offers what its buyback quotes buy back.
-function Shop.snapshot(username, ms)
+function Shop.snapshot(username, ms, ...)
+    local admin = ...
     ms = ms or EC.now()
     local items = {}
+    local day = buybackDay(ms, false)
+    local reset, finish = resetMinute(), R.nextResetMs(ms)
+    local minute = 1440 - math.ceil((finish - ms) / 60000)
+    local key = drawKey and R.dayKey(ms)
     for _, base in ipairs(file.items) do
         local sku = Shop.sku(base.id)
         sku.used = Shop.used(username, sku.id, ms)
         if sku.dailyCap > 0 then
             sku.remaining = math.max(0, sku.dailyCap - sku.used)
         end
-        if anyBuyback(sku) then
-            -- shares left for this row today, whatever currency they are sold in
-            sku.buybackRemaining = Shop.buybackSkuRoom(sku.id, ms)
+        if base.schedule or anyBuyback(sku) then
+            sku.buybackRemaining, sku.bs = availability(base, day, minute, reset, key)
+            -- A one-batch daily limit is also the exact size of the hidden release.
+            if not admin and B.isRandom(sku.bs) then sku.buybackCap = nil end
         end
         items[#items + 1] = sku
     end
@@ -757,8 +940,9 @@ function Shop.snapshot(username, ms)
         return a.id < b.id
     end)
     return {
-        revision = Shop.revision(), items = items, count = #items,
-        file = Shop.fileStatus(), dayEndsMs = R.nextResetMs(ms), countMax = Shop.countMax(),
+        account = username, revision = Shop.revision(), items = items, count = #items,
+        file = admin and Shop.fileStatus() or nil, dayEndsMs = finish, countMax = Shop.countMax(),
+        resetMinute = reset, zoneMinutes = reset - R.resetShiftMs() / 60000, nowMinute = (reset + minute) % 1440,
         itemsMax = Shop.ITEMS_PER_BUY_MAX,
         maxItems = Shop.maxItems(),
         buyback = { enabled = Shop.buybackEnabled(), byCurrency = Shop.buybackByCurrency(username, ms) },
@@ -767,25 +951,65 @@ end
 
 -- ---------- admin edits (written to the file) ----------
 
+-- Only broadcasts are shared history: a private read must not create a gap for other players.
+local shopSeq = 0
+Shop.pushedSeq = 0
+local function stamp(payload, broadcast)
+    shopSeq = shopSeq + 1
+    payload.shopSeq, payload.through = shopSeq, Shop.pushedSeq
+    if broadcast then Shop.pushedSeq = shopSeq end
+    return payload
+end
+
 -- Every online player gets a fresh snapshot: the list they are looking at must not go stale
 -- after an admin took something off the shelf or repriced it.
 function Shop.pushAll()
+    -- One boundary for the whole reset, even though each wallet gets its own list.
+    shopSeq = shopSeq + 1
+    Shop.pushedSeq = shopSeq
     local ms = EC.now()
     S.forEachOnline(function(p, account)
         local snap = Shop.snapshot(account, ms)
         snap.atTerminal = T.near(p)
         snap.unclaimed = M.unclaimed(account)
-        S.reply(p, "shop.list", snap)
+        S.reply(p, "shop.list", stamp(snap, false))
     end)
 end
+
+-- Coin allowances are private and reset even for all-day catalogs. Within a day only
+-- the affected SKU allowances move, and those are shared by all players.
+S.addTick(function()
+    if not windowDay then return end
+    local ms = EC.now()
+    if ms >= lastCheck and ms - lastCheck < 1000 and ms < windowEnd then return end
+    local from, untilMs, reset, previous = windowDay, windowEnd, windowReset, lastCheck
+    local start, currentReset = R.dayStartMs(ms), resetMinute()
+    if from ~= start or reset ~= currentReset then
+        indexSchedules(ms)
+        Shop.pushAll()
+    else
+        setWindow(ms, start, reset)
+        if untilMs == windowEnd then return end
+        local before = math.floor((previous - windowDay) / 60000)
+        local minute = math.floor((ms - windowDay) / 60000)
+        local day, items, key = buybackDay(ms, false), {}, drawKey and R.dayKey(ms)
+        for _, sku in ipairs(file.items) do
+            local schedule = scheduleAt(sku, key)
+            local times = schedule and schedule.minutes
+            if times and lastAtMost(times, before) ~= lastAtMost(times, minute) then
+                local left, bs = availability(sku, day, minute, reset, key)
+                items[#items + 1] = { id = sku.id, buybackRemaining = left, bs = bs }
+            end
+        end
+        S.broadcast("shop.slots", stamp({ revision = file.hash, items = items, nowMinute = (reset + minute) % 1440 }, true))
+    end
+    if X.onViewsChanged then X.onViewsChanged(nil, { shop = true }, nil) end
+end)
 
 -- A global-cap SKU changes for everyone the moment anyone buys it: send that one row's
 -- remaining instead of pushing the whole catalog to every player on every purchase.
 local function pushStock(id, remaining, used)
-    local revision = Shop.revision()
-    S.forEachOnline(function(p)
-        S.reply(p, "shop.stock", { id = id, remaining = remaining, used = used, revision = revision })
-    end)
+    S.broadcast("shop.stock", stamp({ id = id, remaining = remaining, used = used, revision = Shop.revision() }, true))
 end
 
 -- Both edits verify the snapshot and the disk before writing a candidate list. The loaded
@@ -798,6 +1022,7 @@ end
 
 local function commitCatalog(items, expectedRevision)
     if not currentCatalog(expectedRevision) then return false, "catalog_stale" end
+    if not prepareDraws(items) then return false, "buyback_seed" end
     if not writeCatalog(items) then return false, "file_write_failed" end
     local written = readFile()
     if written == nil then return false, "file_write_failed" end
@@ -813,6 +1038,7 @@ end
 -- no-arbitrage rule) are checked on the whole candidate row and on the whole catalog.
 local function validField(field, value)
     if field == "qty" then return isInt(value, 1, Shop.QTY_MAX) end
+    if field == "buybackSchedule" then return type(value) == "string" end
     if field == "dailyCap" or field == "buybackCap" then return isInt(value, 0, Shop.CAP_MAX) end
     if field == "dailyCapScope" then return value == "player" or value == "global" or value == "lifetime" end
     if field == "enabled" then return type(value) == "boolean" end
@@ -949,6 +1175,21 @@ function Shop.updateMany(ids, fields, actor, reason, expectedRevision)
             known = known + 1
         end
     end
+    local times, byCap
+    if fields.buybackTimes ~= nil then
+        if fields.buybackTimes ~= "" then
+            if fields.buybackCap ~= nil then return false, "invalid_args", { field = "buybackTimes" } end
+            if B.random(fields.buybackTimes) then
+                patch.buybackSchedule = fields.buybackTimes
+            else
+                times = B.times(fields.buybackTimes)
+                if not times then return false, "invalid_args", { field = "buybackTimes" } end
+                byCap = {}
+            end
+        end
+        if fields.buybackSchedule ~= nil then return false, "invalid_args", { field = "buybackSchedule" } end
+        known = known + 1
+    end
     local quotePatch = nil
     if fields.prices ~= nil then
         local built, err, extra = quotePatchOf(fields.prices)
@@ -958,12 +1199,15 @@ function Shop.updateMany(ids, fields, actor, reason, expectedRevision)
     end
     if known ~= EC.countKeys(fields) then
         for k in pairs(fields) do
-            if k ~= "prices" and patch[k] == nil then return false, "unknown_field", { field = tostring(k) } end
+            if k ~= "prices" and k ~= "buybackTimes" and patch[k] == nil then
+                return false, "unknown_field", { field = tostring(k) }
+            end
         end
         return false, "invalid_args"
     end
     if known == 0 then return false, "invalid_args" end
     local rows, seen, changes, touched = {}, {}, {}, 0
+    local schedules = {}
     for i = 1, n do
         local id = ids[i]
         if not validId(id) then return false, "invalid_args", { id = tostring(id) } end
@@ -971,11 +1215,19 @@ function Shop.updateMany(ids, fields, actor, reason, expectedRevision)
         seen[id] = true
         local row = file.byId[id]
         if not row then return false, "unknown_sku", { id = id } end
+        if times then
+            local cap = row.buybackCap
+            if cap < #times then return false, "invalid_args", { id = id, field = "buybackTimes" } end
+            byCap[cap] = byCap[cap] or B.distribute(times, cap)
+            patch.buybackSchedule = byCap[cap]
+        elseif fields.buybackTimes == "" then
+            patch.buybackSchedule = ""
+        end
         local patched, dirty = copySku(row), false
         for f, v in pairs(patch) do
             -- an empty name is "no name": the row ends up exactly like one that never had one
             local after = v
-            if f == "name" and v == "" then after = nil end
+            if (f == "name" or f == "buybackSchedule") and v == "" then after = nil end
             if after ~= row[f] then
                 patched[f] = after
                 changes[#changes + 1] = { id = id, field = f, before = row[f], after = v }
@@ -1010,10 +1262,12 @@ function Shop.updateMany(ids, fields, actor, reason, expectedRevision)
         if dirty then
             -- the whole row must still parse: the file is re-read after the write and a row that
             -- fails there would take the entire catalog down
-            local candidate, failure = validateSku(patched, id)
+            local candidate, failure = validateSku(patched, id, schedules)
             if not candidate then
                 -- a name this item cannot show says so (the code and its facts, worded by the panel)
-                if failure and failure.code == "name_not_shown" then return false, "invalid_args", failure end
+                if failure and (failure.code == "name_not_shown" or failure.code == "invalid_schedule") then
+                    return false, "invalid_args", failure
+                end
                 return false, "invalid_args", { id = id }
             end
             rows[id] = candidate
@@ -1033,8 +1287,14 @@ function Shop.updateMany(ids, fields, actor, reason, expectedRevision)
     for _, c in ipairs(changes) do
         X.emit("admin.catalog", { sku = c.id, field = c.field, before = c.before, after = c.after,
             currency = c.currency, actor = actor, reason = reason })
-        X.audit({ action = "catalog", target = c.id, field = c.field, before = c.before, after = c.after,
-            currency = c.currency, admin = actor, reason = reason })
+        local audit = { action = "catalog", target = c.id, field = c.field, before = c.before, after = c.after,
+            currency = c.currency, admin = actor, reason = reason }
+        if c.field == "buybackSchedule" then
+            audit.before, audit.after = nil, nil
+            X.audit(audit, { before = c.before, after = c.after })
+        else
+            X.audit(audit)
+        end
     end
     Shop.pushAll()
     return true, nil, { count = touched, changes = #changes }
@@ -1073,10 +1333,12 @@ function Shop.add(raw, actor, reason, expectedRevision)
     if #file.items >= Shop.maxItems() then return false, "catalog_full" end
     local badField, badExtra = unknownAddField(raw)
     if badField then return false, badField, badExtra end
-    local sku, failure = validateSku(raw, raw.id)
+    local sku, failure = validateSku(raw, raw.id, nil)
     if not sku then
         if not itemExists(raw.item) then return false, "unknown_item" end
-        if failure and failure.code == "name_not_shown" then return false, "invalid_args", failure end
+        if failure and (failure.code == "name_not_shown" or failure.code == "invalid_schedule") then
+            return false, "invalid_args", failure
+        end
         return false, "invalid_args"
     end
     local items = {}
@@ -1088,9 +1350,9 @@ function Shop.add(raw, actor, reason, expectedRevision)
     if not ok then return false, err end
     local quotes = quotesOf(sku)
     X.emit("admin.catalog", { sku = sku.id, field = "add", item = sku.item, name = sku.name, qty = sku.qty,
-        quotes = quotes, actor = actor, reason = reason })
+        quotes = quotes, actor = actor, reason = reason, buybackSchedule = sku.buybackSchedule })
     X.audit({ action = "catalog", target = sku.id, field = "add", item = sku.item, name = sku.name, qty = sku.qty,
-        quotes = quotes, admin = actor, reason = reason })
+        quotes = quotes, admin = actor, reason = reason }, sku.buybackSchedule and { buybackSchedule = sku.buybackSchedule })
     Shop.pushAll()
     return true
 end
@@ -1129,7 +1391,9 @@ function Shop.remove(ids, actor, reason, expectedRevision)
     for _, row in ipairs(gone) do
         local line = EC.jsonEncode(rowDocument(row))
         X.emit("admin.catalog", { sku = row.id, field = "remove", before = line, actor = actor, reason = reason })
-        X.audit({ action = "catalog", target = row.id, field = "remove", before = line, admin = actor, reason = reason })
+        local audit = { action = "catalog", target = row.id, field = "remove", admin = actor, reason = reason }
+        if not row.schedule then audit.before = line end
+        X.audit(audit, row.schedule and { before = line })
     end
     Shop.pushAll()
     return true, nil, { count = #gone }
@@ -1357,9 +1621,10 @@ function Shop.sell(player, args)
     local ms = EC.now()
     local room = Shop.buybackRoom(username, sku.id, ms, currency)
     local total = quote.bidPrice * count
-    if room.sku ~= nil and count > room.sku then return { ok = false, error = "buyback_cap_sku", remaining = room.sku } end
+    -- Another release today cannot replenish a daily coin budget.
     if total > room.account then return { ok = false, error = "buyback_cap_account", remaining = room.account, currency = currency } end
     if total > room.server then return { ok = false, error = "buyback_cap_server", remaining = room.server, currency = currency } end
+    if room.sku ~= nil and count > room.sku then return { ok = false, error = "buyback_cap_sku", remaining = room.sku } end
     if L.getBalance(username, currency).available + total > L.currency(currency).balanceMax then
         return { ok = false, error = "balance_cap", currency = currency }
     end
@@ -1473,25 +1738,24 @@ function Shop.restoreFromPending(login, id, pend)
         return false, { reason = "currency_unknown", kind = "buyback", sku = pend.sku, qty = qty,
             lotQty = lotQty, snapshot = pend.snapshot }
     end
-    local count = (unitPrice > 0 and unitQty > 0) and math.floor(qty / unitQty) or 0
-    local total = count > 0 and unitPrice * count or (tonumber(pend.price) or 0)
+    -- The receipt, not today's catalog (possibly unavailable or edited), defines a lot.
+    local count = unitQty > 0 and qty / unitQty or tonumber(pend.count)
+    if not validId(pend.sku) or not isInt(count, 1, qty) then return false, unresolved end
+    local total = unitPrice > 0 and unitPrice * count or (tonumber(pend.price) or 0)
     if total < 1 then return false, unresolved end
     local res = L.credit(username, currency, total, Shop.MINT_ACCOUNT, {
         kind = "shop_sell", requestId = "sellrestore:" .. id, reasonCode = "shop_sell_restore",
         payload = { sku = pend.sku, item = pend.snapshot and pend.snapshot.type or nil, qty = qty,
-            count = count > 0 and count or nil, unitPrice = unitPrice > 0 and unitPrice or nil,
+            count = count, unitPrice = unitPrice > 0 and unitPrice or nil,
             currency = currency, buybackId = id },
     })
     if res.ok then
         -- the repaid mint counts against today's caps like any other: the day buckets rolled
         -- back with the world too, so without this the player could sell a full cap on top
-        local sku = type(pend.sku) == "string" and file.byId[pend.sku] or nil
-        local units = 0
-        if sku then units = math.max(1, count > 0 and count or math.floor(qty / sku.qty)) end
-        noteBuyback(EC.now(), username, currency, sku and sku.id or nil, total, units)
-        X.emit("shop.buyback", { username = username, buybackId = id, sku = pend.sku, qty = qty, count = count > 0 and count or nil,
+        noteBuyback(EC.now(), username, currency, pend.sku, total, count)
+        X.emit("shop.buyback", { username = username, buybackId = id, sku = pend.sku, qty = qty, count = count,
             total = total, currency = currency, txId = res.txId, restored = true })
-        return true, { reason = "buyback_paid", sku = pend.sku, qty = qty, count = count > 0 and count or nil,
+        return true, { reason = "buyback_paid", sku = pend.sku, qty = qty, count = count,
             unitPrice = unitPrice > 0 and unitPrice or nil, total = total, currency = currency, txId = res.txId }
     end
     if type(pend.snapshot) ~= "table" then return false, unresolved end
@@ -1504,7 +1768,7 @@ end
 -- args = { id, currency, requestId? }: what this player could sell for a SKU right now in that
 -- currency - the ids of the canonical copies at the top level of the backpack (state-checked
 -- too, so the dialog counts only what shop.sell would take), the currency's bid price and the
--- room left today - and, per reason, how many other copies of that item at the top level the
+-- room available now - and, per reason, how many other copies of that item at the top level the
 -- shop will not take (refused = { [reason] = count }: "blocked" for every copy of a type another
 -- mod blocked, "unique" for every copy of a unique type, a Codec.stateCheck code, or not-new
 -- reasons from Codec.isCanonical), so the dialog can say why instead of only counting what it
@@ -1581,7 +1845,7 @@ S.handlers["shop.list"] = function(player, args)
     snap.atTerminal = T.near(player)
     snap.unclaimed = M.unclaimed(S.principal(player))
     snap.requestId = type(args.requestId) == "string" and #args.requestId <= 96 and args.requestId or nil
-    S.reply(player, "shop.list", snap)
+    S.reply(player, "shop.list", stamp(snap, false))
 end
 
 S.handlers["shop.buy"] = function(player, args)
@@ -1603,6 +1867,7 @@ end
 S.handlers["shop.candidates"] = function(player, args)
     local res = Shop.candidates(player, args)
     res.requestId = type(args) == "table" and type(args.requestId) == "string" and #args.requestId <= 96 and args.requestId or nil
+    if res.ok then stamp(res, false) end
     S.reply(player, "shop.candidates", res)
 end
 
@@ -1617,6 +1882,8 @@ end
 
 function Shop.init(root)
     md = root
+    drawKey, windowDay = nil, nil
+    file.items, file.byId, file.count, file.hash, file.loadedAt = {}, {}, 0, "0", 0
     md.shopDaily = md.shopDaily or {}
     -- No history backfill: old day buckets are incomplete and event files may include rollbacks.
     md.shopLifetime = md.shopLifetime or {}

@@ -121,13 +121,12 @@ local function shopWords(e, w)
     else
         priceLine(e, w, nil, nil, getText(T .. "Shop_NoQuote"), "textMuted")
     end
-    -- the last line holds one fact, in this order: sold out, the share left, the buyback price,
-    -- or for a sku without a price here the price it has in another currency
+    -- A buyback-only tile has no purchase limit competing for its last line.
     local sub, token = nil, "textFaint"
     if e.soldOut then
         sub, token = getText(T .. "Shop_SoldOutButton"), "negative"
-    elseif e.delisted then
-        sub = nil
+    elseif e.delisted or (e.buybackRowText and (e.dailyCap or 0) == 0) then
+        sub, token = e.buybackRowText, e.buybackRowToken
     elseif (e.dailyCap or 0) > 0 then
         sub = getText(T .. "Shop_TileLeft", tostring(math.max(0, e.remaining or e.dailyCap)))
     elseif e.buyback and e.bidPrice ~= nil then

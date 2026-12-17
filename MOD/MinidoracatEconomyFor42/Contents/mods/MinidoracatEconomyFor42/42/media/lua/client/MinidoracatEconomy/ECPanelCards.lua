@@ -38,9 +38,7 @@ end
 
 -- "UTC+08:00": the player's own zone, beside a real-world moment.
 function K.zoneText(offsetMin)
-    local off = offsetMin or 0
-    local abs = math.abs(off)
-    return "UTC" .. (off < 0 and "-" or "+") .. U.pad2(math.floor(abs / 60)) .. ":" .. U.pad2(abs % 60)
+    return W.zoneText(offsetMin)
 end
 
 -- One card button: pressing it finds the row again and presses the row's own button. `enabled`
@@ -181,9 +179,37 @@ function K.shop(panel, e, list, key, title)
             first = false
         end
     end
-    if e.buyback and not e.delisted then
-        addRow(c, tr("Shop_Col_Bid"), W.moneyText(e.bidPrice, cur),
-            e.buybackOpen ~= true and tr("Card_Paren", tr("Shop_PillBuybackPaused")) or nil, nil, cur)
+    if e.buyback then
+        if not e.delisted then
+            local pauseNote = nil
+            if e.buybackOpen ~= true then
+                local bb = C.shop and C.shop.buyback
+                pauseNote = tr("Card_Paren", tr((type(bb) == "table" and bb.enabled == true)
+                    and "Shop_PillBuybackOff" or "Shop_PillBuybackPaused"))
+            end
+            addRow(c, tr("Shop_Col_Bid"), W.moneyText(e.bidPrice, cur), pauseNote, nil, cur)
+        end
+        -- Coin-cap shortage leads so the player does not wait for a batch when their coin cap is out.
+        local bs = e.buybackState
+        local coinShort = bs ~= nil and (bs.code == "account_cap" or bs.code == "server_cap")
+        local statusNote = (e.buybackHasTime and e.buybackZone ~= nil) and K.zoneText(e.buybackZone) or nil
+        if coinShort and e.buybackStatusText ~= nil then
+            addRow(c, tr("Shop_BuybackStatus"), e.buybackStatusText, statusNote, e.buybackStatusToken, nil)
+        end
+        if e.buybackRemaining ~= nil then
+            local left = math.max(0, math.floor(e.buybackRemaining))
+            addRow(c, tr("PCard_Shop_SkuRoom"), tr("Card_Lots", tostring(left)), nil,
+                left <= 0 and "warn" or nil, nil)
+        end
+        if not coinShort and e.buybackStatusText ~= nil then
+            addRow(c, tr("Shop_BuybackStatus"), e.buybackStatusText, statusNote, e.buybackStatusToken, nil)
+        end
+        if e.buybackOpen == true and (e.buybackAcct ~= nil or e.buybackServer ~= nil) then
+            local acctText = e.buybackAcct ~= nil and U.amountText(e.buybackAcct) or tr("Shop_NoQuote")
+            local srvText = e.buybackServer ~= nil and U.amountText(e.buybackServer) or tr("Shop_NoQuote")
+            addRow(c, tr("PCard_Shop_RoomLeft"), tr("PCard_Shop_AcctServer", acctText, srvText), nil,
+                coinShort and "warn" or nil, cur)
+        end
     end
     local acts = {}
     if not e.delisted then
@@ -192,7 +218,8 @@ function K.shop(panel, e, list, key, title)
     end
     if e.buyback then
         acts[#acts + 1] = action(panel, "shop", key, "sell", e.sellLabel, "chip",
-            live(list, "buyDisabled", e.buybackOpen == true and e.buybackRemaining ~= 0), cur)
+            live(list, "buyDisabled", e.buybackCanSell == true), cur,
+            (e.buybackCanSell ~= true) and (e.buybackStatusWithZone or e.buybackStatusText) or nil)
     end
     c.actions = acts
     addTech(c, "Detail_ItemCode", e.item)

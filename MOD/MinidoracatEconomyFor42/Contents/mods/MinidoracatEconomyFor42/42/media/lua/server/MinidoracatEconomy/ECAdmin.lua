@@ -1138,7 +1138,7 @@ S.handlers["admin.seasons"] = function(player, args)
     S.reply(player, "admin.seasons", res)
 end
 
--- admin.catalog {action=list|set|add|batch|remove|reload, id?, ids?, fields?, item?, qty?,
+-- admin.catalog {action=list|schedule|set|add|batch|remove|reload, id?, ids?, fields?, item?, qty?,
 -- category?, dailyCap?, dailyCapScope?, enabled?, buybackCap?, prices?, revision?, reason?,
 -- requestId}: list = the catalog with this admin's own remaining caps (read gate); set = edit one
 -- SKU in catalog.json, add = append a new SKU to it, batch = apply the same explicitly chosen
@@ -1206,8 +1206,14 @@ S.handlers["admin.catalog"] = function(player, args)
     local res = { ok = true }
     local reason = type(args) == "table" and type(args.reason) == "string" and args.reason ~= "" and args.reason or nil
     local badPrices = type(args) == "table" and args.prices ~= nil and type(args.prices) ~= "table"
-    if action == "set" then
-        if type(args.id) ~= "string" or badPrices then
+    if action == "schedule" then
+        res = Shop.scheduleDetail(args.id, args.revision, EC.now())
+    elseif args and type(args) == "table" and args.revision == nil
+        and (((action == "set" or action == "add") and args.buybackSchedule ~= nil)
+            or (action == "batch" and type(args.fields) == "table" and args.fields.buybackTimes ~= nil)) then
+        res = { ok = false, error = "catalog_stale" }
+    elseif action == "set" then
+        if type(args.id) ~= "string" or badPrices or args.buybackTimes ~= nil then
             res = { ok = false, error = "invalid_args" }
             res.id = type(args.id) == "string" and args.id or nil
         else
@@ -1234,7 +1240,7 @@ S.handlers["admin.catalog"] = function(player, args)
         -- one expected revision, commits once and audits once. A per-SKU loop would leave half a
         -- selection applied when row seven turns out to be invalid. `extra` names the row and the
         -- field that failed so the page can point at it instead of saying "something was wrong".
-        if type(args.ids) ~= "table" or type(args.fields) ~= "table"
+        if type(args.ids) ~= "table" or type(args.fields) ~= "table" or args.fields.buybackSchedule ~= nil
             or (args.fields.prices ~= nil and type(args.fields.prices) ~= "table") then
             res = { ok = false, error = "invalid_args" }
         else
@@ -1270,8 +1276,9 @@ S.handlers["admin.catalog"] = function(player, args)
         end
     end
     if type(args) == "table" then res.requestId = args.requestId end
-    local snap = Shop.snapshot(S.principal(player), EC.now())
-    mergeSnapshot(res, snap)
+    if action ~= "schedule" or res.error == "catalog_stale" then
+        mergeSnapshot(res, Shop.snapshot(S.principal(player), EC.now(), true))
+    end
     res.perms = { read = true, write = A.isAdmin(player) }
     S.reply(player, "admin.catalog", res)
 end
@@ -1384,6 +1391,14 @@ local function auditRow(rec, key)
     rec.steamId, rec.oldSteamId, rec.boundSteamId = nil, nil, nil
     if rec.action == "BIND_MOVE" then rec.approvedBy, rec.reason, rec.caseId = nil, nil, nil end
     rec.full = true
+    -- One schedule can span a whole day of minutes. Only a detail query needs its full text.
+    if not key and rec.action == "catalog" then
+        if rec.buybackSchedule ~= nil then rec.buybackSchedule, rec.full = nil, false end
+        if rec.field == "buybackSchedule" or (rec.field == "remove" and type(rec.before) == "string"
+            and #rec.before > 1024) then
+            rec.before, rec.after, rec.full = nil, nil, false
+        end
+    end
     rec.source = "file"
     return rec
 end

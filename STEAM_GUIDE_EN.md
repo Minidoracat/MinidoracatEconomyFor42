@@ -95,7 +95,9 @@ A server option; it only appears once the server allows it.
 [list]
 [*] [b]As good as new[/b]: when buyback is enabled you can sell items as good as new back to the server.
 [*] [b]Food[/b]: only needs to be uneaten (cooked, burnt, frozen or stale is fine).
-[*] [b]Sell window[/b]: lists how many other copies in your bag it won't take and why.
+[*] [b]Scheduled buyback[/b]: the server owner can choose when each product opens for buyback and how many lots open each time. The shop shows the next time and lot count. For example, a limit of 40 lots of eggs can open in two batches of 20. Unused lots carry over until the daily reset. Neither your coin allowance nor the server's refreshes between batches. Products without a schedule remain open all day.
+[*] [b]Daily random buyback[/b]: set ranges for batches per day and lots per batch, a time window and a minimum gap. For example, open 40 lots in 3 to 5 batches of 5 to 15 lots, at least 120 minutes apart. Each product gets one schedule per day for the whole server. Restarting does not reroll it. After saving, admins can reopen the product's schedule to see today's draw.
+[*] [b]Sell window[/b]: see how many lots the shop can still take and how many you can sell from your main inventory. Fixed schedules show the next opening time. Random schedules only say whether more lots will open today. The window also lists rejected items and why.
 [*] [b]Radios and maps sell in lots[/b]: radios and walkie-talkies sell one lot at a time (same tuned channel and saved channels), maps one area at a time; the sell window says how many more can be sold afterwards. New radios mostly differ from each other, so they sell one by one.
 [*] [b]Buyback only[/b]: an entry the admin took off sale but still buys back shows "Buyback only" with its buyback price: you can sell it, not buy it.
 [/list]

@@ -101,6 +101,7 @@ function U.init()
         return nil
     end
     U.framework = ui
+    U.centerNumbers = ui.API_REVISION >= 33 and ui.CAPABILITIES.textFieldCenterNumbers == true
     U.Skin = ui.Skin
     U.theme = ui.Theme.create({ colors = MOD_COLORS })
     U.theme.alpha = U.alpha   -- a ModOptions value set before the first window
@@ -170,6 +171,7 @@ end
 local FILE_ERR_ARGS = {
     json = {}, unavailable = {}, row_not_object = {}, no_price = {}, duplicate_id = {},
     json_line = { "line" }, not_array = { "field" }, not_object = { "field" }, bad_scope = { "field" },
+    invalid_schedule = { "field" },
     not_boolean = { "field" }, mixed_prices = { "field" }, buyback_needs_bid = { "field" },
     no_items = { "field" }, too_many = { "field", "max" }, bad_entry = { "field", "entry", "max" },
     bad_id = { "field", "max" }, bad_text = { "field", "max" }, unknown_item = { "field", "item" },
@@ -220,6 +222,11 @@ end
 -- older lines that carried a sentence in `after` - those read as they were stored.
 function U.catalogAuditText(e)
     if type(e) ~= "table" or (e.action ~= "catalog" and e.action ~= "whitelist") then return nil end
+    if e.action == "catalog" and e.field == "buybackSchedule" and (e.before ~= nil or e.after ~= nil) then
+        local allDay = getText(T .. "Admin_Shop_SchedAllDay")
+        return getText(T .. "Admin_Audit_Change", getText(T .. "Admin_Audit_Field_buybackSchedule"),
+            (e.before or "") == "" and allDay or e.before, (e.after or "") == "" and allDay or e.after)
+    end
     if e.field == "reload" and type(e.ok) == "boolean" then
         if not e.ok then return U.fileErrorText(e.errorCode, e.errorDetail) end
         if e.action == "catalog" then return getText(T .. "Admin_Shop_Reloaded", tostring(tonumber(e.count) or 0)) end
@@ -232,6 +239,9 @@ function U.catalogAuditText(e)
                 parts[#parts + 1] = getText(T .. "Admin_Audit_CatalogQuote", U.currencyName(q.currency),
                     U.amountText(q.price), U.amountText(q.bidPrice))
             end
+        end
+        if e.buybackSchedule and e.buybackSchedule ~= "" then
+            parts[#parts + 1] = getText(T .. "Detail_Line", getText(T .. "Admin_Audit_Field_buybackSchedule"), e.buybackSchedule)
         end
         return getText(T .. "Admin_Audit_CatalogAdd", U.itemName(e.item), tostring(tonumber(e.qty) or 1),
             #parts > 0 and table.concat(parts, getText(T .. "Admin_Set_ListSep")) or "-")
@@ -339,12 +349,12 @@ local function muted() end
 -- The native box inside is field._entry: callers wire target / onTextChangeFunction /
 -- onCommandEntered on it, and hand the keyboard { kind = "entry", control = field._entry,
 -- frame = field } and Keys.focusControl(field._entry) -- the TextField itself never matches.
--- opts: maxLen, clear, placeholder (field.placeholder later), numbers.
+-- opts: maxLen, clear, placeholder (field.placeholder later), numbers, centerNumbers.
 function U.newEntry(width, height, opts)
     opts = opts or {}
     local field = U.framework.TextField.new({ width = width, height = height, theme = U.theme,
         maxLength = opts.maxLen, clearButton = opts.clear, placeholder = opts.placeholder,
-        onlyNumbers = opts.numbers })
+        onlyNumbers = opts.numbers, centerNumbers = opts.centerNumbers and U.centerNumbers })
     field.unfocus = unfocusField
     field.onChange = relayChange
     field._entry.onTextChange = muted

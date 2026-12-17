@@ -1008,8 +1008,7 @@ function Panel:refresh()
         C.requestRewards()
         if not C.wallet then C.requestWallet() end
     elseif self.tab == "Shop" then
-        -- the catalog only changes when an admin edits it (and every purchase reply is followed
-        -- by a fresh list from ECClient), so a recent snapshot is reused as it is
+        -- Edits and timed releases are pushed even when this page is closed.
         if not C.shop or EC.now() - (self.shopAt or 0) > SHOP_POLL_MS then
             self.shopAt = EC.now()
             C.requestShop()
@@ -1481,7 +1480,7 @@ function Panel:rebuildShop()
             local q = W.quoteOf(it, currency)
             if q ~= nil and q.buyback == true then self.shopHasBuyback = true end
             if self.shopCat == nil or it.category == self.shopCat then
-                local row = shopRow(it, currency, shop.buyback)
+                local row = shopRow(it, currency, shop.buyback, shop)
                 if query == nil or string.find(string.lower(row.name), query, 1, true)
                     or (row.altName and string.find(string.lower(row.altName), query, 1, true))
                     or string.find(string.lower(tostring(row.id)), query, 1, true)
@@ -1619,7 +1618,7 @@ end
 
 function Panel:onShopSell()
     local row = self.shopList:getSelectedItem()
-    if not row or row.buyback ~= true or row.buybackOpen ~= true or row.buybackRemaining == 0 then return end
+    if not row or row.buyback ~= true or row.buybackCanSell ~= true then return end
     if self.buyDialog or self.buyPending or not self:tradeAllowed() then return end
     self:openBuy(row, true)
 end
@@ -1858,6 +1857,19 @@ function Panel:submitSell(dlg)
         dlg.message = shopError("currency_not_offered")
         return
     end
+    -- Recheck allowance on submit: never silently reduce count or send a zero-room sale.
+    local allowed = dlg:maxCount()
+    if allowed < 1 then
+        local info = dlg:buybackInfo()
+        if info ~= nil and info.canSell ~= true and info.text ~= nil then
+            dlg.message = info.textWithZone or info.text
+        end
+        return
+    end
+    if dlg.count > allowed then
+        dlg:clampCount()
+        return
+    end
     -- and for the catalog the player is looking at: the row's price, the backpack price and the
     -- revision this is sent with are one quote or none at all
     local revision = dlg.quoteRevision
@@ -2018,7 +2030,7 @@ end
 -- quoted against the catalog that just went away. A moved quote is shown at once and held: the
 -- confirm becomes an acknowledgement first (Panel:requoteHeld), so a snapshot can never turn a
 -- confirmed price into a different one behind the press.
-function Panel:refreshBuyRow(dlg, items, buyback, revision)
+function Panel:refreshBuyRow(dlg, items, buyback, revision, snap)
     -- An order already on the wire owns this dialog: the row, the count and the revision it
     -- was sent with may not move before the reply, or the answer would be read against numbers
     -- the player never confirmed. The catalog is noted and read again once the write settles.
@@ -2026,26 +2038,71 @@ function Panel:refreshBuyRow(dlg, items, buyback, revision)
         dlg.catalogDirty = true
         return dlg.row
     end
-    local fresh = nil
+    local fresh, slotSeq
     for _, it in ipairs(items or {}) do
         -- a purchase needs a row that is still on the shelf; a sale only one that still buys
         -- back (the caller closes a sale whose buyback went), so a delisted row keeps its sale
-        if it.id == dlg.row.id and (it.enabled ~= false or dlg.sell) then fresh = shopRow(it, dlg.currency, buyback) end
+        if it.id == dlg.row.id and (it.enabled ~= false or dlg.sell) then
+            fresh = shopRow(it, dlg.currency, buyback, snap)
+            slotSeq = it.slotSeq
+        end
     end
     if fresh == nil then return nil end
-    local was = dlg.row
-    local moved = was.price ~= fresh.price or was.bidPrice ~= fresh.bidPrice
-        or (revision ~= nil and dlg.quoteRevision ~= nil and revision ~= dlg.quoteRevision)
+    -- The dialog can switch currency independently of the row it opened from.
+    local was, oldQuote = dlg.row, dlg:quote()
     dlg.row = fresh
+    local newQuote = dlg:quote()
+    local moved = (oldQuote and oldQuote.price) ~= (newQuote and newQuote.price)
+        or (oldQuote and oldQuote.bidPrice) ~= (newQuote and newQuote.bidPrice)
+        or (revision ~= nil and dlg.quoteRevision ~= nil and revision ~= dlg.quoteRevision)
     if revision ~= nil then dlg.quoteRevision = revision end
     if moved then
         dlg.requoteRequired = true
         dlg.message = getText(T .. "Trade_Requote")
-        if dlg.sell then
-            -- the candidate prices belonged to the catalog that just moved: they may not
-            -- price this sale. The count the player asked for is kept -- what the new catalog
-            -- allows is only known once the fresh candidates answer, and it is clamped there.
+    end
+    if dlg.sell then
+        -- At midnight or on a scheduled release, share room, schedule text or coin limits can
+        -- move without a price change: sync the open dialog without flagging Trade_Requote or
+        -- auto-raising count, then re-read candidates from the server.
+        local c = dlg.cand
+        -- A newer backpack quote can arrive before the list it overtook. Deltas carry no coin limits.
+        local full = snap.shopSeq or 0
+        if not moved and c and c.shopSeq and c.shopSeq > (slotSeq or full) then return fresh end
+        local limits = buyback and buyback.byCurrency and buyback.byCurrency[dlg.currency]
+        if c and c.shopSeq and c.shopSeq > full then limits = nil end
+        local coinsChanged = limits ~= nil and c ~= nil and (limits.accountRemaining ~= c.accountRemaining
+            or limits.serverRemaining ~= c.serverRemaining)
+        -- New random shares can refill the exact quantity the list showed before a sale.
+        local quoted = c and c.currency == dlg.currency and c.buyback
+        local schedChanged = (quoted and (quoted.skuRemaining ~= fresh.buybackRemaining or quoted.bs ~= fresh.buybackBs))
+            or (was.currency == fresh.currency and was.buybackOpen ~= fresh.buybackOpen)
+            or was.buybackRemaining ~= fresh.buybackRemaining
+            or was.buybackBs ~= fresh.buybackBs
+            or was.buybackReset ~= fresh.buybackReset
+            or was.buybackZone ~= fresh.buybackZone
+        if moved then
             dlg.cand = nil
+        elseif c ~= nil and c.currency == dlg.currency and (coinsChanged or schedChanged) then
+            local prevBb = type(c.buyback) == "table" and c.buyback or {}
+            local bbEnabled = prevBb.enabled == true
+            if type(buyback) == "table" and buyback.enabled ~= nil then bbEnabled = buyback.enabled == true end
+            local nextBb = {
+                enabled = bbEnabled,
+                skuRemaining = fresh.buybackRemaining,
+                bs = fresh.buybackBs,
+                byCurrency = (limits and buyback.byCurrency) or prevBb.byCurrency,
+            }
+            local nextCand = {}
+            for k, v in pairs(c) do nextCand[k] = v end
+            nextCand.buyback = nextBb
+            if limits ~= nil then
+                nextCand.accountRemaining = limits.accountRemaining
+                nextCand.serverRemaining = limits.serverRemaining
+            end
+            dlg.cand = nextCand
+            dlg:clampCount()
+        end
+        if moved or coinsChanged or schedChanged then
             self:sendSellCandidates(dlg)
         end
     end
@@ -2072,15 +2129,15 @@ function Panel:onShop(kind, args)
         Keys.invalidate(self)
         return
     end
-    self:updateMailTab(args.unclaimed)
-    if kind == "list" then
-        self:rebuildCategories()
+    if kind ~= "slots" then self:updateMailTab(args.unclaimed) end
+    if kind == "list" or kind == "slots" then
+        if kind == "list" then self:rebuildCategories() end
         self:rebuildShop()
         self:layout()   -- the chip row (and with it the search box below it) may have moved
         -- keep an open dialog on the fresh price/remaining, or drop it if the sku is gone
         local dlg = self.buyDialog
         if dlg then
-            local fresh = self:refreshBuyRow(dlg, args.items, args.buyback, args.revision)
+            local fresh = self:refreshBuyRow(dlg, args.items, args.buyback, args.revision, args)
             if fresh and (not dlg.sell or (fresh.buyback and fresh.buybackOpen)) then
                 self:layoutBuy()
             else
@@ -2091,22 +2148,15 @@ function Panel:onShop(kind, args)
         return
     end
     -- One sku's remaining share moved because somebody else bought it (a server-wide daily cap).
-    -- ECClient already put the number on the snapshot; this only repaints the rows. A delta for
-    -- a catalog this client does not hold is not patched into the one it does: the page asks for
-    -- the whole list instead of showing a number from another revision.
+    -- ECClient patches only a matching snapshot and requests a new one on a gap.
     if kind == "stock" then
-        if args.revision ~= nil and C.shop ~= nil and args.revision ~= C.shop.revision then
-            self.viewDirty["shop"] = true
-            self:pumpViews()
-            return
-        end
         self:rebuildShop()
         -- an open buy dialog reads the sku's own numbers: it takes the whole fresh row, so the
         -- count it allows and the text it spells out can never come from two different reads
         local dlg = self.buyDialog
         local shop = C.shop
         if dlg and not dlg.sell and shop and dlg.row.id == args.id then
-            self:refreshBuyRow(dlg, shop.items, shop.buyback, shop.revision)
+            self:refreshBuyRow(dlg, shop.items, shop.buyback, shop.revision, shop)
             self:layoutBuy()
         end
         return
@@ -2135,15 +2185,19 @@ function Panel:onShop(kind, args)
                 return
             end
             local was = dlg.cand
-            dlg.cand = args.ok ~= false and args
-                or { count = 0, itemIds = {}, unitQty = 1, currency = dlg.currency,
-                     revision = dlg.quoteRevision, bidPrice = dlg.row.bidPrice, buyback = args.buyback }
+            if args.ok == false then
+                local quote = dlg:quote()
+                -- The read error expires with this result, independently of trade warnings.
+                dlg.cand = { count = 0, itemIds = {}, unitQty = 1, currency = dlg.currency,
+                    revision = dlg.quoteRevision, bidPrice = quote and quote.bidPrice, buyback = args.buyback,
+                    readError = shopError(args.error, args.recovery, args.recoveryDetail) }
+            else
+                dlg.cand = args
+            end
             -- a backpack price that moved under an open dialog is a new quote, not a repaint
             if was ~= nil and tonumber(was.bidPrice) ~= tonumber(dlg.cand.bidPrice) then
                 dlg.requoteRequired = true
                 dlg.message = getText(T .. "Trade_Requote")
-            elseif args.ok == false then
-                dlg.message = shopError(args.error, args.recovery, args.recoveryDetail)
             end
             -- the answer carries this currency's own allowances: a count they cannot cover is
             -- cut now, and the cut says so instead of happening under the player
@@ -2190,7 +2244,7 @@ function Panel:onShop(kind, args)
         C.toast(getText(T .. (args.heavy and "Delivery_ConfirmMailHeavy" or "Delivery_ConfirmMail")))
         return
     end
-    -- the buyback cap refusals carry how much room is left today; a unit no backpack of this
+    -- The buyback cap refusals carry how much room is available now; a unit no backpack of this
     -- character can hold carries its weight against the empty capacity
     local code = tostring(args.error or "unknown")
     if code == "unit_too_heavy" then
@@ -2199,7 +2253,34 @@ function Panel:onShop(kind, args)
         -- the sale names what is not like new about the copy (Codec.isCanonical)
         self:buyMessage(W.sellRefusalText(args.reason))
     elseif args.remaining ~= nil and getTextOrNull(T .. "Shop_Error_" .. code) then
-        self:buyMessage(getText(T .. "Shop_Error_" .. code, tostring(math.floor(tonumber(args.remaining) or 0))))
+        local capMsg = nil
+        if kind == "sell" and (code == "buyback_cap_sku" or code == "buyback_cap_account"
+            or code == "buyback_cap_server") then
+            local dlg = self.buyDialog
+            local shop = C.shop
+            local bb = type(args.buyback) == "table" and args.buyback or (shop and shop.buyback)
+            local cur = args.currency or (dlg and dlg.currency) or self:shopCurrency()
+            local bid = (dlg and dlg.sell and dlg:unitBid()) or nil
+            local skuRem = code == "buyback_cap_sku" and tonumber(args.remaining)
+                or (type(args.buyback) == "table" and tonumber(args.buyback.skuRemaining) or nil)
+            local acctRem = code == "buyback_cap_account" and tonumber(args.remaining) or nil
+            local srvRem = code == "buyback_cap_server" and tonumber(args.remaining) or nil
+            local bs = nil
+            if type(args.buyback) == "table" then
+                bs = args.buyback.bs
+            elseif dlg and dlg.row then
+                bs = dlg.row.buybackBs
+            end
+            local info = W.buybackInfo({
+                bid = bid, currency = cur, buyback = bb,
+                accountRemaining = acctRem, serverRemaining = srvRem, skuRemaining = skuRem, bs = bs,
+                resetMinute = shop and tonumber(shop.resetMinute) or (dlg and dlg.row and dlg.row.buybackReset),
+                zoneMinutes = shop and tonumber(shop.zoneMinutes) or (dlg and dlg.row and dlg.row.buybackZone),
+            })
+            if info.canSell ~= true and info.text ~= nil then capMsg = info.textWithZone or info.text end
+        end
+        self:buyMessage(capMsg or getText(T .. "Shop_Error_" .. code,
+            tostring(math.floor(tonumber(args.remaining) or 0))))
     else
         self:buyMessage(shopError(args.error, args.recovery, args.recoveryDetail))
     end
@@ -2757,7 +2838,28 @@ function Panel:detailText(kind, e)
             out[#out + 1] = detailLine("Shop_CapScope", e.capScopeText)
             out[#out + 1] = detailLine("Shop_Used", e.usedText)
         end
-        if e.buyback then out[#out + 1] = detailLine("Shop_Col_Bid", W.moneyText(e.bidPrice, e.currency)) end
+        if e.buyback then
+            out[#out + 1] = detailLine("Shop_Col_Bid", W.moneyText(e.bidPrice, e.currency))
+            local bs = e.buybackState
+            local coinShort = bs ~= nil and (bs.code == "account_cap" or bs.code == "server_cap")
+            local statusText = e.buybackStatusWithZone or e.buybackStatusText
+            if coinShort and statusText ~= nil then
+                out[#out + 1] = detailLine("Shop_BuybackStatus", statusText)
+            end
+            if e.buybackRemaining ~= nil then
+                out[#out + 1] = detailLine("PCard_Shop_SkuRoom",
+                    getText(T .. "Card_Lots", tostring(math.max(0, math.floor(e.buybackRemaining)))))
+            end
+            if not coinShort and statusText ~= nil then
+                out[#out + 1] = detailLine("Shop_BuybackStatus", statusText)
+            end
+            if e.buybackOpen == true and (e.buybackAcct ~= nil or e.buybackServer ~= nil) then
+                local acctText = e.buybackAcct ~= nil and amountText(e.buybackAcct) or getText(T .. "Shop_NoQuote")
+                local srvText = e.buybackServer ~= nil and amountText(e.buybackServer) or getText(T .. "Shop_NoQuote")
+                out[#out + 1] = detailLine("PCard_Shop_RoomLeft",
+                    getText(T .. "PCard_Shop_AcctServer", acctText, srvText) .. " " .. e.currencyText)
+            end
+        end
         -- every currency this sku is quoted in, so the record says what switching would cost;
         -- with one quote that is the price line above, said once
         if #(e.quotes or {}) > 1 then
@@ -3292,7 +3394,8 @@ function Panel:itemRefusal(target, item)
     local blocked = C.ItemRoute.blocked(item, getPlayer())
     if blocked then return target == "sell" and shopError(blocked) or marketError({ error = blocked }) end
     if target == "sell" then
-        if self:buybackRow(item:getFullType()) == nil then return getText(T .. "Drop_NoBuyback") end
+        local row, _, why = self:buybackRow(item:getFullType())
+        if not row then return why or getText(T .. "Drop_NoBuyback") end
         return nil
     end
     local info = (target == "auction" and self.auctionInfo or self.marketInfo) or {}
@@ -3434,11 +3537,15 @@ function Panel:takeToShop(lot)
             C.toast(getText(T .. "Drop_MoveFailed"))
             return
         end
-        local row = self:buybackRow(fullType)
+        local row, _, why = self:buybackRow(fullType)
         -- the player may have moved on while vanilla carried the items over: a sale dialog only
         -- opens on the shop page it was asked from, and never over another trade step
-        if row == nil or not self.shown or self.tab ~= "Shop" or self:isModal() or self.buyPending
+        if not self.shown or self.tab ~= "Shop" or self:isModal() or self.buyPending
             or not self:tradeAllowed() then return end
+        if row == nil then
+            C.toast(why or getText(T .. "Drop_NoBuyback"))
+            return
+        end
         self:openBuy(row, true)
     end)
 end

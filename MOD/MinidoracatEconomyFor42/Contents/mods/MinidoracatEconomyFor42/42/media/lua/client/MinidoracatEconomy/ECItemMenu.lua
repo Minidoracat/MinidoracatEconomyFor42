@@ -79,6 +79,13 @@ local function group(context)
     return sub
 end
 
+local function sellEntry(sub, fullType, gate, says, fn, target)
+    local row, _, refusal = W.buybackRow(C.shop, fullType)
+    if not row and not refusal then return end
+    local hint = row and row.buybackStatusWithZone
+    entry(sub, tr("Menu_Sell"), gate or refusal, hint and (says .. " " .. hint) or says, fn, target, "sell")
+end
+
 local function onFillInventory(playerNum, context, items)
     if playerNum ~= 0 or not isClient() or C.session == nil then return end
     local player = getSpecificPlayer(playerNum)
@@ -95,11 +102,7 @@ local function onFillInventory(playerNum, context, items)
     local function says(key) return note and (tr(key) .. " " .. note) or tr(key) end
     entry(sub, tr("Menu_List"), listWhy, says("Menu_List_Tip"), onTake, list, "list")
     entry(sub, tr("Menu_Auction"), listWhy, says("Menu_Auction_Tip"), onTake, list, "auction")
-    -- offered only where the shop really buys this item back; the catalog is read at login
-    if W.buybackRow(C.shop, item:getFullType()) ~= nil then
-        entry(sub, tr("Menu_Sell"), gate or (blocked and W.shopError(blocked)) or nil, says("Menu_Sell_Tip"),
-            onTake, list, "sell")
-    end
+    sellEntry(sub, item:getFullType(), gate or (blocked and W.shopError(blocked)), says("Menu_Sell_Tip"), onTake, list)
     adminEntries(sub, item, item:getFullType())
 end
 
@@ -132,9 +135,7 @@ local function onFillWorld(playerNum, context, worldobjects, test)
     local says = function(key) return tr(key) .. " " .. tr("Menu_GeneratorTip") end
     entry(sub, tr("Menu_List"), why, says("Menu_List_Tip"), onTakeGenerator, obj, "list")
     entry(sub, tr("Menu_Auction"), why, says("Menu_Auction_Tip"), onTakeGenerator, obj, "auction")
-    if W.buybackRow(C.shop, fullType) ~= nil then
-        entry(sub, tr("Menu_Sell"), why, says("Menu_Sell_Tip"), onTakeGenerator, obj, "sell")
-    end
+    sellEntry(sub, fullType, why, says("Menu_Sell_Tip"), onTakeGenerator, obj)
     adminEntries(sub, fullType, fullType)
 end
 

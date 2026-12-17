@@ -25,6 +25,7 @@ window's sources shortcut (ECAdminWindow openSources): its refusals and the sour
 ]]
 
 local MEDIA = os.getenv("EC_LUA_ROOT") or "MOD/MinidoracatEconomyFor42/Contents/mods/MinidoracatEconomyFor42/42/media/lua"
+package.path = MEDIA .. "/shared/?.lua;" .. MEDIA .. "/client/?.lua;" .. package.path
 
 local nowMs = 5000000
 local sent = {}
@@ -781,6 +782,48 @@ end)()
     C.itemLabel = function(t) return "item:" .. tostring(t) end
     dofile(MEDIA .. "/client/MinidoracatEconomy/ECPanelWidgets.lua")
     local W = C.PanelWidgets
+    local lots = MinidoracatEconomy.BuybackSchedule
+    local offer = { bid = 5, currency = "survivor", skuRemaining = 0, resetMinute = 0,
+        buyback = { enabled = true, byCurrency = { survivor = { enabled = true } } },
+        bs = lots.summary(12, 137, 4, false) }
+    local order = MinidoracatEconomy.CURRENCY_ORDER
+    MinidoracatEconomy.CURRENCY_ORDER = { "survivor" }
+    local buyOnly = W.shopRow({ id = "buy-only", item = "Base.Apple", name = "Apple", enabled = false,
+        dailyCap = 2, remaining = 0, buybackCap = 10, buybackRemaining = 7,
+        prices = { survivor = { price = 10, bidPrice = 5, buyback = true } } }, "survivor", offer.buyback, {})
+    local hiddenRow = W.shopRow({ id = "hidden", item = "Base.Apple", name = "Apple", enabled = false,
+        bs = lots.RANDOM_MORE, buybackRemaining = 0,
+        prices = { survivor = { price = 10, bidPrice = 5, buyback = true } } }, "survivor", offer.buyback, {})
+    check(hiddenRow.remainFull == "0" and hiddenRow.remainText == "0" and not hiddenRow.buybackCanSell,
+        "a hidden total is not unlimited or part of the copied details")
+    MinidoracatEconomy.CURRENCY_ORDER = order
+    check(not buyOnly.soldOut and buyOnly.buybackCanSell and buyOnly.remainText == "7",
+        "a buyback-only product shows sellable room even after the purchase allowance ran out")
+    local wait = W.buybackInfo(offer)
+    check(not wait.canSell and wait.shortText == T .. "Shop_BuybackRowClosedNext|02:17|4",
+        "sold out before the next release: the row names both the minute and the new lots")
+    offer.bs = lots.summary(12, 17, 3, true)
+    local nextDay = W.buybackInfo(offer)
+    check(nextDay.text == T .. "Shop_BuybackFullNextDay|00:17|3", "a full day points at the next reward day")
+    offer.bs = lots.RANDOM_MORE
+    local hidden = W.buybackInfo(offer)
+    check(not hidden.canSell and hidden.text == T .. "Shop_RandMore" and not hidden.hasTime
+        and not hidden.nextClock and not hidden.nextQty, "later random releases never show a time or quantity")
+    offer.bs = lots.RANDOM_LAST
+    local done = W.buybackInfo(offer)
+    check(not done.canSell and done.text == T .. "Shop_RandLast" and not done.hasTime,
+        "an exhausted random day doesn't promise another release")
+    offer.skuRemaining = 3
+    local open = W.buybackInfo(offer)
+    offer.bs = lots.RANDOM_MORE
+    local later = W.buybackInfo(offer)
+    check(open.canSell and open.text == T .. "Shop_RandFinalOpen" and not open.hasTime
+        and later.canSell and later.text == T .. "Shop_RandOpen" and not later.hasTime,
+        "positive room stays sellable and distinguishes the last release from earlier ones")
+    offer.accountRemaining, offer.serverRemaining = 4, 3
+    check(W.buybackInfo(offer).code == "account_cap", "account room below the bid takes priority over a release")
+    offer.accountRemaining = 5
+    check(W.buybackInfo(offer).code == "server_cap", "server room below the bid takes priority over a release")
     check(W.recordAmountText({ kind = "wanted_sold", payItem = "Base.Bandage", payQty = 3 }) == T .. "Card_ItemQty|item:Base.Bandage|3"
         and W.recordAmountText({ kind = "wanted_filled", payItem = "Base.Bandage", payQty = 2 }) == T .. "Card_ItemQty|item:Base.Bandage|2",
         "admin record: a buy order paid in items lists the items and their count, never a zero")
@@ -1196,7 +1239,7 @@ end)()
     for _, m in ipairs({ "ISUI/ISPanel", "ISUI/ISScrollBar", "ISUI/ISComboBox", "MinidoracatEconomy/ECWidgets",
         "MinidoracatEconomy/ECItemPicker", "MinidoracatEconomy/ECDetailWindow" }) do package.loaded[m] = true end
     local T = "IGUI_MinidoracatEconomy_"
-    C.UI = { T = T, fontH = { small = 16, medium = 20 }, itemName = function(t) return "name:" .. t end }
+    C.UI = { T = T, fontH = { small = 16, medium = 20 }, amountText = tostring, itemName = function(t) return "name:" .. t end }
     local universe = { byType = { ["Watch.A"] = { fullType = "Watch.A" }, ["Watch.B"] = { fullType = "Watch.B" },
         ["Watch.C"] = { fullType = "Watch.C" }, ["Base.Battery"] = { fullType = "Base.Battery" } } }
     C.ItemPicker = { universe = function() return universe end }
@@ -1205,6 +1248,95 @@ end)()
     C.AdminPanel = { canWrite = function() return admin end }
     dofile(MEDIA .. "/client/MinidoracatEconomy/ECAdminShop.lua")
     local S, Page = C.AdminShop, classes.MinidoracatEconomyAdminShopPage
+    local editor = C.AdminShopSchedule
+    do
+        local rule = "R:2:2:5:15:1080:1320:120"
+        local r = editor.randomState(rule, 360)
+        local single = { random = true, rand = r, capText = "24", slots = {} }
+        local ev = editor.evaluateSingle(single, 360)
+        check(r.start == "00:00" and r.finish == "04:00" and ev.canApply and ev.encoded == rule,
+            "random times after midnight round-trip relative to the 06:00 reset")
+        local draw = editor.todayTable(rule, "1085:11,1300:13", "20261218", 2, 1085)
+        r.gap = "241"
+        check(not editor.evaluateSingle(single, 360).canApply and draw.day == "2026-12-18" and draw.remaining == 9
+            and draw.rows[1].open and not draw.rows[2].open and draw.total == 24
+            and editor.todayTable(rule, nil, "20261218", 0, 0).missing and editor.todayTable(rule, "1085:11", "", 0, 0).missing,
+            "an invalid draft does not change the stored draw; missing data is not all-day availability")
+        r.gap = "120"
+        local group = { mode = "random", rand = r, items = { { name = "A", cap = 24 }, { name = "B", cap = 9 } } }
+        local bad = editor.evaluateBatch(group, 360)
+        group.items[2].cap = 10
+        check(not bad.canApply and bad.itemRows[2].status == "bad" and editor.evaluateBatch(group, 360).encoded == rule,
+            "one invalid daily limit blocks the whole random batch")
+        r.minQ, r.maxQ = "600000", "700000"
+        local impossible = editor.evaluateRandom(r, 360)
+        r.minQ = "400000"
+        local partial = editor.evaluateRandom(r, 360)
+        check(impossible.problem and not impossible.lo and partial.lo == 800000 and partial.hi == 1000000,
+            "the legal cap interval is intersected with the product ceiling")
+    end
+    local state = { capText = "20", usedText = "15", countText = "2", multi = true, atOffset = 719,
+        slots = editor.splitSlots(20, 2, 360, true) }
+    local early = editor.evaluateSingle(state, 360)
+    state.atOffset = 720
+    local late = editor.evaluateSingle(state, 360)
+    check(early.remaining == 0 and late.remaining == 5 and late.encoded == "0:10,720:10",
+        "trial of a new split deducts prior sales from the formerly uncapped SKU")
+    state.slots[2].time = "01:00"
+    local overnight = editor.evaluateSingle(state, 360)
+    check(overnight.rowNextDay[2] and overnight.rowCum[2] == 20 and editor.clockLabel(360, 1140) == T .. "Admin_Shop_SchedNextDay|01:00",
+        "at 06:00 reset the next-day label belongs to the clock, not the total")
+    state.slots[1].time, state.slots[2].time = "10:00", "08:00"
+    state.slots[3], state.countText = { time = "09:00", qty = "1" }, "3"
+    local reversed = editor.evaluateSingle(state, 360)
+    check(not reversed.canApply and reversed.rowTimeErr[2] and reversed.rowTimeErr[3],
+        "all times earlier than an already listed release are marked")
+
+    local modal = setmetatable({ state = state, resetMin = 360, canWrite = true, body = {},
+        syncAllEntries = function() end, layout = function() end, notifyKeyboard = function() end,
+        recalc = function(self)
+            self.ev = self.state.multi and editor.evaluateSingle(self.state, self.resetMin)
+                or editor.evaluateBatch(self.state, self.resetMin)
+        end }, classes.MinidoracatEconomyShopSchedule)
+    state.page, state.capText, state.atOffset, state.usedText = 1, "40", 540, "6"
+    state.slots[3].qty = ""
+    modal:recalc()
+    modal:onQuick({ ecCount = 3 })
+    check(modal.ev.encoded == "0:14,480:13,960:13" and modal.ev.current == 2 and modal.ev.remaining == 21
+        and modal.ev.upcoming.off == 960 and state.slots[1].time == "06:00",
+        "eight-hour shortcut starts at reset and shows the second release after nine hours")
+    modal:onQuick({ ecCount = 3 })
+    modal:onUndo()
+    check(not modal.ev.canApply and state.slots[2].time == "08:00" and state.slots[3].qty == "" and not state.undo,
+        "repeating a preset does not replace undo with itself, including incomplete edits")
+    local batch = { mode = "custom", page = 1, countText = "4", slots = editor.splitSlots(0, 4, 360, false),
+        items = { { name = "A", cap = 3 }, { name = "B", cap = 40 }, { name = "C", cap = 2 } } }
+    batch.slots[2].time = "12:13"
+    modal.state = batch
+    modal:recalc()
+    check(not modal.ev.canApply and modal.ev.fixCount == 2 and not modal.ev.canSplit,
+        "suggest the smallest cap across the entire group, not the first failing product")
+    modal.baseMoved = true
+    modal:onFixCount()
+    check(#batch.slots == 4 and not batch.undo, "a stale catalog cannot reflow the group")
+    modal.baseMoved = false
+    modal:onFixCount()
+    check(modal.ev.canApply and modal.ev.encoded == "0,720" and batch.items[2].cap == 40,
+        "group repair replaces only times, not caps")
+    modal.canWrite = false
+    modal:onUndo()
+    modal:onQuick({ ecCount = 4 })
+    check(modal.ev.encoded == "0,720", "read-only cannot undo or change the schedule")
+    modal.canWrite = true
+    modal:onUndo()
+    check(batch.slots[2].time == "12:13" and not modal.ev.canApply and modal.ev.fixCount == 2,
+        "undo restores the original non-round times and group blocker")
+    batch.capChanged = true
+    modal:recalc()
+    check(not modal.ev.canApply and not modal.ev.fixCount, "a pending cap change is not fixed by rescheduling")
+    batch.capChanged, batch.items[2].cap = false, 0
+    modal:recalc()
+    check(not modal.ev.canApply and not modal.ev.fixCount, "an unlimited item cannot be fixed by reducing batches")
 
     local types, err = S.wanted("MinidoracatWatch", { "Watch.A" })
     check(types == nil and err == "forbidden", "a player without the admin write right is refused before any window")
@@ -1250,6 +1382,19 @@ end)()
     p.saveRequestId = "s2"
     p:onReply("catalog", { ok = true, requestId = "s2", id = "battery", revision = "r3", items = catalog.items }, { action = "set" })
     check(#opened == 4 and p.queue == nil and p.draft.id == "battery", "opening a saved row ends the list")
+    p.saveError, p.scheduleReq = "rejected", { draft = p.draft }
+    p:onTimeout("admin.catalog")
+    check(p.saveError == "rejected" and p.scheduleReq == nil and p.draft.id == "battery",
+        "a timed-out schedule read preserves the product draft and its original save error")
+    local draw = MinidoracatEconomy.BuybackSchedule
+    p.draft.name, p.draft.scheduleState, p.draft.scheduleBs = "unsaved", "unloaded", draw.RANDOM_MORE
+    local fresh = { revision = "r3", items = { { id = "battery", item = "Base.Battery", bs = draw.RANDOM_LAST } } }
+    p:onReply("catalog", fresh)
+    local last = p.draft.scheduleBs
+    fresh.items[1].bs = draw.RANDOM_MORE
+    p:onReply("catalog", fresh)
+    check(last == draw.RANDOM_LAST and p.draft.scheduleBs == draw.RANDOM_MORE and p.draft.name == "unsaved",
+        "a same-revision refresh follows the last release and reset without replacing the draft")
 end)()
 
 -- ---------- the admin buy order page (ECAdminWanted) ----------

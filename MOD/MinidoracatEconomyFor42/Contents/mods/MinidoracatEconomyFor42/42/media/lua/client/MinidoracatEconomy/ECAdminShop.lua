@@ -22,7 +22,7 @@
 -- Only columns the admin really moved travel. A per-currency column travels nested, so a write
 -- that raises the survivor price leaves the cat quote exactly as it is:
 --   { action="set", id=..., revision=..., qty?, category?, name?, enabled?, dailyCap?, dailyCapScope?,
---     buybackCap?, prices = { [currency] = { price?, bidPrice?, enabled?, buyback? } } }
+--     buybackCap?, buybackSchedule?, prices = { [currency] = { price?, bidPrice?, enabled?, buyback? } } }
 -- and a batch is the same columns under `fields` with the list of ids. An explicit 0 or "off" is
 -- a value like any other; a column nobody touched is absent from the write, currency sub-tables
 -- included -- and a form that would change nothing sends no command at all.
@@ -108,11 +108,15 @@ require "MinidoracatEconomy/ECWidgets"
 require "MinidoracatEconomy/ECItemPicker"
 require "MinidoracatEconomy/ECDetailWindow"
 
+require "MinidoracatEconomy/ECAdminShopSchedule"
+
 local EC = MinidoracatEconomy
 local C = EC.Client
 local U = C.UI
 local Picker = C.ItemPicker
 local Detail = C.DetailWindow
+
+local Sched = C.AdminShopSchedule
 
 local P = {}
 C.AdminShop = P
@@ -377,6 +381,8 @@ end
 -- Every editable column of one SKU as the text the boxes hold, so "did the admin change
 -- anything" is one comparison against the same shape.
 local function draftFromSku(sku)
+    local bcap = math.floor(tonumber(sku.buybackCap) or 0)
+    local bs = sku.bs
     return {
         id = sku.id, item = sku.item,
         qty = tostring(math.floor(tonumber(sku.qty) or 1)),
@@ -385,8 +391,13 @@ local function draftFromSku(sku)
         enabled = sku.enabled ~= false,
         dailyCap = tostring(math.floor(tonumber(sku.dailyCap) or 0)),
         dailyCapScope = scopeOf(sku.dailyCapScope),
-        buybackCap = tostring(math.floor(tonumber(sku.buybackCap) or 0)),
+        buybackCap = tostring(bcap),
         quotes = quoteTable(sku),
+        scheduleBs = bs,
+        scheduleState = bs ~= nil and "unloaded" or "none",
+        schedule = "",
+        scheduleBase = "",
+        scheduleServerCap = bcap,
     }
 end
 
@@ -825,6 +836,7 @@ function Page:createChildren()
     end
     self.enabledButton = formChip(tr("Admin_On"), Page.onToggleEnabled)
     self.scopeButton = formChip(tr("Admin_Shop_ScopePlayer"), Page.onToggleScope)
+    self.schedButton = formChip(tr("Admin_Shop_SchedAllDay"), Page.onEditSchedule)
 
     -- the category dropdown: the five shop categories plus whatever the catalog already uses
     self.categoryCombo = newCombo(self, Page.onCategoryPicked)
@@ -867,6 +879,7 @@ function Page:createChildren()
     self.fieldByKey["q:" .. first .. ":bidPrice"].tip = tip("Admin_Shop_TipBid")
     self.batchTip = tip("Admin_Shop_TipBatch")
     self.fieldByKey.name.tip = tip("Admin_Shop_TipName")
+    self.schedTip = tip("Admin_Shop_SchedTip")
 
     -- every box the editor may make editable; the id is a new SKU's alone
     self.entryFields = { self.qtyEntry, self.capEntry, self.bcapEntry, self.nameEntry, self.catEntry }
@@ -877,7 +890,7 @@ function Page:createChildren()
     self.newFields = { self.idEntry }
     -- everything that lives inside the scrolling field area, so placeForm hides what scrolled out
     -- of it in one pass
-    self.formControls = { self.idEntry, self.nameEntry, self.catEntry }
+    self.formControls = { self.idEntry, self.nameEntry, self.catEntry, self.schedButton }
     for _, spec in ipairs(self.fields) do self.formControls[#self.formControls + 1] = spec.control end
     for _, b in ipairs(self.tips) do self.formControls[#self.formControls + 1] = b end
 
@@ -891,6 +904,9 @@ function Page:createChildren()
     -- screen order: Item info on the title row, then the action bar left to right (placeFooter)
     self.editorButtons = { self.detailButton, self.backButton, self.deleteButton, self.cancelButton,
         self.applyButton }
+
+    self.scheduleModal = Sched.create(self)
+    self:addChild(self.scheduleModal)
 
     self.confirm = ISPanel:new(0, 0, self.width, self.height)
     setmetatable(self.confirm, Confirm)
@@ -993,6 +1009,7 @@ function Page:isDirty()
         end
     end
     if self:sendName() ~= (base.name or "") then return true end
+    if d.scheduleState == "loaded" and (d.schedule or "") ~= (d.scheduleBase or "") then return true end
     return false
 end
 
@@ -1172,12 +1189,283 @@ function Page:syncCategoryCombo()
     end
 end
 
+function Page:resetScheduleIO()
+    self.scheduleReq = nil
+    self.scheduleWanted = nil
+    if self.scheduleModal ~= nil then self.scheduleModal:close(true) end
+end
+
+function Page:schedClock(...)
+    local detail = ...
+    local snap = detail or self.catalog or C.shop
+    local resetMin = Sched.resetMinute(snap)
+    local zoneMin = Sched.zoneMinutes(snap, self.owner and self.owner.offsetMin or 0)
+    local nowOff = Sched.nowOffset(detail, resetMin, zoneMin)
+    return resetMin, zoneMin, nowOff
+end
+
+function Page:scheduleMismatch(d, capVal)
+    if d == nil or capVal == nil then return false end
+    if d.scheduleState == "loaded" and (d.schedule or "") ~= "" then
+        if capVal <= 0 then return true end
+        if Sched.isRandomText(d.schedule) then return EC.BuybackSchedule.random(d.schedule, capVal) == nil end
+        return EC.BuybackSchedule.parse(d.schedule, capVal) == nil
+    end
+    if d.scheduleState == "unloaded"
+        and d.scheduleBs ~= nil and d.scheduleServerCap ~= capVal then
+        return true
+    end
+    return false
+end
+
+function Page:scheduleChipState()
+    local resetMin = self:schedClock()
+    if self.batch ~= nil then
+        local b = self.batch
+        if b.scheduleMode == "clear" then
+            return tr("Admin_Shop_SchedClear"), "positive", tr("Admin_Shop_SchedBatchClearNote"), "textFaint"
+        end
+        if b.scheduleMode == "random" then
+            return getText(T .. "Admin_Shop_SchedEdit", tr("Admin_Shop_RandMode")), "accent",
+                Sched.randomBrief(b.scheduleTimes, resetMin), "textFaint"
+        end
+        if b.scheduleMode == "custom" then
+            local n, brief = Sched.timesBrief(b.scheduleTimes or "", resetMin, 4)
+            local title = getText(T .. "Admin_Shop_SchedEdit", getText(T .. "Admin_Shop_SchedBatchN", tostring(n)))
+            local note = brief ~= nil and getText(T .. "Admin_Shop_SchedBatchTimesSummary", brief) or nil
+            return title, "accent", note, "textFaint"
+        end
+        if b.scheduleAny then
+            return tr("Admin_Shop_BatchMixed"), "warn", nil, nil
+        end
+        return getText(T .. "Admin_Shop_SchedEdit", tr("Admin_Shop_SchedAllDay")), "textMuted", nil, nil
+    end
+    local d = self.draft
+    if d == nil then return tr("Admin_Shop_SchedAllDay"), "textMuted", nil, nil end
+    local curCap = parseCount(trimText(entryText(self.bcapEntry)))
+    local mismatch = curCap ~= nil and self:scheduleMismatch(d, curCap) or false
+    local randomTitle = getText(T .. "Admin_Shop_SchedEdit", tr("Admin_Shop_RandMode"))
+    if d.scheduleState == "unloaded" and d.scheduleBs ~= nil and EC.BuybackSchedule.isRandom(d.scheduleBs) then
+        if mismatch then return tr("Admin_Shop_RandNeedsFix"), "warn", tr("Admin_Shop_SchedErrCapChanged"), "warn" end
+        local more = d.scheduleBs == EC.BuybackSchedule.RANDOM_MORE
+        return randomTitle, "accent", tr(more and "Admin_Shop_RandStateMore" or "Admin_Shop_RandStateLast"), "textFaint"
+    end
+    if d.scheduleState == "loaded" and Sched.isRandomText(d.schedule) then
+        if mismatch then return tr("Admin_Shop_RandNeedsFix"), "warn", tr("Admin_Shop_SchedErrCapChanged"), "warn" end
+        return randomTitle, "accent", Sched.randomBrief(d.schedule, resetMin), "textFaint"
+    end
+    if d.scheduleState == "unloaded" and d.scheduleBs ~= nil then
+        local n, nextText = Sched.bsBrief(d.scheduleBs)
+        local head = n ~= nil and getText(T .. "Admin_Shop_SchedCount", tostring(n)) or tr("Admin_Shop_SchedCustom")
+        if mismatch then
+            local warnTitle = n ~= nil and getText(T .. "Admin_Shop_SchedNeedsFix", tostring(n)) or head
+            return warnTitle, "warn", tr("Admin_Shop_SchedErrCapChanged"), "warn"
+        end
+        return getText(T .. "Admin_Shop_SchedEdit", head), "accent",
+            nextText or tr("Admin_Shop_SchedUnloadedHint"), "textFaint"
+    end
+    if d.scheduleState == "loaded" and (d.schedule or "") ~= "" then
+        local n, brief = Sched.scheduleBrief(d.schedule, resetMin, 4)
+        if mismatch then
+            return getText(T .. "Admin_Shop_SchedNeedsFix", tostring(n)), "warn",
+                tr("Admin_Shop_SchedErrCapChanged"), "warn"
+        end
+        return getText(T .. "Admin_Shop_SchedEdit", getText(T .. "Admin_Shop_SchedCount", tostring(n))),
+            "accent", brief, "textFaint"
+    end
+    return getText(T .. "Admin_Shop_SchedEdit", tr("Admin_Shop_SchedAllDay")), "textMuted", nil, nil
+end
+
+function Page:openSingleScheduleModal(d, detail)
+    local resetMin, zoneMin, nowOff = self:schedClock(detail)
+    local qty = math.max(1, parseCount(trimText(entryText(self.qtyEntry))) or 1)
+    local sendName = self:sendName()
+    local displayName = (sendName ~= "" and sendName) or itemName(d.item)
+    self.scheduleModal:openSingle({
+        itemName = displayName,
+        qtyText = getText(T .. "Shop_QtyPer", tostring(qty)),
+        capText = trimText(entryText(self.bcapEntry)),
+        schedule = d.schedule or "",
+        used = detail and detail.buybackUsed or 0,
+        -- the stored rule and the server's real table for its reward day (random rules only)
+        stored = detail and detail.buybackSchedule or nil,
+        today = detail and detail.buybackToday or nil,
+        day = detail and detail.day or nil,
+        resetMin = resetMin,
+        zoneMin = zoneMin,
+        nowOffset = nowOff,
+        canWrite = self.owner:writeAllowed(),
+        baseMoved = self.baseMoved == true,
+        onApply = function(result) self:onScheduleApply(result) end,
+        onCancel = function() self:onScheduleCancel() end,
+    })
+end
+
+function Page:openBatchScheduleModal()
+    local b = self.batch
+    if b == nil then return end
+    local resetMin, zoneMin = self:schedClock()
+    local items = {}
+    for _, id in ipairs(b.ids) do
+        local sku = self:sku(id)
+        if sku ~= nil then
+            items[#items + 1] = {
+                id = sku.id,
+                name = itemName(sku.item),
+                cap = math.floor(tonumber(sku.buybackCap) or 0),
+            }
+        end
+    end
+    local capTyped = trimText(entryText(self.bcapEntry))
+    local capChanged = capTyped ~= (b.start.buybackCap or "") and capTyped ~= ""
+        and tostring(b.base.values.buybackCap or "") ~= capTyped
+    self.scheduleModal:openBatch({
+        mode = b.scheduleMode or "keep",
+        times = b.scheduleTimes,
+        items = items,
+        capChanged = capChanged,
+        resetMin = resetMin,
+        zoneMin = zoneMin,
+        canWrite = self.owner:writeAllowed(),
+        baseMoved = self.baseMoved == true,
+        onApply = function(result) self:onScheduleApply(result) end,
+        onCancel = function() self:onScheduleCancel() end,
+    })
+end
+
+function Page:sendScheduleLoad(d)
+    if d == nil or d.isNew == true then return false end
+    local req = { skuId = d.id, revision = self.draftRevision, draft = d }
+    if self.isPending("admin.catalog") then
+        self.scheduleWanted = req
+        return true
+    end
+    local reqId, err = self.owner:requestCatalogSchedule(d.id, self.draftRevision)
+    if reqId ~= nil then
+        req.requestId = reqId
+        self.scheduleReq = req
+        self.scheduleWanted = nil
+        return true
+    end
+    if err == "busy" then
+        self.scheduleWanted = req
+        return true
+    end
+    local msg = getText(T .. "Admin_Shop_SchedLoadFail", errorText(err))
+    if self.scheduleModal ~= nil and self.scheduleModal:isOpen() then
+        self.scheduleModal:onLoadError(msg, false)
+    end
+    return false
+end
+
+function Page:flushScheduleWanted()
+    local w = self.scheduleWanted
+    if w == nil or self.isPending("admin.catalog") then return end
+    if self.batch ~= nil or self.draft == nil or self.draft ~= w.draft
+        or self.draft.isNew == true or self.draft.id ~= w.skuId
+        or self.draftRevision ~= w.revision then
+        self.scheduleWanted = nil
+        return
+    end
+    self:sendScheduleLoad(w.draft)
+end
+
+function Page:onEditSchedule()
+    if self.saveRequestId ~= nil then
+        self.owner.message = { text = tr("Admin_Shop_SavePending"), error = true }
+        return
+    end
+    if self.batch ~= nil then
+        if not self.owner:writeAllowed() then return end
+        self:openBatchScheduleModal()
+        return
+    end
+    local d = self.draft
+    if d == nil then return end
+    if d.isNew then
+        self:openSingleScheduleModal(d, nil)
+        return
+    end
+    -- Even an uncapped SKU has a daily sales count. Refresh it on every open,
+    -- independently of the schedule text the host may already have edited.
+    local resetMin, zoneMin = self:schedClock()
+    local qty = math.max(1, parseCount(trimText(entryText(self.qtyEntry))) or 1)
+    local sendName = self:sendName()
+    self.scheduleModal:openLoading({
+        itemName = (sendName ~= "" and sendName) or itemName(d.item),
+        qtyText = getText(T .. "Shop_QtyPer", tostring(qty)),
+        resetMin = resetMin,
+        zoneMin = zoneMin,
+        canWrite = self.owner:writeAllowed(),
+        baseMoved = self.baseMoved == true,
+        onCancel = function() self:onScheduleCancel() end,
+        onRetry = function() self:onEditSchedule() end,
+    })
+    self:sendScheduleLoad(d)
+end
+
+function Page:onScheduleApply(result)
+    if type(result) ~= "table" then return end
+    if result.kind == "single" then
+        local d = self.draft
+        if d == nil then return end
+        d.schedule = result.schedule or ""
+        d.scheduleState = "loaded"
+        local capText = tostring(result.cap or "0")
+        setEntryText(self.bcapEntry, capText)
+        self.bcapEntry.ecSeenText = capText
+        self:layout()
+        if C.Keyboard then pcall(C.Keyboard.focusControl, self.schedButton, true) end
+    elseif result.kind == "batch" then
+        local b = self.batch
+        if b == nil then return end
+        b.scheduleMode = result.mode or "keep"
+        b.scheduleTimes = result.times
+        self:layout()
+        if C.Keyboard then pcall(C.Keyboard.focusControl, self.schedButton, true) end
+    end
+end
+
+function Page:onScheduleCancel()
+    self.scheduleReq = nil
+    self.scheduleWanted = nil
+    self:layout()
+    if C.Keyboard then pcall(C.Keyboard.focusControl, self.schedButton, true) end
+end
+
+function Page:handleScheduleReply(sreq, args)
+    local sameDraft = self.batch == nil and self.draft ~= nil and self.draft == sreq.draft
+        and self.draft.isNew ~= true and self.draft.id == sreq.skuId
+        and self.draftRevision == sreq.revision
+    if not sameDraft then return end
+    local revOk = args.revision == sreq.revision
+    local dataOk = args.ok == true and args.scheduleId == sreq.skuId and revOk
+        and type(args.buybackSchedule) == "string" and type(args.buybackUsed) == "number"
+    local d = self.draft
+    if dataOk then
+        if d.scheduleState ~= "loaded" then
+            d.scheduleState = "loaded"
+            d.scheduleBase, d.schedule = args.buybackSchedule, args.buybackSchedule
+        end
+        if self.scheduleModal:isOpen() then self:openSingleScheduleModal(d, args) end
+    else
+        local stale = args.error == "catalog_stale" or (args.revision ~= nil and not revOk)
+        if stale then self.baseMoved = true end
+        local msg = stale and tr("Admin_Shop_SchedLoadStale")
+            or getText(T .. "Admin_Shop_SchedLoadFail", errorText(args.error))
+        if self.scheduleModal ~= nil and self.scheduleModal:isOpen() then
+            self.scheduleModal:onLoadError(msg, stale)
+        end
+    end
+end
+
 -- Open the editor on one SKU of the snapshot. draftBase is the copy every "did anything change"
 -- question is answered against, so a catalog that moves underneath is noticed (baseMoved) instead
 -- of quietly becoming the thing the admin is believed to have typed.
 function Page:startEdit(id)
     local sku = self:sku(id)
     if sku == nil then return false end
+    self:resetScheduleIO()
     local d = draftFromSku(sku)
     self.batch = nil          -- one editor at a time: the batch form is not a second draft
     self.batchSent = nil
@@ -1197,6 +1485,7 @@ end
 -- `name` (optional): the send name the draft opens with -- the dragged item's own name when
 -- another MOD renamed it (Admin:itemVerdict); the admin may still change or empty it.
 function Page:startNew(record, name)
+    self:resetScheduleIO()
     local quotes = {}
     for _, cur in ipairs(EC.CURRENCY_ORDER) do
         -- no price is typed yet, so no currency is offered yet: the admin fills in the one (or
@@ -1207,6 +1496,8 @@ function Page:startNew(record, name)
         isNew = true, id = defaultId(record.fullType, self:takenIds()), item = record.fullType,
         qty = "1", category = DEFAULT_CATEGORY, enabled = true, dailyCapScope = "player",
         dailyCap = "0", buybackCap = "0", quotes = quotes, name = name or "",
+        scheduleBs = nil, scheduleState = "none", schedule = "", scheduleBase = "",
+        scheduleServerCap = 0,
     }
     self.batch = nil
     self.batchSent = nil
@@ -1238,6 +1529,7 @@ end
 -- a successful save and the permission collapse reach this. The batch *set* is not a draft: it
 -- survives, so a refused write can be tried again on the same rows.
 function Page:dropDraft()
+    self:resetScheduleIO()
     self.draft = nil
     self.draftBase = nil
     self.draftRevision = nil
@@ -1478,6 +1770,12 @@ end
 -- (the answer decides what the draft becomes), a dirty draft asks. A forced permission loss does
 -- NOT come here -- that goes through clear(). However the form is left, its refusal goes with it.
 function Page:requestLeave(callback)
+    -- The modal owns unsaved inputs until its own Apply or Cancel. Window close
+    -- and navigation must not bypass that decision by inspecting only the parent.
+    if self.scheduleModal and self.scheduleModal:isOpen() then
+        self.owner.message = { text = tr("Admin_Shop_SchedLeave"), error = true }
+        return
+    end
     local function leave()
         self:dropRefusal()
         callback()
@@ -1857,7 +2155,7 @@ end
 function Page:batchBase(ids)
     -- `quoted[cur]`: does any picked row quote that currency at all? A currency none of them
     -- quotes shows "not offered", the way the single editor does, not the switches' defaults.
-    local base = { count = 0, missing = 0, values = {}, quoted = {} }
+    local base = { count = 0, missing = 0, values = {}, quoted = {}, scheduleAny = false }
     for _, id in ipairs(ids) do
         local sku = self:sku(id)
         if sku == nil then
@@ -1865,6 +2163,7 @@ function Page:batchBase(ids)
         else
             local row = draftFromSku(sku)
             base.count = base.count + 1
+            if sku.bs ~= nil then base.scheduleAny = true end
             for _, cur in ipairs(EC.CURRENCY_ORDER) do
                 if skuQuote(sku, cur) ~= nil then base.quoted[cur] = true end
             end
@@ -1887,6 +2186,7 @@ end
 -- which is all the "this would change nothing" test needs) and says so on screen -- it may never
 -- turn a column nobody touched into a write.
 function Page:startBatch(ids)
+    self:resetScheduleIO()
     -- the filters are frozen with the set: a search still being typed into, or the category
     -- dropdown, must not go on hiding rows this write is about to change. The dropdown's popup is
     -- dropped here too -- it floats over the whole UI, and the box behind it is about to go grey.
@@ -1901,7 +2201,10 @@ function Page:startBatch(ids)
     self.selectedId = nil     -- no single row is being edited: the set is what is on screen
     local start = {}
     for _, spec in ipairs(self.fields) do start[spec.key] = base.values[spec.key] end
-    self.batch = { ids = ids, base = base, start = start, value = {} }
+    self.batch = {
+        ids = ids, base = base, start = start, value = {},
+        scheduleMode = "keep", scheduleTimes = nil, scheduleAny = base.scheduleAny == true,
+    }
     self.batchRevision = self.catalog and self.catalog.revision or nil
     self.baseMoved = false
     self.saveError = nil
@@ -2036,6 +2339,39 @@ function Page:batchChanges()
         end
     end
     fields.prices = prices
+    if b.scheduleMode == "clear" then
+        touched = touched + 1
+        if b.base.scheduleAny == true or b.scheduleAny == true then
+            fields.buybackTimes = ""
+            lines[#lines + 1] = tr("Admin_Shop_Sched") .. ": " .. tr("Admin_Shop_SchedAllDay")
+        end
+    elseif b.scheduleMode == "random" then
+        touched = touched + 1
+        local times = b.scheduleTimes
+        if Sched.isRandomText(times) then
+            fields.buybackTimes = times
+            lines[#lines + 1] = tr("Admin_Shop_Sched") .. ": " .. tr("Admin_Shop_RandMode")
+                .. " (" .. (Sched.randomBrief(times, self:schedClock()) or "") .. ")"
+        else
+            blank = blank or { spec = { key = "buybackTimes", label = "Admin_Shop_Sched" },
+                hint = tr("Admin_Shop_BatchNoValue") }
+        end
+    elseif b.scheduleMode == "custom" then
+        touched = touched + 1
+        local times = b.scheduleTimes
+        if type(times) == "string" and times ~= "" then
+            fields.buybackTimes = times
+            local resetMin = self:schedClock()
+            local n, brief = Sched.timesBrief(times, resetMin, 3)
+            local shown = brief ~= nil
+                and (getText(T .. "Admin_Shop_SchedBatchN", tostring(n)) .. " (" .. brief .. ")")
+                or tr("Admin_Shop_SchedCustom")
+            lines[#lines + 1] = tr("Admin_Shop_Sched") .. ": " .. shown
+        else
+            blank = blank or { spec = { key = "buybackTimes", label = "Admin_Shop_Sched" },
+                hint = tr("Admin_Shop_BatchNoValue") }
+        end
+    end
     return fields, lines, blank, touched
 end
 
@@ -2119,6 +2455,9 @@ function Page:onApply()
     if #name > NAME_MAX or string.find(name, "%c") then
         return self:reject(tr("Admin_Shop_Name"), getText(T .. "Admin_Shop_NameHint", tostring(NAME_MAX)))
     end
+    if self:scheduleMismatch(d, value.buybackCap) then
+        return self:reject(tr("Admin_Shop_Sched"), tr("Admin_Shop_SchedErrCapChanged"))
+    end
 
     local args = { action = d.isNew and "add" or "set", id = d.id, revision = self.draftRevision }
     local function quoteLeaves(cur)
@@ -2149,6 +2488,9 @@ function Page:onApply()
         end
         args.prices = prices
         if name ~= "" then args.name = name end
+        if type(d.schedule) == "string" and d.schedule ~= "" then
+            args.buybackSchedule = d.schedule
+        end
     else
         -- only the leaves that really moved. A currency the admin never touched is absent from
         -- the write, sub-table and all; a quote being created carries all four of its leaves at
@@ -2174,6 +2516,10 @@ function Page:onApply()
         end
         -- an emptied box travels as "", which clears the row's name
         if name ~= (base.name or "") then args.name = name; moved = moved + 1 end
+        if d.scheduleState == "loaded" and (d.schedule or "") ~= (d.scheduleBase or "") then
+            args.buybackSchedule = d.schedule or ""
+            moved = moved + 1
+        end
         local prices = nil
         for _, cur in ipairs(EC.CURRENCY_ORDER) do
             if value["q:" .. cur .. ":price"] ~= nil then
@@ -2212,6 +2558,66 @@ function Page:onApply()
     self:layout()
 end
 
+function Page:validateBatchSchedule(fields, rows)
+    local times = fields.buybackTimes
+    if Sched.isRandomText(times) then
+        -- one rule, each row against its own cap; any row out of range refuses the whole group
+        if fields.buybackCap ~= nil then
+            self:reject(tr("Admin_Shop_Sched"), tr("Admin_Shop_RandBatchCapConflict"))
+            return false
+        end
+        local rule = EC.BuybackSchedule.random(times)
+        if rule == nil then
+            self:reject(tr("Admin_Shop_Sched"), tr("Admin_Shop_RandErrRange"))
+            return false
+        end
+        local lo, hi = rule.minCap, rule.maxCap
+        for _, sku in ipairs(rows) do
+            local cap = math.floor(tonumber(sku.buybackCap) or 0)
+            local name = itemName(sku.item)
+            if cap <= 0 then
+                self:reject(tr("Admin_Shop_Sched"), getText(T .. "Admin_Shop_RandBatchZero", name))
+                return false
+            end
+            if cap < lo or cap > hi then
+                self:reject(tr("Admin_Shop_Sched"), getText(T .. "Admin_Shop_RandBatchCap", name,
+                    amountText(cap), amountText(lo), amountText(hi)))
+                return false
+            end
+        end
+    elseif type(times) == "string" and times ~= "" then
+        if fields.buybackCap ~= nil then
+            self:reject(tr("Admin_Shop_Sched"), tr("Admin_Shop_SchedBatchCapConflict"))
+            return false
+        end
+        local n = 1
+        for _ in string.gmatch(times, ",") do n = n + 1 end
+        for _, sku in ipairs(rows) do
+            local cap = math.floor(tonumber(sku.buybackCap) or 0)
+            local name = itemName(sku.item)
+            if cap <= 0 then
+                self:reject(tr("Admin_Shop_Sched"), getText(T .. "Admin_Shop_SchedBatchZero", name))
+                return false
+            end
+            if cap < n then
+                self:reject(tr("Admin_Shop_Sched"),
+                    getText(T .. "Admin_Shop_SchedBatchShort", name, amountText(cap), tostring(n)))
+                return false
+            end
+        end
+    elseif fields.buybackCap ~= nil and times == nil then
+        for _, sku in ipairs(rows) do
+            if sku.bs ~= nil
+                and math.floor(tonumber(sku.buybackCap) or 0) ~= fields.buybackCap then
+                self:reject(tr("Admin_Shop_Sched"),
+                    getText(T .. "Admin_Shop_SchedBatchCapNeedClear", itemName(sku.item)))
+                return false
+            end
+        end
+    end
+    return true
+end
+
 -- One batch, one command: the ids, the marked columns and the one revision the form opened on.
 -- Everything that could make the write partial is refused *here*, before it leaves: a row that is
 -- no longer in the catalog, a marked column with no value, a bid that is not under the price the
@@ -2247,6 +2653,7 @@ function Page:applyBatch()
         self.owner.message = { text = tr("Admin_Shop_BatchNoChange"), error = true }
         return
     end
+    if not self:validateBatchSchedule(fields, rows) then return end
     local prices = fields.prices
     for _, sku in ipairs(rows) do
         local name = itemName(sku.item)
@@ -2294,6 +2701,7 @@ end
 -- control the admin typed into; a path the form has no control for is shown as the server wrote
 -- it, the JSON name a host finds in the file (it only ever appears inside Admin_Shop_ErrorAt).
 function Page:errorFieldLabel(field)
+    if field == "buybackSchedule" or field == "buybackTimes" then return tr("Admin_Shop_Sched") end
     local cur, leaf = string.match(tostring(field), "^prices%.([^%.]+)%.(.+)$")
     local spec = cur ~= nil and self.fieldByKey["q:" .. cur .. ":" .. leaf] or self.fieldByKey[tostring(field)]
     if spec ~= nil then return self:specLabel(spec) end
@@ -2311,6 +2719,9 @@ function Page:onReply(kind, args, req)
         return
     end
     if kind ~= "catalog" then return end
+    local sreq = self.scheduleReq
+    local isSched = sreq ~= nil and args.requestId ~= nil and args.requestId == sreq.requestId
+    if isSched then self.scheduleReq = nil end
     local mine = self.saveRequestId ~= nil and args.requestId ~= nil and args.requestId == self.saveRequestId
     if mine then
         self.saveRequestId = nil
@@ -2405,9 +2816,18 @@ function Page:onReply(kind, args, req)
             if self.batchRevision ~= args.revision then self.baseMoved = true end
         elseif self.draft ~= nil and self.draftRevision ~= args.revision then
             self.baseMoved = true
+        elseif self.draft ~= nil and self.draft.scheduleState == "unloaded" then
+            -- Opening a batch or rolling the day changes the summary, not the revision.
+            local live = self:sku(self.draft.id)
+            if live then self.draft.scheduleBs = live.bs end
         end
         self:takeIncoming()
     end
+    if isSched then self:handleScheduleReply(sreq, args) end
+    if self.baseMoved and self.scheduleModal ~= nil and self.scheduleModal:isOpen() then
+        self.scheduleModal:setBaseMoved(true)
+    end
+    self:flushScheduleWanted()
     self:layout()
 end
 
@@ -2416,8 +2836,21 @@ end
 -- them or not -- Apply is what asks again.
 function Page:onTimeout(command)
     if command == "admin.catalog" then
-        self.saveRequestId = nil
-        self.saveError = nil
+        if self.saveRequestId ~= nil then
+            self.saveRequestId = nil
+            self.saveError = nil
+        end
+        local sreq = self.scheduleReq
+        if sreq ~= nil then
+            self.scheduleReq = nil
+            if self.draft ~= nil and self.draft == sreq.draft then
+                local msg = getText(T .. "Admin_Shop_SchedTimeout", tr("Admin_Shop_SchedRetry"))
+                if self.scheduleModal ~= nil and self.scheduleModal:isOpen() then
+                    self.scheduleModal:onLoadError(msg, false)
+                end
+            end
+        end
+        self:flushScheduleWanted()
         self:layout()
     elseif command == "admin.option" then
         self:layout()
@@ -2472,6 +2905,10 @@ function Page:rebuildRows()
                 local prices, priceW = rowPrices(sku, rightX, math.floor(room / 3), coin)
                 local nameW = math.max(40, room - priceW - PAD)
                 if alt then nameW = math.floor(nameW * 0.55) end
+                local schedCount = EC.BuybackSchedule.next(sku.bs)
+                local schedText = schedCount ~= nil
+                    and getText(T .. "Admin_Shop_SchedCount", tostring(schedCount))
+                    or (sku.bs ~= nil and EC.BuybackSchedule.isRandom(sku.bs) and tr("Admin_Shop_RandMode")) or nil
                 local item = {
                     id = sku.id, sku = sku, listed = listed,
                     icon = itemTexture(sku.item), iconSize = size,
@@ -2485,7 +2922,8 @@ function Page:rebuildRows()
                     metaText = fitText(tostring(sku.id) .. "  /  " .. categoryText(sku.category) .. "  /  "
                         .. getText(T .. "Shop_QtyPer", tostring(math.floor(tonumber(sku.qty) or 1)))
                         .. (scopeOf(sku.dailyCapScope) ~= "player"
-                            and ("  /  " .. scopeText(sku.dailyCapScope)) or ""),
+                            and ("  /  " .. scopeText(sku.dailyCapScope)) or "")
+                        .. (schedText ~= nil and ("  /  " .. schedText) or ""),
                         math.max(20, rightX - nameX - textWidth(stateText) - PAD * 2
                             - (buybackText and textWidth(buybackText) + PAD or 0))),
                 }
@@ -2612,6 +3050,11 @@ function Page:buildDetailText()
         lines[#lines + 1] = left
         rows[#rows + 1] = { label = tr("PCard_Shop_Remaining"), value = left }
     end
+    local schedTitle, schedTok, schedNote = self:scheduleChipState()
+    local schedLine = schedNote ~= nil and (schedTitle .. "  /  " .. schedNote) or schedTitle
+    lines[#lines + 1] = tr("Admin_Shop_Sched") .. ": " .. schedLine
+    rows[#rows + 1] = { label = tr("Admin_Shop_Sched"), value = schedTitle, note = schedNote,
+        token = schedTok == "warn" and "warn" or nil }
     local skuRoom = sku and tonumber(sku.buybackRemaining) or nil
     if skuRoom ~= nil then
         local room = getText(T .. "Admin_Shop_BuybackRoomSku", tostring(math.floor(skuRoom)))
@@ -2734,6 +3177,14 @@ function Page:updateEnabled()
         end
     end
     local write = self.owner:writeAllowed()
+    local schedule = self.scheduleModal
+    if schedule and schedule:isOpen() and schedule.canWrite and not write then
+        schedule.canWrite = false
+        schedule:unfocusInputs()
+        schedule:applyVisualStates()
+        schedule:placeBody(true)
+        schedule:notifyKeyboard()
+    end
     local modal = self.owner.dialog ~= nil or self:isModal()
     local saving = self.saveRequestId ~= nil
     local browse = read and not modal
@@ -2780,6 +3231,11 @@ function Page:updateEnabled()
     end
     self.applyButton:setEnable(edit and self:isDirty())
     self.cancelButton:setEnable(edit)
+    if self.schedButton ~= nil then
+        local schedRead = read and not modal and not saving and self.batch == nil
+            and self.draft ~= nil and (self.draft.scheduleBs ~= nil or self.draft.scheduleState == "loaded")
+        self.schedButton:setEnable(self.scheduleModal ~= nil and (edit or schedRead))
+    end
     self.detailButton:setEnable(target and self.detailText ~= nil)
     self.backButton:setEnable(target)
     -- a write like any other (the right, no open overlay, no catalog write in flight, no save of
@@ -2795,7 +3251,7 @@ local FORM_STATES = { "Admin_Shop_Listed", "Shop_Disabled", "Admin_Shop_StateOn"
     "Admin_Shop_StateOff", "Admin_Shop_StatePaused", "Admin_Shop_ScopePlayer",
     "Admin_Shop_ScopeGlobal", "Admin_Shop_ScopeLifetime", "Admin_Shop_BatchMixed",
     "Admin_Shop_QuoteNone", "Admin_Shop_QuoteSellOn", "Admin_Shop_QuoteSellOff", "Admin_Shop_QuoteBuyOn",
-    "Admin_Shop_QuoteBuyOff" }
+    "Admin_Shop_QuoteBuyOff", "Admin_Shop_SchedAllDay", "Admin_Shop_SchedClear", "Admin_Shop_SchedCustom" }
 
 -- The states a direction chip inside the quote table may say. One shared width for both
 -- direction columns, so every currency's row breaks at the same boundary.
@@ -2810,7 +3266,8 @@ local QUOTE_STATES = { "Admin_Shop_QuoteSellOn", "Admin_Shop_QuoteSellOff", "Adm
 function Page:formMetrics(quoteLabels)
     local nameSpec = self.fieldByKey.name
     local labelW = math.max(textWidth(tr("Admin_Shop_Id")), textWidth(tr("Admin_Shop_CatName")),
-        textWidth(tr(nameSpec.label)) + (nameSpec.tip and self:tipSize() + 4 or 0))
+        textWidth(tr(nameSpec.label)) + (nameSpec.tip and self:tipSize() + 4 or 0),
+        textWidth(tr("Admin_Shop_Sched")) + (self.schedTip and self:tipSize() + 4 or 0))
     for _, spec in ipairs(self.fields) do
         if quoteLabels or spec.currency == nil then
             -- a field with a "?" beside its label needs the marker's room in the label column too
@@ -3295,6 +3752,7 @@ function Page:appendRuleText(lines)
         lines[#lines + 1] = tr("Admin_Shop_QtyNote")
         lines[#lines + 1] = tr("Admin_Shop_QuoteHint")
         lines[#lines + 1] = tr("Admin_Shop_BcapNote")
+        lines[#lines + 1] = tr("Admin_Shop_SchedBatchRule")
         lines[#lines + 1] = tr("Admin_Shop_EnabledNote")
         return
     end
@@ -3308,6 +3766,7 @@ function Page:appendRuleText(lines)
     lines[#lines + 1] = getText(T .. "Admin_Shop_CatNote", itemDisplayCategory(d.item))
     lines[#lines + 1] = getText(T .. "Admin_Shop_CapScopeHint", scopeText(d.dailyCapScope))
     lines[#lines + 1] = tr("Admin_Shop_BcapNote")
+    lines[#lines + 1] = tr("Admin_Shop_SchedTip")
     lines[#lines + 1] = tr("Admin_Shop_QuoteHint")
     -- taking a row off the shelf stops the sale only (ECShop): said once, here, in full
     lines[#lines + 1] = tr("Admin_Shop_EnabledNote")
@@ -3361,7 +3820,12 @@ function Page:formGroups()
     groups[#groups + 1] = { head = tr("Admin_Shop_GroupItem"), rows = itemRows, paired = true }
 
     local limitRows = { self:fieldRow("enabled"), self:fieldRow("dailyCap"),
-        self:fieldRow("dailyCapScope"), self:fieldRow("buybackCap") }
+        self:fieldRow("dailyCapScope"), self:fieldRow("buybackCap"),
+        { label = tr("Admin_Shop_Sched"), control = self.schedButton, chip = true, tip = self.schedTip } }
+    local _, _, schedNote, schedNoteTok = self:scheduleChipState()
+    if schedNote ~= nil then
+        limitRows[#limitRows + 1] = { note = schedNote, token = schedNoteTok }
+    end
     limitRows[#limitRows + 1] = { note = capText(cap, qty) .. "  /  " .. scopeDailyText(d.dailyCapScope),
         token = "text" }
     local sku = not d.isNew and self:sku(d.id) or nil
@@ -3405,14 +3869,20 @@ function Page:batchGroups()
     if self:customPicked() then
         itemRows[#itemRows + 1] = { label = tr("Admin_Shop_CatName"), control = self.catEntry, under = true }
     end
+    local batchLimitRows = {
+        self:fieldRow("enabled"), self:fieldRow("dailyCap"), self:fieldRow("dailyCapScope"),
+        self:fieldRow("buybackCap"),
+        { label = tr("Admin_Shop_Sched"), control = self.schedButton, chip = true, tip = self.schedTip },
+    }
+    local _, _, bSchedNote, bSchedTok = self:scheduleChipState()
+    if bSchedNote ~= nil then
+        batchLimitRows[#batchLimitRows + 1] = { note = bSchedNote, token = bSchedTok }
+    end
+    batchLimitRows[#batchLimitRows + 1] = { note = self:resetNote(), token = "text" }
     local groups = {
         { head = tr("Admin_Shop_BatchSummaryHead"), rows = head, tip = self.batchTip },
         { head = tr("Admin_Shop_GroupItem"), paired = true, rows = itemRows },
-        { head = tr("Admin_Shop_GroupLimits"), paired = true, rows = {
-            self:fieldRow("enabled"), self:fieldRow("dailyCap"), self:fieldRow("dailyCapScope"),
-            self:fieldRow("buybackCap"),
-            { note = self:resetNote(), token = "text" },
-        } },
+        { head = tr("Admin_Shop_GroupLimits"), paired = true, rows = batchLimitRows },
     }
     for _, group in ipairs(self:quoteGroups()) do groups[#groups + 1] = group end
     groups[#groups + 1] = self:statusGroup()
@@ -3534,12 +4004,17 @@ function Page:refreshEditorChips()
             spec.control.stateToken = token
         end
     end
+    if self.schedButton ~= nil then
+        local stitle, stoken = self:scheduleChipState()
+        U.setButtonTitle(self.schedButton, stitle)
+        self.schedButton.stateToken = stoken
+    end
     return paused
 end
 
 -- The header's facts as read-only pills on a row of their own that wraps instead of cutting a
 -- number: the catalog file's count against the host's limit and when it was read (or the file's
--- error, which wins: the server is still running with the previous catalog), the buyback master
+-- error: no catalog on initial failure, previous catalog on reload failure), the buyback master
 -- switch (the chip that flips it is on the action row, placeActions), and the daily reset with
 -- its countdown. Run by layout, and again from the paint pass when the minute, the catalog
 -- request's pending state or the host's limit moves; the rows it took are what the action row
@@ -3554,7 +4029,8 @@ function Page:placeHeader()
     local pending = self.isPending("admin.catalog") and true or false
     local pills = {}
     if fileError then
-        pills[1] = { value = getText(T .. "Admin_Shop_FileError", fileError), token = "errorText" }
+        local key = file.loadedAt == 0 and "Admin_Shop_Unavailable" or "Admin_Shop_FileError"
+        pills[1] = { value = getText(T .. key, fileError), token = "errorText" }
     elseif file then
         -- at or past the host's limit no item can be added: the figure says so in the warn colour
         local count, limit = tonumber(file.count) or 0, tonumber(self:maxItems())
@@ -3761,6 +4237,10 @@ function Page:layout()
     self.picker:resize(w, h)
     self.confirm:setX(0); self.confirm:setY(0)
     self.confirm:resize(w, h)
+    if self.scheduleModal ~= nil then
+        self.scheduleModal:setX(0); self.scheduleModal:setY(0)
+        self.scheduleModal:resize(w, h)
+    end
 
     -- the gate reads the label column the plain rows need; the currencies' own labels are the
     -- quote table's column titles, which placeForm measures for itself
@@ -3913,6 +4393,8 @@ function Page:setVisible(visible)
     if not visible then
         self.picker:close()
         self.confirm:close()
+        -- An unpinned window can collapse while loading or editing. Keep the draft and its read.
+        if self.scheduleModal ~= nil then self.scheduleModal:unfocusInputs() end
         closeCombo(self.catCombo)
         closeCombo(self.categoryCombo)
         self:unfocusAll()
@@ -4019,6 +4501,7 @@ function Page:render() end
 
 function Page:isModal()
     return self.picker:isOpen() or self.confirm:getIsVisible()
+        or (self.scheduleModal ~= nil and self.scheduleModal:isOpen())
 end
 
 -- Escape belongs to whatever this page put over itself, and to nothing else: the root only eats
@@ -4035,11 +4518,17 @@ function Page:onEscape()
         self:layout()
         return true
     end
+    if self.scheduleModal ~= nil and self.scheduleModal:onEscape() then
+        return true
+    end
     return false
 end
 
 function Page:keyboardTargets()
     if self.picker:isOpen() then return self.picker:keyboardTargets() end
+    if self.scheduleModal ~= nil and self.scheduleModal:isOpen() then
+        return self.scheduleModal:keyboardTargets()
+    end
     local out = {}
     local function add(kind, label, control)
         out[#out + 1] = { kind = kind, label = label, control = control }
@@ -4111,6 +4600,10 @@ function Page:keyboardTargets()
                 tip(name.tip)
                 field("entry", tr(name.label), name.control)
             end
+            if spec.key == "buybackCap" and self.schedButton ~= nil then
+                tip(self.schedTip)
+                field("button", tr("Admin_Shop_Sched"), self.schedButton)
+            end
         end
         group(tr("Admin_Shop_Editor"), { self.backButton, self.deleteButton, self.cancelButton, self.applyButton })
     end
@@ -4127,6 +4620,11 @@ end
 -- search debounce, and the editor's boxes -- an IME commit writes the box without firing
 -- onTextChangeFunction, so the open draft's editable fields are polled for it.
 function Page:tick(now)
+    self:flushScheduleWanted()
+    if self.scheduleModal ~= nil and self.scheduleModal:isOpen() then
+        self.scheduleModal:tick()
+        return
+    end
     if entryText(self.searchEntry) ~= self.searchSeen then self:onSearch() end
     if self.draft ~= nil or self.batch ~= nil then
         local changed = false
@@ -4153,6 +4651,7 @@ function Page:clear()
     self.list:setSelectedIndex(nil)
     self.picker:close()
     self.confirm:close()
+    self:resetScheduleIO()
     closeCombo(self.catCombo)
     closeCombo(self.categoryCombo)
     Detail.close(self)
