@@ -192,7 +192,7 @@ option MinidoracatEconomy.ReadOnlyRoles
     translation = MinidoracatEconomy_ReadOnlyRoles,
 }
 
-/* Self-adjustment is opt-in and still requires ordinary economy write access.
+/* Write access allows audited self-credits. Self-debits also need a role on this list.
    Empty string is a valid custom string default (CustomStringSandboxOption.java:13-19). */
 option MinidoracatEconomy.AdminSelfAdjustRoles
 {

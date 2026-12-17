@@ -732,8 +732,7 @@ function Page:summary()
     return type(snap.summary) == "table" and snap.summary or nil
 end
 
--- The controller already matched the request id and, except for a bare denial, the scope.
--- Route by the original request, never by the reply.
+-- After the id and scope checks, route even a bare denial or size error by the original request.
 function Page:onReply(args, req)
     local job = self.job
     local sent = job ~= nil and job.sent or nil
@@ -757,7 +756,8 @@ function Page:onReply(args, req)
         -- unreadable server never reads as "nothing is waiting". And it is not asked for again on
         -- its own: a server that refused once is reported once, not hammered. The recheck action,
         -- the page chips and the refresh chip are the way back.
-        self.owner.message = { text = U.adminErrorText(args.error), error = true }
+        self.owner.message = { text = action == "recheck" and args.error == "reply_too_large"
+            and tr("Admin_Rec_Unknown") or U.adminErrorText(args.error), error = true }
         self.readError = args.error
         self:updateEnabled()
         return
@@ -777,6 +777,11 @@ function Page:onResolveReply(args, req)
     local dialog = self.owner.dialog
     if dialog and dialog.mode == "recovery" and dialog.recovery
         and req and dialog.recovery.key == req.key then self.owner:closeDialog() end
+    if args.error == "reply_too_large" then
+        self.owner.message = { text = tr("Admin_Rec_Unknown"), error = true }
+        self:updateEnabled()
+        return
+    end
     if self.scope == "user" and self.username == req.username and type(args.records) == "table" then
         self:adopt(args)
     else
@@ -1151,10 +1156,7 @@ function Page:startBatch(decision, note, items, excludedCount)
     return true
 end
 
--- "Re-check everything": the accounts the overview reply listed, each one given the very same
--- recheck a single account gets. Offline accounts are named as skipped instead of being sent a
--- command that cannot be proven against an inventory that is not loaded. No scanner, no job, no
--- ledger, and nothing here re-issues anything.
+-- Recheck every online account. Offline names outside the card limit count as skipped too.
 function Page:onRecheckAll()
     if not self:guardWrite() then return end
     local snap = self.snapshot
@@ -1175,8 +1177,13 @@ function Page:onRecheckAll()
         return
     end
     self.batchReport = nil
-    self.job = { kind = "sweep", items = items, i = 1, total = #items,
-        counts = {}, lines = {}, cardLines = {}, sent = nil }
+    local omitted = snap.accountsOmitted or 0
+    self.job = { kind = "sweep", items = items, i = 1, total = #items + omitted,
+        counts = { offline = omitted }, lines = {}, cardLines = {}, sent = nil }
+    if omitted > 0 then
+        local note = getText(T .. "Admin_Rec_OfflineOmitted", tostring(omitted))
+        self.job.lines[1], self.job.cardLines[1] = note, { text = note }
+    end
     self.owner.message = nil
     self:layout()
 end
@@ -1244,6 +1251,8 @@ function Page:pumpJob()
 end
 
 function Page:onJobReply(args, req, job)
+    -- An oversized response may follow a committed write. Stop with this item unknown.
+    if args.error == "reply_too_large" then return self:stopJob("unknown", false) end
     local item = job.items[job.sent.index]
     job.sent = nil
     local stop = false
@@ -1316,8 +1325,8 @@ function Page:finishJob(reason, silent)
         self.batchCard.text = head
         self.owner.message = { text = head, error = (job.counts.unknown or 0) > 0
             or (job.counts.partial or 0) > 0 or (job.counts.refused or 0) > 0 or reason == "forbidden" }
-        -- the queue is over, so the view it was working on is asked for again once
-        self.sentScope = nil
+        -- Do not let another oversized read replace the unknown outcome warning.
+        if reason ~= "unknown" then self.sentScope = nil end
     end
     self:layout()
 end
@@ -1351,6 +1360,8 @@ function Page:accountLines()
         lines[#lines + 1] = getText(T .. "Admin_Rec_AccountLine", name, tostring(account.held or 0),
             account.open ~= nil and tostring(account.open) or tr("Admin_Rec_QuantityUnknown"))
     end
+    local omitted = self.snapshot and self.snapshot.accountsOmitted or 0
+    if omitted > 0 then lines[#lines + 1] = getText(T .. "Admin_Rec_OfflineOmitted", tostring(omitted)) end
     return lines
 end
 
@@ -2018,7 +2029,7 @@ function Page:refreshStatus()
     local job = self.job
     if job ~= nil then
         local key = job.kind == "batch" and "Admin_Rec_BatchProgress" or "Admin_Rec_SweepProgress"
-        lines[#lines + 1] = getText(T .. key, tostring(math.min(job.i - 1, job.total)), tostring(job.total))
+        lines[#lines + 1] = getText(T .. key, tostring(math.min(job.total - #job.items + job.i - 1, job.total)), tostring(job.total))
     end
     if self.pickedCount > 0 then
         local _, accounts = self:pickedFor(nil)

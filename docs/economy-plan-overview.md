@@ -257,6 +257,8 @@ A 引擎原型驗證 → B 錢包＋獎勵＋事件匯出 → C 系統商店 →
 
 ### 8.1 管理面板
 
+> **現行權限（42.23.0-0.36.0）**：有經濟寫入權即可填原因為自己加款，每筆留存稽核。下文舊規格的 `AdminSelfAdjustRoles` 額外授權只適用於自行扣款。不能凍結或解凍自己的帳戶。
+
 完整規格在主規格 §19。以下三張是 gpt-image-2 依 `design-proposals/images/PROMPTS.md` 第三批 prompt 生成的討論用 mockup（`ui-screenshot-system` 範本，沿用經濟中心的視窗語言）。
 
 ![管理面板：玩家查詢與帳戶摘要](design-proposals/images/14b-admin-player.png)

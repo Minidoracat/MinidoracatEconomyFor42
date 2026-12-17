@@ -50,8 +50,7 @@ ModData = {
     get = function(key) return modDataStore[key] end,
 }
 
--- AdminSelfAdjustRoles 預設空字串＝沒有人可以自己調自己的帳（sandbox 檔與程式碼預設同值，
--- 檔案端若解析不到這個鍵，EC.sandboxDefault 會落回同樣的空字串，仍然是「不授權」）
+-- AdminSelfAdjustRoles 預設空字串＝只有寫入權可以自行加款；自行扣款另須授權。
 SandboxVars = { MinidoracatEconomy = { RemoteReadOnly = true, AdminRoles = "admin;gm",
     ReadOnlyRoles = "moderator", AdminSelfAdjustRoles = "" } }
 
@@ -1296,6 +1295,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 11   -- +11: scheduled buyback acros
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 13   -- +13: daily random buyback (BS-38..50): validation edges, per-lot properties over many days, restart/reload/rollback stability, edits with sales, buckets, first-lot pushes, batch atomicity, privacy, seed file
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: daily draw outages, repayment and one-batch views (BS-51..53)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 20   -- +20: shop snapshot, release, stock and candidate ordering (SO-1..20)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 10   -- +10: write refusals, audited self-credit, merged debit and bounded overview
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -2107,13 +2107,31 @@ fire("OnClientCommand", EC.COMMAND_MODULE, "admin.lookup", mod, { username = "jo
 local lk = lastSent("admin.lookup").args
 check(lk.ok == true and lk.found == true and lk.online == true and lk.balances.survivor.available == 100 and #lk.receipts == 1 and lk.adminToday.cap == 10000 and lk.maxPerTx == 5000, "moderator can look up an account (balances, receipts, limits)")
 fire("OnClientCommand", EC.COMMAND_MODULE, "admin.adjust", mod, { username = "joe", currency = "survivor", delta = 10, reason = "moderators cannot write", requestId = "m1" })
-check(lastSent("admin.adjust").args.error == "forbidden", "moderator is read-only")
+do
+    local function bare(res, id)
+        for k in pairs(res) do if k ~= "ok" and k ~= "error" and k ~= "requestId" then return false end end
+        return res.ok == false and res.error == "forbidden" and res.requestId == id
+    end
+    check(bare(lastSent("admin.adjust").args, "m1") and L.getBalance("joe", "survivor").available == 100,
+        "a read-only adjustment discloses only its refusal and request id")
+    for _, on in ipairs({ true, false }) do
+        nowMs = nowMs + 600
+        fire("OnClientCommand", EC.COMMAND_MODULE, "admin.freeze", mod,
+            { username = "joe", requestId = "m2-" .. tostring(on), frozen = on, reason = "read-only" })
+        check(bare(lastSent("admin.freeze").args, "m2-" .. tostring(on)) and not L.isFrozen("joe"),
+            "freeze and unfreeze refusals name only the open request")
+    end
+    fire("OnClientCommand", EC.COMMAND_MODULE, "admin.freeze", boss,
+        { username = "joe", requestId = {}, frozen = true, reason = "bad id" })
+    check(lastSent("admin.freeze").args.error == "invalid_request_id" and not L.isFrozen("joe"),
+        "an invalid correlation id cannot accompany a freeze")
+end
 
 -- 調帳規則：原因長度、自己、系統帳戶、單筆上限、負餘額、rev 不符
 -- expectedRev 現在是必填（server 不再用 tonumber 把 nil 當「不檢查」），所以每筆都要帶當下錢包版本
 local function adjust(who, args) nowMs = nowMs + 600; fire("OnClientCommand", EC.COMMAND_MODULE, "admin.adjust", who, args); return lastSent("admin.adjust").args end
 check(adjust(boss, { username = "joe", currency = "survivor", delta = 10, reason = "", requestId = "r1", expectedRev = 1 }).error == "reason_blank", "an empty reason is refused (any non-empty reason is accepted)")
-check(adjust(boss, { username = "boss", currency = "survivor", delta = 10, reason = "paying myself is not allowed", requestId = "r2", expectedRev = 0 }).error == "self_target", "admins cannot adjust their own account")
+check(adjust(boss, { username = "boss", currency = "survivor", delta = -10, reason = "self debit", requestId = "r2", expectedRev = 0 }).error == "self_target", "self debits require an extra grant")
 check(adjust(boss, { username = "SYSTEM_MINT", currency = "survivor", delta = 10, reason = "system accounts are off limits", requestId = "r3", expectedRev = 0 }).error == "invalid_args", "system accounts cannot be targeted")
 check(adjust(boss, { username = "nobody", currency = "survivor", delta = 10, reason = "unknown account should fail", requestId = "r4", expectedRev = 0 }).error == "unknown_account", "unknown accounts are refused")
 check(adjust(boss, { username = "joe", currency = "survivor", delta = 5001, reason = "over the per-transaction cap", requestId = "r5", expectedRev = 1 }).error == "over_max_per_tx", "per-transaction cap enforced")
@@ -2977,7 +2995,7 @@ end)()
 --
 -- 守的是「誰可以改『誰是管理員』」：manageOnly 選項只認原生 Capability.RolesWrite（原版角色編輯器
 -- 自己的閘門），經濟 write 角色不得放寬限制自己的那條線；角色名一律精確比對（Roles.java:302-305
--- 區分大小寫，自訂角色名可含空白甚至分號）；自行調帳要 AdminRoles ＋ AdminSelfAdjustRoles 兩張票。
+-- 區分大小寫，自訂角色名可含空白甚至分號）；自行扣款要 AdminRoles ＋ AdminSelfAdjustRoles 兩張票。
 -- 以反例為主：每個拒絕分支都要證明「零變更」，不是只看 error 字串。
 io.write("scenario 24b: manage-only options, exact role lists, self adjustment grant\n")
 ;(function()
@@ -3121,24 +3139,34 @@ check(resetRoles.ok == true and resetRead.ok == true and resetCap.ok == true
     "omitting the value drops the override, so the sandbox file's own string and cap rule again")
 local snap = Cfg.options()
 
--- 自行調帳：預設不允許
+-- 自行加款走同一筆調帳；自行扣款另需授權。
 L.credit("boss", "survivor", 100, "SYSTEM_MINT", { requestId = "m24b-seed", reasonCode = "t" })
-local denied = adjust(boss, { username = "boss", currency = "survivor", delta = 10,
-    reason = "paying myself without the grant", requestId = "self-1",
-    expectedRev = L.getBalance("boss", "survivor").rev })
-check(denied.error == "self_target" and L.getBalance("boss", "survivor").available == 100
+local selfCredit = { username = "boss", currency = "survivor", delta = 20,
+    reason = "event budget", requestId = "self-credit", expectedRev = L.getBalance("boss", "survivor").rev }
+local credit = adjust(boss, selfCredit)
+local entry = X.auditEntries(1)[1]
+check(credit.ok and credit.txId and credit.balance == 120 and credit.requestId == selfCredit.requestId
+    and entry.action == "adjust" and entry.admin == "boss" and entry.target == "boss" and entry.delta == 20
+    and entry.currency == "survivor" and entry.txId == credit.txId and entry.reason == selfCredit.reason
+    and entry.requestId == selfCredit.requestId, "self-credit is recorded against the same admin, target and ledger transaction")
+local paidAgain = adjust(boss, selfCredit)
+check(paidAgain.duplicate and paidAgain.txId == credit.txId and X.auditEntries(1)[1].auditId == entry.auditId
+    and L.getBalance("boss", "survivor").available == 120 and L.getBalance("SYSTEM_ADJUST", "survivor").available == -20,
+    "replaying a self-credit adds neither a payment nor an audit entry")
+local rev = L.getBalance("boss", "survivor").rev
+local denied = adjust(boss, { username = "boss", currency = "survivor", delta = -10,
+    reason = "self debit", requestId = "self-1", expectedRev = rev })
+check(denied.error == "self_target" and L.getBalance("boss", "survivor").available == 120
     and snap.AdminSelfAdjustRoles.value == "" and selfPerm(boss).selfAdjust ~= true,
-    "self adjustment is refused while the grant list is empty, nothing is posted, and the panel is told so")
+    "self-debits are refused while the grant list is empty")
 local granted = setOpt(owner, "AdminSelfAdjustRoles", { "admin" })
 check(granted.ok == true and A.canAdjustSelf(boss) == true and A.canAdjustSelf(gmx) == false
-    and selfPerm(boss).selfAdjust == true,
-    "the grant is exact and per role: 'admin' may now pay itself, the other write role still may not")
-local rev = L.getBalance("boss", "survivor").rev
-local paid = adjust(boss, { username = "boss", currency = "survivor", delta = 10,
+    and selfPerm(boss).selfAdjust == true, "only the named write role may debit itself")
+local paid = adjust(boss, { username = "boss", currency = "survivor", delta = -10,
     reason = "self correction with the grant in place", requestId = "self-2", expectedRev = rev })
 check(paid.ok == true and L.getBalance("boss", "survivor").available == 110
     and L.getBalance("SYSTEM_ADJUST", "survivor").available == -10,
-    "a granted self adjustment posts through SYSTEM_ADJUST like any other, with no private ledger path")
+    "a granted self-debit posts through SYSTEM_ADJUST like any other")
 local overCap = adjust(boss, { username = "boss", currency = "survivor", delta = 5001,
     reason = "the per-transaction cap still applies to me", requestId = "self-3", expectedRev = rev + 1 })
 local noReason = adjust(boss, { username = "boss", currency = "survivor", delta = 5,
@@ -3154,15 +3182,15 @@ fire("OnClientCommand", EC.COMMAND_MODULE, "admin.freeze", boss, { username = "b
 check(lastSent("admin.freeze").args.error == "self_target" and L.isFrozen("boss") == false,
     "the grant is about money only: freezing your own account is still refused outright")
 local revoked = setOpt(owner, "AdminSelfAdjustRoles", {})
-local blockedNow = adjust(boss, { username = "boss", currency = "survivor", delta = 7,
+local blockedNow = adjust(boss, { username = "boss", currency = "survivor", delta = -7,
     reason = "the grant was taken away before this call", requestId = "self-6",
     expectedRev = L.getBalance("boss", "survivor").rev })
-local replay = adjust(boss, { username = "boss", currency = "survivor", delta = 10,
+local replay = adjust(boss, { username = "boss", currency = "survivor", delta = -10,
     reason = "self correction with the grant in place", requestId = "self-2", expectedRev = rev })
 check(revoked.ok == true and blockedNow.error == "self_target" and selfPerm(boss).selfAdjust ~= true
     and replay.ok == true and replay.duplicate == true and replay.txId == paid.txId
     and L.getBalance("boss", "survivor").available == 110,
-    "revoking the grant stops the next self adjustment at once, while a resend of the one already paid still answers with its original result")
+    "revoking the grant stops the next self-debit at once, while a resend of the one already paid still answers with its original result")
 
 -- 賽季天數走的是同一個 admin.option（沒有第二個 setter），而且站在 manageOnly 那一側：經濟
 -- 寫入權改不動它，原生角色權才行。寫進去就是現在生效：正在跑的這一季當下重算期限（同一季
@@ -11526,6 +11554,29 @@ io.write("scenario 51: server-wide reconciliation overview\n")
     fire("OnClientCommand", EC.COMMAND_MODULE, "admin.system", plain, {})
     check(lastSent("admin.system").args.ok == false and lastSent("admin.system").args.attention == nil,
         "a refused admin.system carries no overview counts")
+
+    -- The roster cap must not change searches, pagination or the online recheck set.
+    local cap, limit = A.RECOVERY_OFFLINE_MAX, S.REPLY_MAX_BYTES
+    for i = 1, 180 do
+        Rec.hold("a-" .. i, "pend:6100:1", "pending_legacy", { opId = "6100:1" })
+    end
+    A.RECOVERY_OFFLINE_MAX, S.REPLY_MAX_BYTES = 100, 12000
+    local large = cmd(reader, "admin.recovery", { action = "overview", query = "not-found" })
+    check(large.ok and S.wireBytes(large) <= S.REPLY_MAX_BYTES and #large.accounts == 103
+        and large.accountsOmitted == 82 and large.summary.accounts == 185 and large.summary.offlineAccounts == 182
+        and large.summary.held == 207 and large.total == 0 and #large.records == 0,
+        "offline names are bounded even for empty searches; summary counts are exact")
+    check(accountOf(large, "ov-live") and accountOf(large, "ov-busy") and accountOf(large, "ov-broken"),
+        "all online accounts stay eligible for rechecking even after the offline roster fills")
+    S.REPLY_MAX_BYTES = limit
+    local tail = cmd(boss, "admin.recovery", { action = "overview", query = "ov-many", page = 2 })
+    check(not accountOf(tail, "ov-many") and tail.total == 22 and tail.pages == 2 and #tail.records == 2
+        and tail.records[2].username == "ov-many", "omitted offline names are still searchable to the last page")
+    S.REPLY_MAX_BYTES = 100
+    local guard = cmd(reader, "admin.recovery", { action = "overview" })
+    check(guard.ok == false and guard.error == "reply_too_large" and not guard.accounts and not guard.scope
+        and not guard.perms and not guard.records, "size refusal keeps the read id, not the payload")
+    A.RECOVERY_OFFLINE_MAX, S.REPLY_MAX_BYTES = cap, limit
     onlinePlayers = {}
 end)()
 
@@ -19790,6 +19841,10 @@ local look = cmd(main, "admin.lookup", { username = "ma-alt" })
 local members = {}
 for _, name in ipairs(look.members or {}) do members[name] = true end
 local frozen = cmd(main, "admin.freeze", { username = "ma-alt", frozen = true, reason = "self" })
+local debit = cmd(main, "admin.adjust", { username = "ma-alt", currency = "survivor", delta = -1, reason = "self debit",
+    requestId = "ma-own", expectedRev = look.balances.survivor.rev })
+check(debit.error == "self_target" and L.getBalance("ma-main", "survivor").available == 100,
+    "a self-debit through a second login is still a self-debit")
 check(look.username == "ma-alt" and look.account == "ma-main" and members["ma-main"] and members["ma-alt"]
     and look.balances and frozen.error == "self_target" and md.frozen["ma-main"] == nil and md.frozen["ma-alt"] == nil,
     "the admin lookup of a merged name answers for its account and lists its logins; freezing it is freezing yourself")

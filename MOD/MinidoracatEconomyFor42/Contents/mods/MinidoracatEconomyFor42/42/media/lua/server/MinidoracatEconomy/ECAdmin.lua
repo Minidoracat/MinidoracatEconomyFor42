@@ -14,7 +14,7 @@
 --   admin.adjust  {username,currency,delta,reason, write  SYSTEM_ADJUST <-> player posting with the
 --                  expectedRev,requestId,reversalOfTxId}   spec 19.3 limits (per tx / per admin day /
 --                                                          server day / rate), audit + admin.adjust event
---   admin.freeze  {username,frozen,reason}        write  account-level freeze (ledger refuses new tx)
+--   admin.freeze  {username,frozen,reason,requestId} write  account-level freeze (ledger refuses new tx)
 --   admin.config  {currency,field,value,reason}   write  name | enabled | exchange -> ECConfig setters
 --   admin.audit   {limit,actor,fromMs,toMs,       read   filtered ModData audit ring, newest first
 --                  requestId}
@@ -163,9 +163,7 @@ function A.canRead(player)
         or EC.roleSet(EC.sandbox("ReadOnlyRoles", "moderator"))[A.roleName(player)] == true
 end
 
--- Paying yourself needs a second, explicit grant on top of the write role: the caller's role
--- must be named in AdminSelfAdjustRoles, which is empty by default. An absent or empty list
--- means nobody - never everybody.
+-- The extra grant permits self-debits. Write access alone permits a recorded credit.
 function A.canAdjustSelf(player)
     return A.isAdmin(player)
         and EC.roleSet(EC.sandbox("AdminSelfAdjustRoles", ""))[A.roleName(player)] == true
@@ -589,12 +587,8 @@ function A.adjust(player, args)
     if not S.Identity.account(args.username) then return { ok = false, error = "not_ready" } end
     local rerr, reason = A.reasonError(args.reason)
     if rerr then return { ok = false, error = rerr } end
-    -- Adjusting your own account is refused unless this admin's role carries the explicit
-    -- self-adjustment grant. The test sits after the idempotency reply above on purpose: a
-    -- request that was already paid keeps answering with its original result even after the
-    -- grant is taken away. Everything else about a self-adjustment is unchanged - same caps,
-    -- same reason, same expectedRev, same rate limit, same audit and event line.
-    if username == admin and not A.canAdjustSelf(player) then
+    -- Check a fresh self-debit only after replay: losing the grant cannot undo a receipt.
+    if username == admin and delta < 0 and not A.canAdjustSelf(player) then
         return { ok = false, error = "self_target" }
     end
     if not accountExists(username) then return { ok = false, error = "unknown_account" } end
@@ -836,17 +830,22 @@ S.handlers["admin.lookup"] = function(player, args)
 end
 
 S.handlers["admin.adjust"] = function(player, args)
-    if not gate(player, "admin.adjust", true) then return end
+    local id = type(args) == "table" and readRequestId(args) or nil
+    if not gate(player, "admin.adjust", true, id, nil) then return end
     local res = A.adjust(player, args)
-    if type(args) == "table" then res.requestId = args.requestId end
+    res.requestId = id
     res.username = username(args)
     S.reply(player, "admin.adjust", res)
 end
 
 S.handlers["admin.freeze"] = function(player, args)
-    if not gate(player, "admin.freeze", true) then return end
+    local id = type(args) == "table" and readRequestId(args) or nil
+    if not gate(player, "admin.freeze", true, id, nil) then return end
+    if type(args) == "table" and args.requestId ~= nil and not id then
+        return S.reply(player, "admin.freeze", { ok = false, error = "invalid_request_id" })
+    end
     local res = A.freeze(player, args)
-    if type(args) == "table" then res.requestId = args.requestId end
+    res.requestId = id
     res.username = username(args)
     S.reply(player, "admin.freeze", res)
 end
@@ -1559,6 +1558,7 @@ end
 
 local Rcv = S.Recovery
 A.RECOVERY_PER_PAGE = 20
+A.RECOVERY_OFFLINE_MAX = 1000
 A.RECOVERY_KEY_CHARS = 160
 A.RECOVERY_RESTORE_KINDS = { listing = true, auction = true, ["return"] = true }
 A.RECOVERY_QUERY_CHARS = 64       -- the overview's account filter, as the client sends it
@@ -2253,8 +2253,8 @@ end
 --     account that really has a row on the requested page has its own (few) keys ordered and its
 --     backpack walked - once for every row of it, never once per row. An unresolved working set
 --     is never dropped or capped away (R.hold), so nothing here may cost the square of it.
---   * the accounts and the summary are the whole server; the query narrows records and total
---     only. An administrator typing one name must still see how much is waiting elsewhere.
+--   * only offline names in the status card are bounded. The filter narrows the rows, never
+--     the summary or the set of online accounts available for rechecking.
 --   * offline is a limit and a broken read is a fact, and both are said out loud instead of
 --     being answered with an empty page. No scan means no action - every action of a row built
 --     without one is false by construction - so an offline account and an account whose backpack
@@ -2366,12 +2366,26 @@ function A.recoveryOverview(player, requestId, query, page)
         end
         if matching then skipped = skipped + count end
     end
+    -- Bound the wire roster only after paging. Keep every online account, even at the end.
+    local accountCount = #accounts
+    if accountCount - online > A.RECOVERY_OFFLINE_MAX then
+        local kept, offline = 0, 0
+        for i = 1, accountCount do
+            local account = accounts[i]
+            if not account.online then offline = offline + 1 end
+            if account.online or offline <= A.RECOVERY_OFFLINE_MAX then
+                kept = kept + 1
+                accounts[kept] = account
+            end
+        end
+        for i = kept + 1, accountCount do accounts[i] = nil end
+    end
     local durable = S.durableStatus()
     S.reply(player, "admin.recovery", { ok = true, scope = "all", requestId = requestId,
         query = query, records = records, page = pageNo, pages = pages, total = total,
-        accounts = accounts,
-        summary = { accounts = #accounts, held = held, onlineAccounts = online,
-            offlineAccounts = #accounts - online, open = open },
+        accounts = accounts, accountsOmitted = accountCount - #accounts,
+        summary = { accounts = accountCount, held = held, onlineAccounts = online,
+            offlineAccounts = accountCount - online, open = open },
         status = { durableSource = durable.source, durableStatus = durable.status, durableSeq = durable.seq,
             world = durable.world, receipts = Rcv.ready() and md.recovery.count or nil, receiptsMax = Rcv.OPS_MAX },
         perms = { read = true, write = A.isAdmin(player) } })

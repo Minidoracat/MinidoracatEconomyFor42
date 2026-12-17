@@ -182,9 +182,7 @@ function P.canRead()
     return EC.roleSet(roleOption("ReadOnlyRoles", "moderator"))[level] == true
 end
 
--- Paying yourself is the write role plus a grant of its own: the actor's exact role has to be
--- listed in AdminSelfAdjustRoles, which is empty by default (nobody). A missing or unreadable
--- list is never "everyone", and it never unlocks freezing your own account.
+-- This additional grant covers self-debits only, never a freeze.
 function P.canSelfAdjust()
     if not P.canWrite() then return false end
     local level = accessLevel()
@@ -2471,8 +2469,6 @@ function Admin:requestLookup(username)
         self.receiptRows = {}
         self.receiptList:setItems({})
         self:onReceiptRow(nil)
-        self.pendingAdjust = nil
-        self.pendingFreeze = nil
         self.message = nil
     end
     self.picker:close()
@@ -4122,10 +4118,6 @@ function Admin:onAdjustClick()
         currency = currency,
         title = getText(T .. "Admin_Adjust_Title", tostring(self.lookupUser)),
         confirm = tr("Admin_Adjust_Confirm"), warn = tr("Admin_Adjust_Warn"),
-        -- one's own account is only a target with the explicit grant, whichever way the
-        -- dialog was reached (the button is disabled too, but a handler never trusts paint)
-        allowed = self:writeAllowed() and (not self:isSelfTarget() or self:selfAdjustAllowed()),
-        deniedError = self:isSelfTarget() and "self_target" or "forbidden",
     })
     if dlg and self.selectedReceipt and self.selectedReceipt.txId then
         setEntryText(dlg.boxes.reversal, self.selectedReceipt.txId)
@@ -4809,7 +4801,7 @@ end
 -- lifecycle rule around it.
 --
 -- Keep the original request to route its reply. Data must match the account or the
--- overview scope as well as the id. Only a bare permission denial can omit both.
+-- overview scope as well as the id. Only a bare denial or size error can omit both.
 --
 -- `username` is the caller's, never the player page's lookup: a batch resolves records belonging
 -- to accounts nobody looked up, and the server-wide read belongs to no account.
@@ -5357,6 +5349,16 @@ function Admin:closeDialog(...)
     -- a command that leaves *after* the host closed the question is a season turned by nobody.
     -- One already on the wire is left alone -- unknown is not cancelled.
     if dlg.mode == "season" then self:dropUnsentSeasonStart() end
+    if dlg.mode == "adjust" or dlg.mode == "freeze" then
+        local key = dlg.mode == "adjust" and "pendingAdjust" or "pendingFreeze"
+        local command = "admin." .. dlg.mode
+        if deferred[command] then
+            deferred[command], pendingAt[command], self[key] = nil, nil, nil
+        elseif self[key] then
+            -- A detached write still owns the slot but not the next dialog.
+            self[key].detached = true
+        end
+    end
     if dlg.mode == "identity" and dlg.submitted and deferred["admin.identity"] then
         deferred["admin.identity"], pendingAt["admin.identity"] = nil, nil
         self.identityPage.sent, dlg.submitted = nil, nil
@@ -5451,13 +5453,11 @@ function Admin:submitDialog(dlg)
         return
     end
     if dlg.mode == "adjust" then
-        -- Paying yourself needs the explicit grant, and it is re-asked here rather than only
-        -- at the button: the grant can be taken away while this dialog stands open, and the
-        -- server refuses the command with self_target either way.
-        if self:isSelfTarget() and not self:selfAdjustAllowed() then
-            return self:dialogError(dlg, errorText("self_target"))
-        end
+        if not self:writeAllowed() then return self:dialogError(dlg, errorText("forbidden")) end
         local delta = parseInt(entryText(dlg.boxes.amount))
+        if delta and delta < 0 and self:isSelfTarget() and not self:selfAdjustAllowed() then
+            return self:dialogError(dlg, tr("Admin_Player_SelfNote"))
+        end
         if not delta or delta == 0 then
             return self:dialogError(dlg, tr("Admin_Adjust_BadAmount"))
         end
@@ -5479,11 +5479,11 @@ function Admin:submitDialog(dlg)
         end
         self.pendingAdjust = { username = self.lookupUser, currency = dlg.currency, delta = delta, requestId = requestId }
     elseif dlg.mode == "freeze" then
-        local ok = send("admin.freeze", { username = self.lookupUser, frozen = dlg.frozenTarget == true, reason = reason })
-        if not ok then
+        local req = { requestId = newRequestId(), username = self.lookupUser, frozen = dlg.frozenTarget == true, reason = reason }
+        if not send("admin.freeze", req) then
             return self:dialogError(dlg, tr("Admin_Throttled"))
         end
-        self.pendingFreeze = { username = self.lookupUser, frozen = dlg.frozenTarget == true }
+        self.pendingFreeze = req
     elseif dlg.mode == "reclaimRestore" then
         local requestId = newRequestId()
         if not send("admin.reclaim", { reclaimId = dlg.reclaimId, reason = reason, requestId = requestId }) then
@@ -5631,11 +5631,15 @@ end
 
 -- ----- shared reply routing -----
 
--- Does this reply still belong to a read that is open? Asked before the shared command slot is
--- freed, and answered without touching a single field: a stale answer must never release the
--- slot a newer read owns. admin.players now has two owners (this page's picker and the money
--- page's), so the wrong one must not consume the other's answer either.
+-- Match the owner before releasing a slot. Neither a stale write nor the other page's picker
+-- may consume the current request.
 function Admin:matchesReply(kind, args)
+    if kind == "adjust" or kind == "freeze" then
+        local req = self[kind == "adjust" and "pendingAdjust" or "pendingFreeze"]
+        if not req or not req.requestId or args.requestId ~= req.requestId then return false end
+        if args.username == nil then return PlayerPicker.isBareDenial(args) end
+        return args.username == req.username and args.scope == nil and type(args.ok) == "boolean"
+    end
     if kind == "players" and self.picker:owns(args) then return true end
     if kind == "transactions" or kind == "transaction" or kind == "players" then
         return self.txPage:matchesReply(kind, args)
@@ -5815,43 +5819,38 @@ function Admin:onReply(kind, args)
             send("admin.receipts", { username = self.lookupUser })
             if self.dialog then self.dialog:updateInfo(); self:layoutDialog() end
         end
-    elseif kind == "adjust" then
-        local req = self.pendingAdjust
-        if not req or req.username ~= args.username then return end
-        if args.requestId and req.requestId and args.requestId ~= req.requestId then return end
-        self.pendingAdjust = nil
-        if args.ok then
-            local msg
-            if args.replay or args.duplicate then
-                -- the ledger recognised the requestId: nothing was posted twice
-                msg = { text = args.verified == false and tr("Admin_Adjust_ReplayUnverified") or tr("Admin_Adjust_Duplicate"),
-                    error = args.verified == false }
-            else
-                msg = { text = getText(T .. "Admin_Adjust_Ok", signedText(req.delta), currencyName(req.currency), tostring(args.txId or "-")) }
-            end
+    elseif kind == "adjust" or kind == "freeze" then
+        local key = kind == "adjust" and "pendingAdjust" or "pendingFreeze"
+        local req = self[key]
+        self[key] = nil
+        local oversized = args.error == "reply_too_large"
+        local stale = kind == "adjust" and (args.error == "revision_mismatch" or args.error == "request_conflict"
+            or args.error == "expected_rev_required")
+        local msg
+        if oversized then
+            msg = { text = tr("Admin_Rec_Unknown"), error = true }
+        elseif not args.ok then
+            local body = stale and tr(args.error == "request_conflict" and "Admin_Adjust_Conflict" or "Admin_Adjust_Stale")
+                or errorText(args.error)
+            msg = { text = body, error = true }
+        elseif kind == "freeze" then
+            msg = { text = getText(T .. (args.frozen and "Admin_Freeze_Ok" or "Admin_Unfreeze_Ok"), req.username) }
+        elseif args.replay or args.duplicate then
+            msg = { text = args.verified == false and tr("Admin_Adjust_ReplayUnverified") or tr("Admin_Adjust_Duplicate"),
+                error = args.verified == false }
+        else
+            msg = { text = getText(T .. "Admin_Adjust_Ok", signedText(req.delta), currencyName(req.currency), tostring(args.txId or "-")) }
+        end
+        if req.detached then
+            msg.text = req.username .. ": " .. msg.text
             self.message = msg
+        elseif args.ok or oversized then
             self:closeDialog()
-            self:requestLookup(req.username)
-        elseif args.error == "revision_mismatch" or args.error == "request_conflict" or args.error == "expected_rev_required" then
-            -- never silently re-post: the next confirm mints a fresh requestId over fresh data
-            local key = args.error == "request_conflict" and "Admin_Adjust_Conflict" or "Admin_Adjust_Stale"
-            local msg = { text = tr(key), error = true }
-            if self.dialog then self.dialog.message = msg else self.message = msg end
-            self:requestLookup(req.username)
+            self.message = msg
         else
-            self:dialogError(self.dialog, errorText(args.error))
+            self:dialogError(self.dialog, msg.text)
         end
-    elseif kind == "freeze" then
-        local req = self.pendingFreeze
-        if not req or req.username ~= args.username then return end
-        self.pendingFreeze = nil
-        if args.ok then
-            self.message = { text = getText(T .. (args.frozen and "Admin_Freeze_Ok" or "Admin_Unfreeze_Ok"), tostring(req.username)) }
-            self:closeDialog()
-            self:requestLookup(req.username)
-        else
-            self:dialogError(self.dialog, errorText(args.error))
-        end
+        if (args.ok or oversized or stale) and self.lookupUser == req.username then self:requestLookup(req.username) end
     elseif kind == "reclaim" then
         local req = self.pendingReclaim
         if not req or args.requestId ~= req.requestId then return end
@@ -6224,6 +6223,15 @@ function Admin:onTimeout(command)
     end
     local label = getTextOrNull(T .. "Admin_Cmd_" .. string.sub(command, 7)) or command
     self.message = { text = getText(T .. "Admin_Timeout", label), error = true }
+    -- A timeout frees the send slot, not the right of that exact reply to report its result.
+    if command == "admin.adjust" or command == "admin.freeze" then
+        local req = self[command == "admin.adjust" and "pendingAdjust" or "pendingFreeze"]
+        if req and req.detached then
+            self.message.text = req.username .. ": " .. self.message.text
+            self:updateEnabled()
+            return
+        end
+    end
     if command == "admin.option" then
         -- the write is no longer waited for, and a group reset stops where it stands. The id it
         -- reserved is kept on purpose (see matchesReply): that one late answer may still land,
@@ -7061,8 +7069,7 @@ function Admin:manageAllowed()
     return not (self.serverPerms and self.serverPerms.manage == false)
 end
 
--- May the actor adjust their *own* balance? The write role plus the explicit grant, and the
--- server's own verdict (admin.lookup states selfAdjust) can only take it away.
+-- The server can veto a locally granted self-debit.
 function Admin:selfAdjustAllowed()
     self:syncPermissionContext()
     if not P.canSelfAdjust() then return false end
@@ -7083,10 +7090,7 @@ function Admin:isSelfTarget()
     return self:isSelfName(self.lookupUser)
 end
 
--- The right the open dialog was opened with, re-asked. A settings dialog asks per option (or
--- per reset queue), a self adjustment asks for its own grant, and every other write dialog
--- asks for the economy write role. It drives the confirm button and, on the permission poll,
--- decides whether a dialog whose right was taken away is still allowed to stand open.
+-- Keep the write dialog while a credit is possible. Debits are checked with the signed amount.
 function Admin:dialogAllowed()
     local dlg = self.dialog
     if dlg == nil then return false end
@@ -7098,9 +7102,7 @@ function Admin:dialogAllowed()
     -- may. Without this the confirm button would be switched off by the permission poll for the
     -- very people the page is for.
     if dlg.mode == "season" then return self:manageAllowed() end
-    if not self:writeAllowed() then return false end
-    if dlg.mode == "adjust" and self:isSelfTarget() then return self:selfAdjustAllowed() end
-    return true
+    return self:writeAllowed()
 end
 
 function Admin:updateEnabled()
@@ -7142,10 +7144,7 @@ function Admin:updateEnabled()
     end
 
     local canWriteTarget = write and found and not modal
-    -- Paying your own account is a grant of its own (AdminSelfAdjustRoles); freezing it is
-    -- never allowed, granted or not -- an admin who locks themselves out cannot get back in.
-    local selfOk = not selfTarget or self:selfAdjustAllowed()
-    self.adjustButton:setEnable(canWriteTarget and selfOk and not isPending("admin.adjust"))
+    self.adjustButton:setEnable(canWriteTarget and not isPending("admin.adjust"))
     self.freezeButton:setEnable(canWriteTarget and not selfTarget and not isPending("admin.freeze"))
     U.setButtonTitle(self.freezeButton, self.lookup and self.lookup.frozen and tr("Admin_Player_Unfreeze") or tr("Admin_Player_Freeze"))
 
@@ -8207,9 +8206,7 @@ function Admin:drawPlayer()
     local noteW = self.width - g.actionNoteX
     if self.selectedReceipt and self.selectedReceipt.txId then
         text(self, fitText(getText(T .. "Admin_Player_SelectedTx", tostring(self.selectedReceipt.txId)), noteW), g.actionNoteX, noteY, "textFaint")
-    elseif self:isSelfTarget() then
-        -- two different facts, and the difference matters to the admin reading it: whether
-        -- they may pay their own account at all, and that nobody may freeze their own
+    elseif self.hadWrite and self:isSelfTarget() then
         text(self, fitText(self:selfAdjustAllowed() and tr("Admin_Player_SelfFreezeNote")
             or tr("Admin_Player_SelfNote"), noteW), g.actionNoteX, noteY, "warn")
     elseif not self.hadWrite then
@@ -9076,7 +9073,7 @@ function Admin:clearData()
     -- longer allowed to read
     self.pendingSeason, self.seasonUnknown = nil, nil
     -- an abandoned request that already left still counts as the previous one for the cooldown
-    for _, command in ipairs({ "admin.seasons", "admin.option", "admin.identity" }) do
+    for _, command in ipairs({ "admin.seasons", "admin.option", "admin.identity", "admin.adjust", "admin.freeze" }) do
         if pendingAt[command] ~= nil and deferred[command] == nil then doneAt[command] = EC.now() end
         pendingAt[command] = nil
     end
@@ -9149,13 +9146,18 @@ function Admin:prerender()
     if self.lookup and self.receiptSources ~= C.exchangeSources then self:rebuildReceipts() end
 
     local now = EC.now()
+    -- Report a cancelled write before the permission poll dismisses its dialog.
+    if (deferred["admin.adjust"] or deferred["admin.freeze"]) and not self:writeAllowed() then
+        self:closeDialog()
+        self.message = { text = errorText("forbidden"), error = true }
+    end
     -- permission collapse: re-read the role at most twice a second
     if not self.permCheckedAt or now - self.permCheckedAt > PERM_POLL_MS then
         self.permCheckedAt = now
         self:syncPermissionContext(true)
         -- four separate rights, and any of them moving redraws the page: the write role, the
         -- read role, the native role capability (it alone opens the manage options) and the
-        -- grant to adjust one's own balance
+        -- grant to debit one's own balance
         local write, read = self:writeAllowed(), self:readAllowed()
         local manage, selfAdjust = self:manageAllowed(), self:selfAdjustAllowed()
         if self.dialog ~= nil and not self:dialogAllowed() then self:closeDialog() end
@@ -9203,10 +9205,10 @@ function Admin:prerender()
         self.identityPage:onReply({ requestId = identity.args.requestId, ok = false, error = "forbidden" })
     end
     local adjustment = deferred["admin.adjust"]
-    if adjustment and (not self:writeAllowed()
-        or (self:isSelfName(adjustment.args.username) and not self:selfAdjustAllowed())) then
+    if adjustment and adjustment.args.delta < 0 and self:isSelfName(adjustment.args.username) and not self:selfAdjustAllowed() then
         deferred["admin.adjust"], pendingAt["admin.adjust"] = nil, nil
         self.pendingAdjust = nil
+        self:dialogError(self.dialog, tr("Admin_Player_SelfNote"))
         self:updateEnabled()
     end
     local entitlement = deferred["admin.entitlements"]
@@ -9592,6 +9594,10 @@ function Admin:dispose()
     self.whitelistPage:dispose()
     self.accountsPage:dispose()
     self:closeDialog()
+    for _, command in ipairs({ "admin.adjust", "admin.freeze" }) do
+        if pendingAt[command] then doneAt[command] = EC.now() end
+        deferred[command], pendingAt[command] = nil, nil
+    end
     self.picker:dispose()
     D.close(self)
     filterCloseCombo(self.auditActorCombo)
@@ -9687,8 +9693,8 @@ for _, command in ipairs(COMMANDS) do
         local inst = P.instance
         -- A stale page reply must not release the shared slot owned by a newer read: the owner is
         -- matched *before* the pending flag is cleared, never after.
-        if inst and type(args) == "table" and not inst:matchesReply(kind, args) then return end
-        if inst and type(args) == "table" then
+        if inst and (type(args) ~= "table" or not inst:matchesReply(kind, args)) then return end
+        if inst then
             local id
             if kind == "catalog" then id = inst.catalogRequestId
             elseif kind == "whitelist" then id = inst.whitelistRequestId end

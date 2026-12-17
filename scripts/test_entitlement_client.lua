@@ -1548,6 +1548,7 @@ end)()
         setResults = function(self, text, rows) self.results = rows; return true end }
     local client = { handlers = {}, onMarket = noop, onViews = noop, PanelWidgets = {},
         UI = { T = T, PAD = 8, fontH = { small = 16, medium = 20 }, logUnknown = noop,
+            fill = noop, text = noop, entryText = tostring, signedText = tostring, currencyName = tostring,
             adminErrorText = function(code) return getText(T .. "Admin_Error_" .. code) end,
             unknownText = function(_, code) return code end,
             framework = { Autocomplete = { new = function() return setmetatable({}, { __index = ac }) end } } } }
@@ -1633,6 +1634,154 @@ end)()
     local n = #sent
     check(desk.message == timeout and page.snapshot == fresh and desk:sendRecovery({ action = "overview" })
         and #sent == n and desk:cancelDeferredRecovery(desk.pendingRecovery.requestId), "timeout: a late answer restarts the cooldown but cannot repaint the page")
+
+    for _, kind in ipairs({ "adjust", "freeze" }) do
+        local field = kind == "adjust" and "pendingAdjust" or "pendingFreeze"
+        local answer = client.handlers["admin." .. kind]
+        local req = { requestId = kind, username = "target" }
+        desk[field], desk.message = req, nil
+        answer(denied("old"))
+        answer({ ok = false, username = "target", error = "forbidden" })
+        answer({ ok = false, requestId = kind, username = "other", error = "forbidden" })
+        answer({ ok = false, requestId = kind, error = "forbidden", perms = { write = true } })
+        answer({ ok = true, requestId = kind })
+        check(desk[field] == req and not desk.message and not desk.serverPerms,
+            kind .. ": stale, unowned and data-bearing denials do not displace the request")
+        answer(denied(kind))
+        check(desk[field] == nil and desk.message and desk.message.error and desk.message.text == T .. "Admin_Error_forbidden",
+            kind .. ": an unscoped refusal is visible immediately")
+        desk[field], desk.message = { username = "target", requestId = "retry" }, nil
+        answer(denied(kind))
+        check(desk[field] and not desk.message, kind .. ": an old denial cannot consume a retry on the same account")
+        answer({ requestId = "retry", username = "target", ok = false, error = "invalid_args" })
+        check(not desk[field] and desk.message.text == T .. "Admin_Error_invalid_args", kind .. ": the account error still lands")
+    end
+    -- Drive the real send, close, cooldown and timeout handlers, not only reply matching.
+    desk.modalGuard, desk.removeChild, desk.layoutDialog = { setVisible = noop }, noop, noop
+    desk.g, desk.lookupUser, desk.picker = {}, "target", { close = noop }
+    local function openWrite(mode)
+        desk.dialog = { mode = mode, currency = "survivor", frozenTarget = true,
+            boxes = { reason = "event", amount = "25", reversal = "" }, unfocusAll = noop, setVisible = noop }
+        return desk.dialog
+    end
+    local function tick(ms)
+        nowMs = nowMs + ms
+        desk.permCheckedAt = nowMs
+        desk:prerender()
+    end
+    for _, kind in ipairs({ "adjust", "freeze" }) do
+        local command = "admin." .. kind
+        local answer = client.handlers[command]
+        local field = kind == "adjust" and "pendingAdjust" or "pendingFreeze"
+        local other = kind == "adjust" and "freeze" or "adjust"
+        desk[field] = { requestId = "before", username = "target" }
+        answer(denied("before"))
+        local beforeSend = #sent
+        desk:submitDialog(openWrite(kind))
+        desk.writeAllowed, desk.message = function() return false end, nil
+        tick(700)
+        check(#sent == beforeSend and not desk[field] and not desk.dialog and desk.message and desk.message.error
+            and desk.message.text == T .. "Admin_Error_forbidden", command .. ": losing write access cancels a queued write with a visible reason")
+        desk.writeAllowed = yes
+        desk[field] = { requestId = "again", username = "target" }
+        answer(denied("again"))
+        desk:submitDialog(openWrite(kind))
+        check(#sent == beforeSend and desk[field] ~= nil, command .. ": second click waits for cooldown")
+        desk:closeDialog()
+        tick(1000)
+        check(#sent == beforeSend and not desk[field], command .. ": a cancelled deferred write never leaves")
+        desk:submitDialog(openWrite(kind))
+        local id = desk[field].requestId
+        check(#sent == beforeSend + 1 and sent[#sent].command == command and sent[#sent].args.requestId == id,
+            command .. ": a fresh submit owns the id actually sent")
+        desk:closeDialog()
+        local nextDialog = openWrite(other)
+        desk.message = nil
+        answer(denied(id))
+        check(desk.dialog == nextDialog and not nextDialog.message and desk.message and desk.message.error
+            and desk.message.text:find(T .. "Admin_Error_forbidden", 1, true),
+            command .. ": a detached refusal reaches the footer, never the next dialog")
+        desk:closeDialog()
+        tick(1000)
+        desk:submitDialog(openWrite(kind))
+        local lateId = desk[field].requestId
+        desk:closeDialog()
+        nextDialog = openWrite(other)
+        tick(9000)
+        check(desk.message.error and not nextDialog.message and desk.dialog == nextDialog,
+            command .. ": a detached timeout stays out of a new dialog")
+        local timeoutMessage = desk.message
+        desk.lookupUser = "different"
+        answer({ ok = true, requestId = lateId, username = "target", txId = "late", frozen = true })
+        check(desk.message ~= timeoutMessage and not desk.message.error and desk.message.text:find("target", 1, true)
+            and desk.dialog == nextDialog and not nextDialog.message and desk.lookupUser == "different" and not desk[field],
+            command .. ": late confirmation names the old target without changing the new lookup")
+        desk:closeDialog()
+        desk.lookupUser = "target"
+    end
+    local canDebit = true
+    desk.isSelfName, desk.selfAdjustAllowed = yes, function() return canDebit end
+    local adjust = client.handlers["admin.adjust"]
+    desk.pendingAdjust = { requestId = "credit", username = "target" }
+    adjust(denied("credit"))
+    local debit = openWrite("adjust")
+    debit.boxes.amount = "-1"
+    local sentBefore = #sent
+    desk:submitDialog(debit)
+    canDebit = false
+    tick(700)
+    check(not desk.pendingAdjust and #sent == sentBefore and debit.message and debit.message.error,
+        "revoking a deferred self-debit reports the cancellation without sending it")
+    desk:closeDialog()
+    desk:submitDialog(openWrite("adjust"))
+    check(desk.pendingAdjust and sent[#sent].args.delta == 25, "a self-credit needs no debit grant")
+    local lost = desk.pendingAdjust.requestId
+    desk:closeDialog()
+    local current = openWrite("freeze")
+    desk.lookupUser = "different"
+    adjust({ requestId = lost, ok = false, error = "reply_too_large" })
+    check(desk.message.error and desk.message.text:find(T .. "Admin_Rec_Unknown", 1, true)
+        and not current.message and desk.dialog == current and desk.lookupUser == "different",
+        "a detached oversized adjustment reports unknown without replacing the current account")
+    desk:closeDialog()
+    page.scope, page.username, page.page, page.query = "all", nil, 1, nil
+    page.isPending = function() return desk.pendingRecovery ~= nil end
+    nowMs = nowMs + 1000
+    page:refresh()
+    local sizeId = desk.pendingRecovery.requestId
+    receive({ requestId = sizeId, ok = false, error = "reply_too_large", records = {} })
+    check(desk.pendingRecovery and page.snapshot == fresh, "size refusal cannot smuggle a record list")
+    receive({ requestId = sizeId, ok = false, error = "reply_too_large" })
+    nowMs = nowMs + 10000
+    page:tick(nowMs)
+    check(not desk.pendingRecovery and page.snapshot == fresh and page.readError == "reply_too_large"
+        and desk.message.text == T .. "Admin_Error_reply_too_large", "oversize keeps the snapshot and does not poll again")
+    page:refresh()
+    local roster = { requestId = desk.pendingRecovery.requestId, scope = "all", ok = true, records = {},
+        accounts = { { username = "offline" }, { username = "online", online = true } }, accountsOmitted = 82 }
+    receive(roster)
+    local lines = page:accountLines()
+    check(not page.readError and #lines == 3 and lines[3] == T .. "Admin_Rec_OfflineOmitted|82",
+        "refresh replaces a failed read with an explicit offline remainder")
+    page:onRecheckAll()
+    local sweep = page.job
+    nowMs = nowMs + 1000
+    page:pumpJob()
+    check(sweep.total == 84 and sweep.counts.offline == 83 and desk.pendingRecovery.username == "online",
+        "all skipped accounts count once, only the online account receives a recheck")
+    receive({ requestId = sweep.sent.requestId, ok = false, error = "reply_too_large" })
+    check(not page.job and sweep.counts.unknown == 1 and not sweep.counts.refused and page.snapshot == roster,
+        "an oversized recheck reply stops the sweep with outcome unknown")
+    nowMs = nowMs + 1000
+    page:tick(nowMs)
+    check(not desk.pendingRecovery and page.snapshot == roster, "no automatic read over the unknown sweep result")
+    page.scope, page.username, page.sentScope, page.sentPage = "user", "owner", "owner", 1
+    local decision = request("resolve", page.username)
+    receive({ requestId = decision, ok = false, error = "reply_too_large" })
+    nowMs = nowMs + 1000
+    page:tick(nowMs)
+    check(desk.message.error and desk.message.text == T .. "Admin_Rec_Unknown" and not desk.pendingRecovery,
+        "an oversized decision is not reported as refused or resubmitted")
 
     local picker = client.PlayerPicker.create(desk, nil, nil, nil, nil, "player")
     local tx = client.PlayerPicker.create(desk, nil, nil, nil, nil, "transactions")

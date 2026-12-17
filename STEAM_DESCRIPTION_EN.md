@@ -29,7 +29,7 @@ An economy system for Build 42 [b]dedicated multiplayer servers[/b]: earn Surviv
 [*] [b]Terminals and radio[/b]: follow the arrow to a terminal or tune in for market news
 [*] [b]Mailbox[/b]: collect purchases and returns, even after your character dies
 [*] [b]Rewards and seasons[/b]: earn daily rewards and reach survival milestones
-[*] [b]Admin panel[/b]: review trading reports and legacy logins
+[*] [b]Admin panel[/b]: review trading reports and legacy logins. Admins with write access can credit their own accounts. A reason is required and every credit is logged.
 [*] [b]Paid slots for other mods[/b]: buy or rent extra slots
 [/list]
 📖 [b]Feature details, server setup & administration, FAQ:[/b] [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817846538]Economy Mod Guide: Player Features, Server Setup & Administration[/url]

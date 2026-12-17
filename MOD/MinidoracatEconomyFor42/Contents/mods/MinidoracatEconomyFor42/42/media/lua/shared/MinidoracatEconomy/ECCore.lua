@@ -802,7 +802,7 @@ EC.OPTIONS = {
     { key = "SeasonDays", group = "seasons", kind = "int", min = 0, max = 3650, step = 1, default = 0, unit = "days", manageOnly = true, zeroOff = true },
     { key = "AdminRoles", group = "admin", kind = "roles", default = "admin", unit = "roles", manageOnly = true },
     { key = "ReadOnlyRoles", group = "admin", kind = "roles", default = "moderator", unit = "roles", manageOnly = true },
-    -- empty by default: holding the write role is never on its own a licence to pay yourself
+    -- Self-credits require write access; self-debits also require this grant.
     { key = "AdminSelfAdjustRoles", group = "admin", kind = "roles", default = "", unit = "roles", manageOnly = true },
     { key = "AdminAdjustMaxPerTx", group = "admin", kind = "int", min = 1, max = 10000000, default = 5000, unit = "coin", manageOnly = true },
     { key = "AdminAdjustDailyPerAdmin", group = "admin", kind = "int", min = 1, max = 100000000, default = 10000, unit = "coin", manageOnly = true },

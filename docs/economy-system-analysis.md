@@ -1073,6 +1073,8 @@ EconomyConfig.currencies = {
 
 ### 19.1 權限
 
+> **現行權限（42.23.0-0.36.0）**：有經濟寫入權即可填原因為自己加款，每筆留存稽核。下文舊規格的 `AdminSelfAdjustRoles` 額外授權只適用於自行扣款。不能凍結或解凍自己的帳戶。
+
 - **一般經濟權限**：client 讀 `getAccessLevel()`（`LuaManager.java:4435-4436`）與伺服器推送的設定決定入口；每個管理 command 仍由 server 以 `player:getRole():getName()` 精確比對 `AdminRoles`／`ReadOnlyRoles`。預設分別為 `admin`／`moderator`，不是「位階以上」判定；不以 `AddItem` 等能力代替一般經濟寫入授權。
 - **管理限制（2026-09-12 修訂）**：調帳三項上限與三份角色清單改為 `manageOnly`；`admin.option` 每次要求原生 `Capability.RolesWrite`（原生角色編輯入口 `ISRolesList.lua:20,110`；`RolesEditPacket.java:19`）。此能力提供面板唯讀救援入口及上述六項設定權，不自動授予調帳等一般經濟寫入權。
 - **原生角色選擇器**：`getRoles()`（`LuaManager.java:3359-3365`）列出本服內建與自訂角色，依 position 降冪、同位階依名稱排序。runtime 以精確名稱陣列保存；沙盒仍用分號分隔字串，兩者都保留大小寫與名稱內空白。空陣列表示不授權任何人；未知、重複或非 dense array 拒絕，讀取失敗不假造預設清單。UI 保留失效角色供明確移除。

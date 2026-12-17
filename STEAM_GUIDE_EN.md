@@ -429,12 +429,12 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [tr][th]List[/th][th]Default[/th][/tr]
 [tr][td]Write access[/td][td]admin[/td][/tr]
 [tr][td]Read-only[/td][td]moderator[/td][/tr]
-[tr][td]Self-adjustment[/td][td]none[/td][/tr]
+[tr][td]Debit own account[/td][td]none[/td][/tr]
 [/table]
 [list]
 [*] [b]Adjustments[/b]: need a reason and respect version checks and limits (per transaction, per admin per day, server-wide per day), each one audited.
 [*] [b]Role management needed[/b]: changing the role lists, admin limits and seasons also needs native role-management permission; economy write access alone is not enough.
-[*] [b]Your own balance[/b]: not allowed by default; your role must be on both the write-access and self-adjustment lists.
+[*] [b]Your account[/b]: with economy write access, look up your login on the Players tab and enter a positive amount and a reason. The audit log includes the transaction ID. Debits also require a role on the list for debiting your own account. You cannot freeze or unfreeze your own account.
 [*] [b]Non-English role names[/b]: if a role name has non-English characters (Chinese, accented letters, etc.), pick it in the economy admin panel; typed into the sandbox fields, those characters get corrupted on every server restart and the role silently loses its economy permissions.
 [/list]
 === Logins and existing servers

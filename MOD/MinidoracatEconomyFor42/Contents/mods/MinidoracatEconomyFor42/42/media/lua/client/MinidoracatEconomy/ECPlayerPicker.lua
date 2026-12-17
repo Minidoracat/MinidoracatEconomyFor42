@@ -79,10 +79,9 @@ function Picker:close() self.ac:close() end
 function Picker:blur() self.ac:blur() end
 function Picker:dispose() self.ac:dispose() end
 
--- Both pickers and reconciliation match the request id first. A forbidden reply without
--- context or scope can end the wait, but cannot carry records, permissions or other state.
+-- Match the id first. Neither a gate refusal nor the size guard may deliver data.
 function P.isBareDenial(args)
-    if args.ok ~= false or args.error ~= "forbidden" then return false end
+    if args.ok ~= false or (args.error ~= "forbidden" and args.error ~= "reply_too_large") then return false end
     for key in pairs(args) do
         if key ~= "requestId" and key ~= "ok" and key ~= "error" then return false end
     end
