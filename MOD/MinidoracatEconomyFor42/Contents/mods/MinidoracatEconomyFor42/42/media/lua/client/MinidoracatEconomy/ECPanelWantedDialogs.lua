@@ -754,11 +754,26 @@ function Dlg:onCandidates(args)
         local name = W.titledName(C.itemLabel(row.item), row.state)
         return tr("Wanted_Group", tostring(int(row.count)), tokens[1] and tr("Card_Join2", name, tokens[1]) or name)
     end
-    -- a copy's own title makes the label long: the box grows up to the form's width before it cuts
-    local widest = 0
-    for k = 1, #good do widest = math.max(widest, textWidth(label(k))) end
-    self.groupBox:setWidth(math.max(260, math.min(widest + 30, self.fieldW or 260)))
-    fillFitted(self.groupBox, keys, label, 1)
+    local box = self.groupBox
+    W.comboFill(box, keys, label, 1)
+    box:setWidth(W.comboWidth(box, 260, self.fieldW or 260))
+    local room = box.width - 30  -- leave the arrow clear
+    for k, option in ipairs(box.options) do
+        if textWidth(option.text) > room then
+            -- Drop the state first, then shorten only the name. Never clip the localized count.
+            local row = good[k]
+            local count = tostring(int(row.count))
+            local name = W.titledName(C.itemLabel(row.item), row.state)
+            local nameRoom = room - textWidth(tr("Wanted_Group", count, ""))
+            -- Prefer the whole issue title to a clipped "type (title)".
+            local title = row.state and row.state.title
+            if title and title ~= "" and textWidth(name) > nameRoom and textWidth(title) <= nameRoom then
+                name = title
+            end
+            option.tooltip = option.text
+            option.text = tr("Wanted_Group", count, fitText(name, nameRoom))
+        end
+    end
     self:clampQty()
     self:edited()
     self.panel:layoutDialog(self)
@@ -772,6 +787,8 @@ function Dlg:fillLines()
         return out
     end
     if #self.goodRows == 0 then out[#out + 1] = tr("Wanted_NoneToGive") end
+    local selected = self.groupBox.options[self.groupBox.selected]
+    if selected and selected.tooltip then out[#out + 1] = selected.tooltip end
     for _, row in ipairs(self.badRows) do
         out[#out + 1] = tr("Wanted_NotTaken", tostring(int(row.count)), X.verdictText(row))
     end

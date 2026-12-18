@@ -177,7 +177,7 @@ A server option; it only appears once the server allows it.
 [/list]
 [h3]Delivering[/h3]
 [list]
-[*] [b]Deliver[/b]: a seller opens an order on the Browse tab of Buy orders at a terminal, picks one payment option and delivers, in parts if they like.
+[*] [b]Deliver[/b]: a seller opens an order on the Browse tab of Buy orders at a terminal, picks one payment option and delivers, in parts if they like. The delivery list always shows the count for each group. If a name is shortened, select it to see the full name and condition below.
 [*] [b]Orders for several types[/b]: any type on the list counts, one type per delivery. The details list every type, and searching for any of them finds the order.
 [*] [b]Tax[/b]: coins pay the market sales tax; items do not.
 [*] [b]Mailed[/b]: delivered goods are mailed to the buyer, even if the buyer is offline or their mailbox is full.
