@@ -7,8 +7,10 @@
 -- (display categories -- EC.itemCategory, the class's own when a MOD script sets none -- extra
 -- fullTypes, excluded fullTypes). The file is the single source of
 -- truth, like the shop's catalog.json: the admin page edits it through Codec.update (one category
--- or one item per write, written straight back, refused with whitelist_stale when the file on disk
--- changed since the last load), and a hand edit takes effect on reload or by itself within about
+-- or one item per write) and Codec.updateCategories (a batch of categories), the listing requests
+-- through Codec.allowTypes (the item types a decision opens) - each written straight back and
+-- refused with whitelist_stale when the file on disk changed since the last load - and a hand
+-- edit takes effect on reload or by itself within about
 -- half a minute (S.watchFile). Fixed rules on top of
 -- the file: none of EC.LISTING_FIXED_TYPES (live animals; radios travel with their DeviceData,
 -- clothing with its per-part holes / blood / dirt / patches and its look, a watch or alarm clock
@@ -105,25 +107,50 @@ local wl = { categories = {}, types = {}, excludeTypes = {}, lists = {}, loadedA
 
 -- ---------- file ----------
 
-local function readFile()
+local function readLines()
     if not EC.Storage.clear(Codec.FILE) or EC.Storage.exists(Codec.FILE) ~= true then return nil end
-    local lines = EC.Storage.read(Codec.FILE, Codec.FILE_LINES_MAX)
+    return EC.Storage.read(Codec.FILE, Codec.FILE_LINES_MAX)
+end
+local function readFile()
+    local lines = readLines()
     return lines and table.concat(lines, "\n") or nil
 end
 
 -- Canonical serialisation: one array per line so a host can still hand-edit the file.
-local function writeDoc(lists)
+local function docLines(lists)
     local lines = { "{" }
     for i, field in ipairs(Codec.FIELDS) do
         local list = lists[field] or {}
         lines[#lines + 1] = '  "' .. field .. '": ' .. (#list > 0 and EC.jsonEncode(list) or "[]") .. (i < #Codec.FIELDS and "," or "")
     end
     lines[#lines + 1] = "}"
-    return EC.Storage.commit(Codec.FILE, lines, Codec.FILE_LINES_MAX)
+    return lines
+end
+local function writeDoc(lists)
+    return EC.Storage.commit(Codec.FILE, docLines(lists), Codec.FILE_LINES_MAX)
 end
 
 local function hashOf(text)
     return EC.hashHex(EC.hashUpdate(EC.hashInit(), text))
+end
+-- The hash the file will load with once `lines` are written: Storage.commit verifies every line
+-- and readFile joins them with "\n", so this is exact.
+local function linesHash(lines)
+    return hashOf(table.concat(lines, "\n"))
+end
+
+-- An admin edit waits while the listing requests hold a whitelist write half applied (their intent
+-- names the hash the whitelist is about to have); their own Codec.allowTypes is the write they
+-- wait for. Only that intent (R.writing), not any trouble of the requests file: a request store
+-- that cannot be read must not lock the whitelist. Looked up at call time: ECListingRequests
+-- loads after this file.
+local function requestsBusy()
+    local Rq = EC.ListingRequests
+    return Rq ~= nil and type(Rq.writing) == "function" and Rq.writing() == true
+end
+
+local function validCategory(cat)
+    return type(cat) == "string" and cat ~= "" and #cat <= 64 and not string.find(cat, "[%c%s]")
 end
 
 -- Array of short strings -> set + de-duplicated ordered list; nil, failure when malformed. A
@@ -181,6 +208,7 @@ local function loadText(text)
     wl.lists = lists
     wl.counts = counts
     wl.loadedAt = EC.now()
+    wl.loaded = true
     wl.error = nil
     wl.hash = hashOf(text)
     return true
@@ -235,14 +263,15 @@ end
 --                                                             clears both)
 -- Returns ok, err. Refused with whitelist_stale when the file on disk no longer matches what was
 -- loaded (a hand edit the page would otherwise overwrite): the server takes it in by itself
--- (S.watchFile); reload does it at once.
+-- (S.watchFile); reload does it at once. whitelist_busy while a listing-request decision is being
+-- applied (requestsBusy).
 function Codec.update(args, actor)
     if type(args) ~= "table" then return false, "invalid_args" end
     local target, field, before, after
     local lists = { categories = wl.lists.categories, types = wl.lists.types, excludeTypes = wl.lists.excludeTypes, modDataKeys = wl.lists.modDataKeys }
     if args.category ~= nil then
         local cat = args.category
-        if type(cat) ~= "string" or cat == "" or #cat > 64 or string.find(cat, "[%c%s]") or type(args.allowed) ~= "boolean" then return false, "invalid_args" end
+        if not validCategory(cat) or type(args.allowed) ~= "boolean" then return false, "invalid_args" end
         target, field = cat, "category"
         before = wl.categories[cat] == true
         after = args.allowed
@@ -266,6 +295,7 @@ function Codec.update(args, actor)
     else
         return false, "invalid_args"
     end
+    if requestsBusy() then return false, "whitelist_busy" end
     local onDisk = readFile()
     if onDisk == nil or hashOf(onDisk) ~= wl.hash then return false, "whitelist_stale" end
     if not writeDoc(lists) then return false, "file_write_failed" end
@@ -277,6 +307,58 @@ function Codec.update(args, actor)
     X.emit("admin.whitelist", { target = target, field = field, before = before, after = after, actor = actor })
     X.audit({ action = "whitelist", target = target, field = field, before = tostring(before), after = tostring(after), admin = actor })
     return true
+end
+
+-- The rules in force as one string (the hash of the loaded file), or nil while the file is refused
+-- or the one on disk is not the one loaded (a hand edit not taken in yet, an unreadable file): a
+-- decision made against nil is refused. Reads the file each call: once per reply, never per item.
+function Codec.ruleRev()
+    local rev = Codec.currentRuleRev()
+    if rev == nil then return nil end
+    local onDisk = readFile()
+    if onDisk == nil or hashOf(onDisk) ~= rev then return nil end
+    return rev
+end
+
+-- The revision of the rules loaded now, without reading the file (nil before the first load or
+-- while the file is refused): for a cached answer; a decision checks Codec.ruleRev.
+function Codec.currentRuleRev()
+    if wl.error ~= nil or not wl.loaded then return nil end
+    return wl.hash
+end
+
+-- Is this type allowed by its own entry in the loaded file (types, and not excluded)?
+function Codec.explicitlyAllowed(fullType)
+    return type(fullType) == "string" and wl.types[fullType] == true and wl.excludeTypes[fullType] ~= true
+end
+
+local function sameLines(a, b)
+    if a == nil or #a ~= #b then return false end
+    for i = 1, #b do if a[i] ~= b[i] then return false end end
+    return true
+end
+
+-- Writes `lines` (docLines) over exactly `before` (the file as checked: Storage.commit refuses
+-- when the disk holds anything else) and loads them back. true, or false and `uncertain`: false
+-- when the file is seen to be still `before` (nothing changed), true when that cannot be shown
+-- (the write may have landed, or the file is unreadable or pending).
+local function commitLines(lines, before)
+    if EC.Storage.commit(Codec.FILE, lines, Codec.FILE_LINES_MAX, false, before) then
+        local ok, err = Codec.load()
+        if ok and wl.hash == linesHash(lines) then return true end
+        EC.log("whitelist.json not as written after the server wrote it: " .. EC.jsonEncode(err or { hash = wl.hash }))
+        return false, true
+    end
+    return false, not sameLines(readLines(), before)
+end
+
+-- The file on disk as lines when it is the one loaded (the rules a decision was made against), or
+-- nil.
+local function loadedLines()
+    if Codec.currentRuleRev() == nil then return nil end
+    local lines = readLines()
+    if lines == nil or linesHash(lines) ~= wl.hash then return nil end
+    return lines
 end
 
 -- The audit says what happened as facts: ok and the file hashes before and after, and for a
@@ -943,6 +1025,255 @@ function Codec.typeAllowed(fullType)
     if Codec.uniqueTypes[fullType] then return false, "not_whitelisted", "unique" end
     if EC.isFixedType(script) then return false, "not_whitelisted", "fixed" end
     if not wl.types[fullType] and not wl.categories[EC.itemCategory(script)] then return false, "not_whitelisted", "category" end
+    return true
+end
+
+-- ---------- listing requests (ECListingRequests) and category batches ----------
+
+Codec.BATCH_MAX = 1024     -- categories in one admin batch (the item universe has a few hundred)
+
+-- A table that is exactly an array of 1..max values (no other keys, no holes): its length, or nil.
+-- The client builds these packets.
+local function strictArray(t, max)
+    if type(t) ~= "table" then return nil end
+    local n, count = #t, 0
+    for k in pairs(t) do
+        if type(k) ~= "number" or k ~= math.floor(k) or k < 1 or k > n then return nil end
+        count = count + 1
+    end
+    if count ~= n or n == 0 or n > max then return nil end
+    return n
+end
+
+local function strictFlag(value)
+    if type(value) ~= "boolean" then error("unreadable script flag") end
+    return value
+end
+
+local function strictType(script, name)
+    local t = ItemType ~= nil and ItemType[name] or nil
+    if t == nil then error("ItemType." .. name .. " unavailable") end
+    return strictFlag(script:isItemType(t))
+end
+-- category, weapon part, fixed class (EC.LISTING_FIXED_TYPES), hidden or obsolete - read strictly:
+-- raises when any of it cannot be read. EC.isFixedType and EC.classCategory answer "not fixed" /
+-- "Item" when the script cannot be asked, which must not open anything here.
+local function strictFacts(script)
+    local hidden = strictFlag(script:isHidden()) or strictFlag(script:getObsolete())
+    if select("#", script:getDisplayCategory()) ~= 1 then error("unreadable category") end
+    local fixed = false
+    for _, name in ipairs(EC.LISTING_FIXED_TYPES) do
+        if strictType(script, name) then fixed = true end
+    end
+    local isPart = strictType(script, "WEAPON_PART")
+    local category = EC.itemCategory(script)
+    if type(category) ~= "string" or category == "" or #category > 128 or string.find(category, "%c") then
+        error("category unreadable")
+    end
+    return category, isPart, fixed, hidden
+end
+
+-- May players ask for this one item type to be opened? ok, category, reason. The category is
+-- EC.itemCategory of its script (nil when there is none or it cannot be read). Refused with reason
+-- "allowed" when Codec.typeAllowed already lets it through, "blocked" when no request may open it
+-- (excluded, blocked or unique type, fixed class, a weapon part, a hidden or obsolete script) and
+-- "missing" for a removed script; "unknown" for a failed lookup, which must not close a case.
+function Codec.requestableType(fullType)
+    if type(fullType) ~= "string" or #fullType > 128 or not string.match(fullType, "^[%w_%-]+%.[%w_%.%-]+$") then
+        return false, nil, "unknown"
+    end
+    local ok, script = pcall(function()
+        local function found(...)
+            if select("#", ...) ~= 1 then error("item lookup failed") end
+            return (...)
+        end
+        return found(ScriptManager.instance:FindItem(fullType))
+    end)
+    if not ok then return false, nil, "unknown" end
+    if script == nil then return false, nil, "missing" end
+    local read, category, isPart, fixed, hidden = pcall(strictFacts, script)
+    if not read then return false, nil, "unknown" end
+    if wl.excludeTypes[fullType] or Codec.blockedTypes[fullType] or Codec.uniqueTypes[fullType] or fixed then
+        return false, category, "blocked"
+    end
+    if wl.types[fullType] or wl.categories[category] then return false, category, "allowed" end
+    if isPart or hidden then return false, category, "blocked" end
+    return true, category
+end
+
+-- The same for an item in hand: its type must be requestable and the item itself tradeable as it
+-- is now. A failed state check answers that state's code (Codec.stateCheck: container_not_empty,
+-- equipped, ...); a part carried inside it that no listing may take is "blocked".
+function Codec.requestableItem(item, cache)
+    local fullType = item ~= nil and call(item, "getFullType") or nil
+    local fact = cache and cache[fullType]
+    local ok, category, reason
+    if fact then
+        ok, category, reason = fact.ok, fact.category, fact.reason
+    else
+        ok, category, reason = Codec.requestableType(fullType)
+        if cache and fullType then cache[fullType] = { ok = ok, category = category, reason = reason } end
+    end
+    if not ok then return false, category, reason end
+    if EC.itemCategory(item) ~= category then return false, category, "unknown" end
+    for _, part in ipairs(carriedParts(item)) do
+        if wl.excludeTypes[call(part, "getFullType")] then return false, category, "blocked" end
+    end
+    if Codec.carriedRefusal(item) then return false, category, "blocked" end
+    -- equipped in any way, a heavy item held in both hands too (stateCheck lets that one trade)
+    if call(item, "isEquipped") == true then return false, category, "equipped" end
+    local pass, state = Codec.stateCheck(item, false)
+    if not pass then return false, category, state end
+    return true, category
+end
+
+-- The file as it will be once `types` are allowed: lines, hash, and the file as it is now - or nil,
+-- err. Every type must be requestable now (Codec.requestableType) and listed once; the rules must
+-- still be the ones the caller decided against (`expectedHash`, Codec.ruleRev) and the file on
+-- disk the one loaded.
+local function allowPlan(types, expectedHash)
+    local n = strictArray(types, Codec.BATCH_MAX)
+    if not n or type(expectedHash) ~= "string" then return nil, "invalid_args" end
+    local seen, add = {}, {}
+    for i = 1, n do
+        local ft = types[i]
+        if type(ft) ~= "string" or seen[ft] then return nil, "invalid_args" end
+        seen[ft] = true
+        if not Codec.requestableType(ft) then return nil, "not_eligible" end
+        add[i] = ft
+    end
+    local before = loadedLines()
+    if not before or wl.hash ~= expectedHash then return nil, "whitelist_stale" end
+    local lists = { categories = wl.lists.categories, types = {}, excludeTypes = wl.lists.excludeTypes }
+    for i, v in ipairs(wl.lists.types) do lists.types[i] = v end
+    for _, ft in ipairs(add) do lists.types[#lists.types + 1] = ft end
+    local lines = docLines(lists)
+    return lines, linesHash(lines), before, add
+end
+
+-- The rule revision the whitelist will have once Codec.allowTypes(types, expectedHash) is written,
+-- or nil, err (invalid_args / not_eligible / whitelist_stale) - the same checks, nothing written.
+function Codec.allowHash(types, expectedHash)
+    local lines, hash = allowPlan(types, expectedHash)
+    if not lines then return nil, hash end
+    return hash
+end
+
+-- Allows every one of `types` in one write, or none: true, or false, err, uncertain. err is
+-- invalid_args / not_eligible / whitelist_stale (nothing written, uncertain false) or
+-- file_write_failed, where uncertain says whether the file may have changed (false: it is seen
+-- unchanged; true: that cannot be shown - the write may have landed). The listing requests' own
+-- write, so not held by requestsBusy; they broadcast market.whitelist themselves.
+function Codec.allowTypes(types, expectedHash, actor)
+    local lines, err, before, list = allowPlan(types, expectedHash)
+    if not lines then return false, err, false end
+    local ok, uncertain = commitLines(lines, before)
+    if not ok then return false, "file_write_failed", uncertain end
+    X.emit("admin.whitelist", { field = "types", targets = list, after = "allow", actor = actor })
+    -- the list goes to the audit files only: the ModData ring keeps one short row
+    X.audit({ action = "whitelist", target = "types", field = "type", before = "inherit", after = "allow",
+        count = #list, admin = actor }, { targets = list })
+    return true
+end
+
+-- Which display categories an admin batch may open: { categories = sorted names, held = {
+-- { category, reason }, ... }, ok = { [name] = true } }. The categories are those of the listed
+-- scripts (hidden, obsolete and fixed ones left out, as the admin page's universe). Held instead:
+-- one with a weapon part in it, hidden or obsolete ones included ("weapon_part": opening it would
+-- open every sight and stock in it), one whose name Codec.update cannot carry ("unknown") - and
+-- every one ("unknown") when any script could not be read (strictFacts): that script may be a
+-- weapon part in any category. Scanned once (scripts do not change while the server runs, and an
+-- unreadable one stays so); a scan with no scripts at all (no script manager yet) is not kept.
+local batchScan = nil
+local function scanCategories()
+    if batchScan then return batchScan end
+    local ok, all = pcall(function() return ScriptManager.instance:getAllItems() end)
+    local okSize, n = false, 0
+    if ok and all ~= nil then okSize, n = pcall(function() return all:size() end) end
+    if not okSize or type(n) ~= "number" then n = 0 end
+    local listed, part, failed = {}, {}, false
+    for i = 0, n - 1 do
+        local okGet, script = pcall(function() return all:get(i) end)
+        local read, cat, isPart, fixed, hidden = false, nil, false, false, false
+        if okGet and script ~= nil then read, cat, isPart, fixed, hidden = pcall(strictFacts, script) end
+        if not read then
+            failed = true
+        else
+            if isPart then part[cat] = true end
+            if not fixed and not hidden then listed[cat] = true end
+        end
+    end
+    local scan = { categories = {}, held = {}, ok = {} }
+    for cat in pairs(listed) do
+        if part[cat] then scan.held[#scan.held + 1] = { category = cat, reason = "weapon_part" }
+        elseif failed or not validCategory(cat) then scan.held[#scan.held + 1] = { category = cat, reason = "unknown" }
+        else
+            scan.categories[#scan.categories + 1] = cat
+            scan.ok[cat] = true
+        end
+    end
+    EC.sortSafe(scan.categories, function(a, b) return a < b end)
+    EC.sortSafe(scan.held, function(a, b) return a.category < b.category end)
+    if failed then EC.log("whitelist batch: some item scripts could not be read, no category may be opened in a batch") end
+    if n > 0 then batchScan = scan end
+    return scan
+end
+
+-- What the admin page may offer in a batch (a copy: the reply must not share the cached tables).
+function Codec.batchInfo()
+    local scan = scanCategories()
+    local out = { categories = {}, held = {} }
+    for i, cat in ipairs(scan.categories) do out.categories[i] = cat end
+    for i, h in ipairs(scan.held) do out.held[i] = { category = h.category, reason = h.reason } end
+    return out
+end
+
+-- One admin batch over display categories, the client's packet itself: { action = "batch",
+-- categories = { name, ... }, allowed = bool, ruleRev = Codec.ruleRev() the page drew from,
+-- requestId } and no other key. All or nothing: opening takes only batchInfo's categories (a
+-- held one is opened one at a time, Codec.update); closing takes any category, held ones and
+-- those the scripts no longer have included. Categories already as asked are skipped; nothing to
+-- change is ok with no write. Types and exclusions are never touched. Returns ok, err
+-- (invalid_args / whitelist_busy / whitelist_stale / not_eligible / file_write_failed).
+Codec.BATCH_KEYS = { action = true, categories = true, allowed = true, ruleRev = true, requestId = true }
+function Codec.updateCategories(args, actor)
+    if type(args) ~= "table" or type(args.allowed) ~= "boolean" or type(args.ruleRev) ~= "string" then return false, "invalid_args" end
+    for k in pairs(args) do
+        if not Codec.BATCH_KEYS[k] then return false, "invalid_args" end
+    end
+    local cats, allowed = args.categories, args.allowed
+    local n = strictArray(cats, Codec.BATCH_MAX)
+    if not n then return false, "invalid_args" end
+    local seen, change = {}, {}
+    for i = 1, n do
+        local cat = cats[i]
+        if type(cat) ~= "string" or cat == "" or #cat > 128 or string.find(cat, "%c") or seen[cat] then return false, "invalid_args" end
+        seen[cat] = true
+    end
+    if requestsBusy() then return false, "whitelist_busy" end
+    local before = loadedLines()
+    if not before or wl.hash ~= args.ruleRev then return false, "whitelist_stale" end
+    local scan = allowed and scanCategories() or nil
+    for i = 1, n do
+        local cat = cats[i]
+        if allowed and not scan.ok[cat] then return false, "not_eligible" end
+        if (wl.categories[cat] == true) ~= allowed then change[#change + 1] = cat end
+    end
+    if #change == 0 then return true end
+    local drop, keep = {}, {}
+    for _, cat in ipairs(change) do drop[cat] = true end
+    for _, cat in ipairs(wl.lists.categories) do
+        if not drop[cat] then keep[#keep + 1] = cat end
+    end
+    if allowed then
+        for _, cat in ipairs(change) do keep[#keep + 1] = cat end
+    end
+    if not commitLines(docLines({ categories = keep, types = wl.lists.types, excludeTypes = wl.lists.excludeTypes }), before) then
+        return false, "file_write_failed"
+    end
+    X.emit("admin.whitelist", { field = "categories", targets = change, after = allowed, actor = actor })
+    X.audit({ action = "whitelist", target = "categories", field = "category", before = tostring(not allowed),
+        after = tostring(allowed), count = #change, admin = actor }, { targets = change })
     return true
 end
 

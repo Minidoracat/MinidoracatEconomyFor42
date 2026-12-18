@@ -120,6 +120,13 @@ A server option; it only appears once the server allows it.
 [*] [b]Fees[/b]: the seller pays the sales tax; listing fees are not refunded; unsold listings return to your mailbox when they expire.
 [*] [b]Rules[/b]: tax and fee sit beside the market title; the Rules button (top right) has the full text.
 [/list]
+[h3]Listing requests[/h3]
+{{img:14-listing-requests-en.jpg}}
+[list]
+[*] [b]Request an item type[/b]: if enabled, select an item at a terminal when only its category prevents listing. Nothing leaves your bag and there is no charge. You may have up to 5 requests pending.
+[*] [b]Support and follow[/b]: one pending request per item type, server-wide. Its author counts as the first supporter. You can support up to 20 other requests without owning the items. Withdrawing support does not cancel a request. Popularity never grants approval.
+[*] [b]Results[/b]: the market shows progress and counts. Participants get a new result indicator. Approval allows the type, but you still have to list the item. After a rejection, everyone must wait 7 days to request that type again unless an admin opens it sooner.
+[/list]
 [h3]Drag in or right-click[/h3]
 [list]
 [*] [b]Drag items in[/b]: drag an item from your bag, a bag you carry, a container or the floor onto the market, auction or shop page of the Economy Center to open the listing, auction or sell window with that item already picked.
@@ -365,6 +372,13 @@ A server option.
 [*] [b]Drafts only[/b]: it never lists or prices anything by itself; players without admin rights get nothing.
 [/list]
 === ⚙️ Listing whitelist
+[h3]Bulk changes and review[/h3]
+{{img:15-admin-review-en.jpg}}
+[list]
+[*] [b]Categories[/b]: choose open or close, then select categories individually or across all matching pages. Paging keeps your selection; changing filters clears it. Preview before applying. Item exceptions remain intact. Categories with missing information or weapon parts cannot be opened in bulk.
+[*] [b]Item requests[/b]: off by default. Sort by wait time or support, select up to 20 types manually and check their full codes before approving or choosing a rejection reason. Approval applies to that type for everyone. All other checks still apply. If a rule or case changed, refresh and select again.
+[*] [b]Outside the game[/b]: the separately installed host tool lists all pending requests and the last 30 days of results. Accepting external decisions is a separate switch, off by default. The server must be running and syncing. Check the matching receipt before treating a batch as complete.
+[/list]
 [h3]Categories closed by default[/h3]
 [table]
 [tr][th]Items[/th][th]Categories to open[/th][/tr]
@@ -575,7 +589,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [/list]
 [h3]Why can't I list my item?[/h3]
 [list]
-[*] Listing needs the server whitelist plus supported item types and state checks, so [b]not every modded item can be traded[/b]. The picker shows each item's category and why it is refused; ask an admin to open a closed category.
+[*] [b]Not every modded item can be traded[/b]. The picker shows why the item cannot be listed. If only its category is closed and requests are enabled, request that item type at a terminal or support an existing request.
 [*] Live animals and annotated maps (stash maps) can never be listed, whatever the whitelist; neither can rotten food, equipped or broken items, bags or key rings with something inside, written or locked notes and paper, poisonous or poisoned food, fertilized eggs, containers with more than one fluid, or devices holding a disc or tape.
 [*] The listing picker's verdict is what counts; it explains why and what to do.
 [/list]
@@ -587,7 +601,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [/list]
 [h3]Can I list clothing, watches, bags, keys or furniture?[/h3]
 [list]
-[*] Yes, once the server opens their categories in the whitelist (watches are Accessories; bags, keys, furniture and pocket watches are closed by default).
+[*] Yes, if the whitelist allows the item type or its category. Watches are Accessories. The categories for bags, keys, furniture and pocket watches are closed by default.
 [*] Holes, patches, blood, dirt, wetness, colour, alarm settings, key IDs, a padlock's key count, a lamp's bulb and colour, a radio's saved channels and a hand-built radio's stats reach the buyer as they are; empty bags and key rings first.
 [*] Take clothing off first: the picker marks "Wearing" and "In hand". A patch sewn over a hole cannot be kept: remove it, or at Tailoring 8+ remove it and repair the hole with the same fabric.
 [/list]

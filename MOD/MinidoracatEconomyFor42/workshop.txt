@@ -28,11 +28,12 @@ description=[h2]✨ Features[/h2]
 description=[list]
 description=[*] [b]Login and wallet[/b]: the same server login keeps both currencies, even if you switch Steam accounts. Merged logins still share a wallet.
 description=[*] [b]Shop and market[/b]: buy and sell items, bid at auctions or place buy orders. Shops can buy items back in batches at fixed or random times.
+description=[*] [b]Listing requests[/b]: if enabled, request an item type, support a request and follow the results. Admins can review requests or change categories in batches.
 description=[*] [b]Transfers[/b]: send money directly to another player if the server allows it
 description=[*] [b]Terminals and radio[/b]: follow the arrow to a terminal or tune in for market news
 description=[*] [b]Mailbox[/b]: collect purchases and returns, even after your character dies
 description=[*] [b]Rewards and seasons[/b]: earn daily rewards and reach survival milestones
-description=[*] [b]Admin panel[/b]: review trading reports and legacy logins
+description=[*] [b]Admin panel[/b]: review trading reports and legacy logins. Admins with write access can credit their own accounts. A reason is required and every credit is logged.
 description=[*] [b]Paid slots for other mods[/b]: buy or rent extra slots
 description=[/list]
 description=📖 [b]Feature details, server setup & administration, FAQ:[/b] [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817846538]Economy Mod Guide: Player Features, Server Setup & Administration[/url]

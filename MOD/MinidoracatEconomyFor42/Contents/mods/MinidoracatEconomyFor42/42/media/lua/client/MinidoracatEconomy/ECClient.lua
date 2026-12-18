@@ -922,7 +922,91 @@ C.marketListeners = {}
 function C.onMarket(fn) C.marketListeners[#C.marketListeners + 1] = fn end
 
 
+-- ---------- listing requests ----------
+-- The entry state of the player's listing requests, from the newest market.browse /
+-- market.candidates `requests` or listing.requests reply: { enabled, pending, ruleRev, error?,
+-- mineCount, supportCount, unread }. nil, `enabled` false or an `error` hides every entry.
+C.listingInfo = nil
+C.listingListeners = {}
+-- fn(kind, args): kind "player" (listing.requests reply), "admin" (admin.requests reply) or
+-- "changed" (listing.changed: some case moved, an open view reads again). Each view matches the
+-- requestId it sent itself.
+function C.onListing(fn) C.listingListeners[#C.listingListeners + 1] = fn end
+
+-- listing.requests is one command for reads and writes, and the server drops a second one from
+-- the same login inside its window without a reply. Its one slot lives here, not in a dialog: a
+-- dialog closed and opened again (or a second one) waits for the command the first one sent.
+-- One in flight, the next LISTING_GAP_MS after the answer (or after LISTING_TIMEOUT_MS without one).
+local LISTING_GAP_MS, LISTING_TIMEOUT_MS = 650, 8000
+local listingSlot = {}         -- { id = requestId in flight, at = its send, doneAt }
+-- Request ids up to this counter belong to an account this client has left (clearAccount).
+local listingRetired = 0
+local function listingRetiredId(id)
+    local seq = type(id) == "string" and string.match(id, "%-(%d+)$") or nil
+    return seq ~= nil and tonumber(seq) <= listingRetired
+end
+
+-- Whether a player listing.requests may go out now (frees a slot whose answer never came).
+function C.listingReady()
+    local slot, now = listingSlot, EC.now()
+    if slot.id ~= nil and now - slot.at > LISTING_TIMEOUT_MS then slot.id, slot.doneAt = nil, now end
+    return slot.id == nil and (slot.doneAt == nil or now - slot.doneAt >= LISTING_GAP_MS)
+end
+-- The player command `requestId` is still waiting for its answer.
+function C.listingInFlight(requestId) return requestId ~= nil and listingSlot.id == requestId end
+
+-- args go out as given (requestId included); `admin` picks the admin command, which keeps its own
+-- pacing (ECAdminRequests). A player command while the slot is taken is not sent: false.
+function C.listingRequest(args, admin)
+    if not admin then
+        if not C.listingReady() then return false end
+        listingSlot.id, listingSlot.at = args.requestId, EC.now()
+    end
+    send(admin and "admin.requests" or "listing.requests", args)
+    return true
+end
+-- New requests and support: only while the server takes them.
+function C.listingOpen()
+    local info = C.listingInfo
+    return info ~= nil and info.enabled == true and info.error == nil
+end
+-- The way in to the player's own cases: while open, and after it closed too for a player with an
+-- unread result, an open request or a support to look at (or withdraw). Never on a server that
+-- has had none of them.
+function C.listingVisible()
+    local info = C.listingInfo
+    if info == nil or info.error ~= nil then return false end
+    return info.enabled == true or (tonumber(info.unread) or 0) > 0 or (tonumber(info.mineCount) or 0) > 0
+        or (tonumber(info.supportCount) or 0) > 0
+end
+
+-- A result the player took part in is told once, when the unread count grows. An answer to a
+-- request of an account this client has left says nothing about the current one.
+local function noteListing(info, requestId)
+    if listingRetiredId(requestId) then return end
+    local was = tonumber(C.listingInfo and C.listingInfo.unread) or 0
+    C.listingInfo = type(info) == "table" and info or nil
+    local unread = tonumber(C.listingInfo and C.listingInfo.unread) or 0
+    if C.listingVisible() and unread > was then
+        C.toast(getText("IGUI_MinidoracatEconomy_Request_NewToast", tostring(unread)))
+    end
+end
+
+handlers["listing.requests"] = function(args)
+    if args.requestId ~= nil and args.requestId == listingSlot.id then listingSlot.id, listingSlot.doneAt = nil, EC.now() end
+    if listingRetiredId(args.requestId) then return end
+    -- a refusal without data (no permission) leaves the entry as it was
+    if args.enabled ~= nil then
+        noteListing({ enabled = args.enabled, pending = args.pending, ruleRev = args.ruleRev, error = args.error == "read_failed"
+            and args.error or nil, mineCount = args.mineCount, supportCount = args.supportCount, unread = args.unread }, args.requestId)
+    end
+    notify(C.listingListeners, "listing", "player", args)
+end
+handlers["admin.requests"] = function(args) notify(C.listingListeners, "listing", "admin", args) end
+handlers["listing.changed"] = function(args) notify(C.listingListeners, "listing", "changed", args) end
+
 handlers["market.browse"] = function(args)
+    noteListing(args.requests, args.requestId)
     notify(C.marketListeners, "market", "browse", args)
 end
 
@@ -940,6 +1024,7 @@ handlers["market.mine"] = function(args)
 end
 
 handlers["market.candidates"] = function(args)
+    noteListing(args.requests, args.requestId)
     C.candidates = args
     notify(C.marketListeners, "market", "candidates", args)
 end
@@ -1367,6 +1452,11 @@ local function clearAccount()
     C.candidates = nil
     C.marketHistory = nil
     C.auction, C.myAuctions, C.auctionHistory = nil, nil, nil
+    -- listing requests: the summary was the old account's; its answers still on the way are
+    -- dropped, and the login's command window still runs from the one in flight
+    C.listingInfo = nil
+    listingRetired = requestCounter
+    if listingSlot.id ~= nil then listingSlot.id, listingSlot.doneAt = nil, EC.now() end
     checkinRequestId = nil
 end
 

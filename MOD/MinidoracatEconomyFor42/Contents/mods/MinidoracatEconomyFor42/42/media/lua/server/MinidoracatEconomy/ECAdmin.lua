@@ -760,6 +760,15 @@ function A.sizeEstimate()
     return bytes
 end
 
+-- The overview's whitelist card: counts, the rule revision and the listing requests' counts
+-- (requests.pending drives the badge; nil while ECListingRequests is not loaded).
+local function whitelistSummary()
+    local s = Codec.status()
+    s.ruleRev = Codec.ruleRev()
+    s.requests = EC.ListingRequests and EC.ListingRequests.info() or nil
+    return s
+end
+
 function A.system(write, manage)
     local ms = EC.now()
     local accounts, frozen = 0, 0
@@ -801,7 +810,7 @@ function A.system(write, manage)
         auctions = S.Auction and S.Auction.stats() or nil,
         -- open buy orders, and how many are held on a refund the ledger refused (ECWanted)
         wanted = S.Wanted and S.Wanted.stats() or nil,
-        whitelist = Codec.status(),
+        whitelist = whitelistSummary(),
         -- rollback ledgers this start could not read in full: letters minted up to one are not
         -- claimable and transfers up to one are held until it leaves the recent-starts history
         ledgerGaps = S.Recovery and S.Recovery.ledgerGaps() or nil,
@@ -1339,17 +1348,23 @@ S.handlers["admin.auctions"] = function(player, args)
     S.reply(player, "admin.auctions", res)
 end
 
--- admin.whitelist {action=status|set|reload, category?, allowed?, fullType?, mode?, requestId}: the
--- listing whitelist file. status = counts + the four lists (read gate); set = one edit written
--- back into whitelist.json (write gate, audited; see Codec.update); reload = re-read the file
--- (write gate). Every reply carries the whole document so the page redraws from one source.
+-- admin.whitelist {action=status|set|batch|reload, category?, allowed?, fullType?, mode?,
+-- categories?, ruleRev?, requestId}: the listing whitelist file. status = counts + the four lists
+-- (read gate); set = one edit written back into whitelist.json (write gate, audited; see
+-- Codec.update); batch = many display categories switched at once (write gate; see
+-- Codec.updateCategories); reload = re-read the file (write gate). Every reply carries the whole
+-- document, the rule revision, what a batch may switch and the listing requests' counts, so the
+-- page redraws from one source.
 S.handlers["admin.whitelist"] = function(player, args)
     local action = type(args) == "table" and args.action or "status"
-    local write = action == "set" or action == "reload"
+    local write = action == "set" or action == "batch" or action == "reload"
     if not gate(player, "admin.whitelist", write, type(args) == "table" and args.requestId or nil) then return end
     local res = { ok = true }
     if action == "set" then
         local ok, err = Codec.update(args, S.principal(player))
+        if not ok then res = { ok = false, error = err } end
+    elseif action == "batch" then
+        local ok, err = Codec.updateCategories(args, S.principal(player))
         if not ok then res = { ok = false, error = err } end
     elseif action == "reload" then
         local ok, err = Codec.reload(S.principal(player))
@@ -1361,6 +1376,9 @@ S.handlers["admin.whitelist"] = function(player, args)
     end
     if type(args) == "table" then res.requestId = args.requestId end
     res.whitelist = Codec.status(true)
+    res.ruleRev = Codec.ruleRev()
+    res.batch = Codec.batchInfo()
+    res.requests = EC.ListingRequests and EC.ListingRequests.info() or nil
     res.perms = { read = true, write = A.isAdmin(player) }
     S.reply(player, "admin.whitelist", res)
 end

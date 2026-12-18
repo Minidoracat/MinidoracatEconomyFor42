@@ -947,9 +947,19 @@ function MarketDialog:createChildren()
     local only = getText(T .. "Market_OnlyListable")
     self.onlyButton = Button.create(0, 0, textWidth(only) + 30, math.max(CHIP_H, fontH.small + 10),
         only, self, MarketDialog.onOnlyListable, "chip")
-    self.onlyListable = true             -- the backpack is mostly unlistable: start on the useful half
+    self.pickFilter = "listable"         -- the backpack is mostly unlistable: start on the useful half
     self.onlyButton.active = true
     self:addChild(self.onlyButton)
+    -- listing requests (shown while the server's are open): the blocked items a request could
+    -- open, and the way to every request
+    local asks = getText(T .. "Request_Filter", "0")
+    self.requestButton = Button.create(0, 0, textWidth(asks) + 30, self.onlyButton.height, asks, self,
+        MarketDialog.onRequestable, "chip")
+    self.requestButton.fullTitle = asks
+    self:addChild(self.requestButton)
+    self.filterButtons = { listable = self.onlyButton, requestable = self.requestButton }
+    self.boardButton = Button.create(0, 0, 60, CHIP_H, "", self, MarketDialog.onBoard, "chip")
+    self:addChild(self.boardButton)
     -- auction duration chips: one per preset, retitled when the create step opens (the sandbox
     -- range decides which of them exist, so they are built once and hidden until then)
     self.hourButtons = {}
@@ -1021,6 +1031,7 @@ function MarketDialog:keyboardTargets()
         -- (Focus.drawCaption), which is where the status line reads the focused tile out
         out[#out + 1] = { kind = "list", control = self.pickList }
         out[#out + 1] = { kind = "button", control = self.onlyButton, label = self.onlyButton.fullTitle }
+        out[#out + 1] = { kind = "button", control = self.requestButton, label = self.requestButton.fullTitle }
     else
         -- the reader holds every value of this step: the ring scrolls it, and never focuses it
         out[#out + 1] = { kind = "scroll", control = self.summaryBox, focusable = false,
@@ -1044,7 +1055,7 @@ function MarketDialog:keyboardTargets()
         out[#out + 1] = { kind = "entry", control = self.minutesEntry._entry, frame = self.minutesEntry,
             label = getText(T .. "Auction_CustomMinutes") }
     end
-    out[#out + 1] = { kind = "group", controls = { self.confirmButton, self.cancelButton },
+    out[#out + 1] = { kind = "group", controls = { self.boardButton, self.confirmButton, self.cancelButton },
         label = getText(T .. "Kb_Dialog_Actions") }
     return out
 end
@@ -1102,26 +1113,54 @@ function MarketDialog:minutesValue()
 end
 function MarketDialog:onPriceChanged() self.message = nil end
 
-function MarketDialog:onOnlyListable()
-    self.onlyListable = not self.onlyListable
-    self.onlyButton.active = self.onlyListable
+-- `id`: "listable", "requestable" (listing requests) or "all". Each chip toggles its own filter
+-- against "all".
+function MarketDialog:setPickFilter(id)
+    self.pickFilter = id
+    self.onlyButton.active = id == "listable"
+    self.requestButton.active = id == "requestable"
     self.pickNote = nil
     self:rebuildGrid()
+end
+
+function MarketDialog:onOnlyListable()
+    self:setPickFilter(self.pickFilter == "listable" and "all" or "listable")
+end
+
+function MarketDialog:onRequestable()
+    self:setPickFilter(self.pickFilter == "requestable" and "all" or "requestable")
+end
+
+function MarketDialog:onBoard()
+    local unread = math.floor(tonumber(C.listingInfo and C.listingInfo.unread) or 0)
+    self.panel:openRequests({ tab = unread > 0 and "mine" or "pending", forAuction = self.forAuction })
 end
 
 -- Candidates -> strips of gridCols tiles, dropping the unlistable ones while the filter is on.
 -- Called on a fresh snapshot, on the filter chip, and when a resize changes the column count.
 local function listable(e) return e.ok end
+local FILTERS = { listable = listable, requestable = W.requestRow }
 
 function MarketDialog:rebuildGrid()
     local rows = self.panel.candidateRows or {}
-    local count = 0
+    local count, asks = 0, 0
     for i = 1, #rows do
         if rows[i].ok then count = count + 1 end
+        if W.requestRow(rows[i]) then asks = asks + 1 end
     end
-    local grid, shown = W.gridStrips(rows, self.gridCols, self.onlyListable and listable or nil)
+    -- the requests closed under an open picker: their filter goes with them
+    if self.pickFilter == "requestable" and not C.listingOpen() then
+        self.pickFilter, self.requestButton.active, self.onlyButton.active = "all", false, false
+    end
+    local grid, shown = W.gridStrips(rows, self.gridCols, FILTERS[self.pickFilter])
     self.candTotal, self.candListable, self.candShown = #rows, count, shown
     self.pickList:setItems(grid)
+    local title = getText(T .. "Request_Filter", tostring(asks))
+    if self.requestButton.fullTitle ~= title then
+        self.requestButton.fullTitle = title
+        self.requestButton:setWidth(textWidth(title) + 30)
+        U.setButtonTitle(self.requestButton, title)
+    end
 end
 
 -- Whole numbers only: the entry filters the keyboard, this filters a paste.
@@ -1363,6 +1402,21 @@ function MarketDialog:layoutInside(maxW, maxH)
     for _, b in ipairs(self.currencyButtons) do b:setVisible(curChips) end
     self.pickList:setVisible(pick)
     self.onlyButton:setVisible(pick)
+    -- the filter is for new requests (open only); the way to the board stays for a player who
+    -- took part in one after requests stopped (C.listingVisible)
+    local filter = pick and C.listingOpen()
+    local asks = pick and C.listingVisible()
+    self.requestButton:setVisible(filter)
+    self.boardButton:setVisible(asks)
+    if asks then
+        local unread = math.floor(tonumber(C.listingInfo.unread) or 0)
+        local board = unread > 0 and getText(T .. "Request_EntryUnread", tostring(unread)) or getText(T .. "Request_ViewAll")
+        if self.boardButton.fullTitle ~= board then
+            self.boardButton.fullTitle = board
+            self.boardButton:setWidth(textWidth(board) + 22)
+            U.setButtonTitle(self.boardButton, board)
+        end
+    end
     self.summaryBox:setVisible(not pick)
     local label = confirmLabel(mode)
     self.confirmButton:setVisible(label ~= nil)
@@ -1401,6 +1455,7 @@ function MarketDialog:layoutInside(maxW, maxH)
     end
     local footerW = self.cancelButton.width + PAD * 2
     if label then footerW = footerW + self.confirmButton.width + 8 end
+    if asks then footerW = footerW + self.boardButton.width + 8 end
     w = math.min(maxW, math.max(w, footerW))
     local line = fontH.small + 8
     local buttonH = self.cancelButton.height
@@ -1413,6 +1468,11 @@ function MarketDialog:layoutInside(maxW, maxH)
         self.onlyButton:setX(w - PAD - self.onlyButton.width)
         self.onlyButton:setY(y + math.floor((headH - chipH) / 2))
         self.countR = self.onlyButton.x - 8
+        if filter then
+            self.requestButton:setX(self.onlyButton.x - 6 - self.requestButton.width)
+            self.requestButton:setY(self.onlyButton.y)
+            self.countR = self.requestButton.x - 8
+        end
         self.titleY = y + math.floor((headH - fontH.medium) / 2)
         y = y + headH + PAD
         local tw, th = tileSize()
@@ -1527,6 +1587,10 @@ function MarketDialog:layoutInside(maxW, maxH)
         self.cancelButton:setX(w - PAD - self.cancelButton.width)
     end
     self.cancelButton:setY(self.buttonY)
+    if asks then
+        self.boardButton:setX(self.cancelButton.x - 8 - self.boardButton.width)
+        self.boardButton:setY(self.buttonY)
+    end
     self:syncSummary()      -- the text is already written: this only primes the change guard
 end
 
@@ -1572,7 +1636,11 @@ function MarketDialog:prerender()
             status, token = getText(T .. (self.want.moving and "Drop_Moving" or "Drop_Reading")), "accent"
         elseif hover then
             status = hover.detailText
-            if not hover.ok then token = "warn" end
+            if W.requestRow(hover) then
+                -- a blocked item a request answers for: the click opens it, the line says so
+                status, token = getText(T .. "Request_Join", hover.requestTag,
+                    hover.detailText), "accent"
+            elseif not hover.ok then token = "warn" end
         elseif self.pickNote then
             status, token = self.pickNote, "warn"
         end
@@ -1596,7 +1664,8 @@ function MarketDialog:prerender()
             text(self, getText(T .. "Market_NoMatch"), PAD * 2, list.y + 6, "textMuted")
         end
         -- the one place the picker says items can be dragged in, kept beside the buttons
-        text(self, fitText(getText(T .. "Drop_PickHint"), self.cancelButton.x - PAD * 2), PAD,
+        local hintR = self.boardButton:getIsVisible() and self.boardButton.x or self.cancelButton.x
+        text(self, fitText(getText(T .. "Drop_PickHint"), hintR - PAD * 2), PAD,
             self.buttonY + math.floor((self.cancelButton.height - fontH.small) / 2), "textMuted")
         -- one line here: a several-paragraph refusal is joined, never painted over the buttons
         if self.message then text(self, fitText((string.gsub(self.message, "%s*\n%s*", " ")), w - PAD * 2), PAD, self.messageY, "errorText") end

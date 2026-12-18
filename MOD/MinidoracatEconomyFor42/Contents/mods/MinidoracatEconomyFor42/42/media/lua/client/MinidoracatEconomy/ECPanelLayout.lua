@@ -300,6 +300,21 @@ function L.layoutMarket(self, workBottom, chipBand, toolBand, capH, watch)
         tools[#tools + 1] = self.marketSortCombo
         right[1] = self.marketViewTabs
     end
+    -- listing requests: while the server's are open, and after for a player who took part in one
+    -- (C.listingVisible); the count of unread results in its title
+    local asks = isMarket and C.listingVisible()
+    self.marketRequestsButton:setVisible(asks)
+    if asks then
+        local unread = math.floor(tonumber(C.listingInfo.unread) or 0)
+        local label = unread > 0 and getText(T .. "Request_EntryUnread", tostring(unread)) or getText(T .. "Request_Entry")
+        local b = self.marketRequestsButton
+        if b.fullTitle ~= label then
+            b.fullTitle = label
+            b:setWidth(textWidth(label) + 22)
+            U.setButtonTitle(b, label)
+        end
+        right[#right + 1] = b
+    end
     right[#right + 1] = self.marketRefreshButton
     right[#right + 1] = self.marketListButton
     y = W.tradeBar(self.marketTabs, tools, right, g.marketCardX + PAD, y, mktRight, toolBand, capH) + 6
@@ -977,6 +992,7 @@ function L.layout(self)
     self:layoutBuy()
     self:layoutDialog(self.transferDialog)
     self:layoutDialog(self.wantedDialog)
+    self:layoutDialog(self.requestsDialog)
     self.layoutW, self.layoutH = w, h
     self.layoutCollapsed = self.isCollapsed
     self.layoutBand = band

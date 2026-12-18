@@ -782,11 +782,35 @@ local function candidateRow(it)
     -- the server says where an equipped refusal is (Mk.candidates): written on the tile, so a worn
     -- shirt and a held axe read as such without hovering them
     local tag = (it.equipped == "worn" or it.equipped == "hand") and getText(T .. "Market_Tag_" .. it.equipped) or nil
-    return {
+    local row = {
         itemId = it.itemId, itemIds = ids, count = count, item = it.item, ok = ok, unique = it.unique == true,
         name = name, altName = alt, texture = itemTexture(it.item), state = it.state,
-        qtyText = lot, detailText = detail, tagText = tag,
+        qtyText = lot, detailText = detail, tagText = tag, category = category,
+        -- listing requests (ECListingActions): whether a request could open this blocked item, and
+        -- its newest case; the tile names that case where no equipped tag stands
+        requestable = it.requestable == true, requestReason = it.requestReason,
+        application = type(it.application) == "table" and it.application or nil,
     }
+    if W.requestRow(row) then
+        row.requestTag = W.requestTag(row.application)
+        if tag == nil then row.tagText, row.tagToken = row.requestTag, "accent" end
+    end
+    return row
+end
+
+-- A blocked backpack row the listing requests answer for (a request could open it, or it has a
+-- case), while the server's requests are open. Picking one opens its request (Panel:onCandidate).
+function W.requestRow(e)
+    return e ~= nil and not e.ok and (e.requestable == true or e.application ~= nil) and C.listingOpen()
+end
+
+-- The short state of a case (a public row, or nil for none): "Pending - 3 people", "Denied".
+function W.requestTag(c)
+    if type(c) ~= "table" then return getText(T .. "Request_Status_none") end
+    local status = getText(T .. "Request_Status_" .. tostring(c.status))
+    if c.status ~= "pending" then return status end
+    return getText(T .. "Request_Join", status,
+        getText(T .. "Request_People", tostring(math.floor(tonumber(c.supporters) or 0))))
 end
 
 -- "UTC+08:00": an offset in minutes, beside a real-world clock time.
@@ -1428,7 +1452,7 @@ function CandidateCell:render()
             fill(self, x + 2, 2, tw - 4, th - 4, "selected")
             Keys.drawRing(self, x + 6, 6, tw - 12, th - 12, U.theme)
         end
-        if e.ok and hoverCol == i then
+        if (e.ok or e.requestTag) and hoverCol == i then   -- a request tile opens its request
             Skin.fill(self, x + 2, 2, tw - 4, th - 4, color("hover"), "round", 1)
         end
         if e.texture then
@@ -1446,7 +1470,9 @@ function CandidateCell:render()
         local label = fitText(e.name, tw - 8)
         local nameY = 6 + TILE_ICON + 6
         textCentre(self, label, x + tw / 2, nameY, e.ok and "text" or "textFaint")
-        if e.tagText then textCentre(self, fitText(e.tagText, tw - 8), x + tw / 2, nameY + fontH.small + 1, "warn") end
+        if e.tagText then
+            textCentre(self, fitText(e.tagText, tw - 8), x + tw / 2, nameY + fontH.small + 1, e.tagToken or "warn")
+        end
     end
 end
 

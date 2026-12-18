@@ -313,8 +313,12 @@ end
 -- rule that refused it (Codec.check), so the picker can name what would have to change. A unique
 -- item (Codec.uniqueTypes) is a row of its own, never folded (`unique`), and its mod's refusal
 -- comes as unique_refused with `uniqueDetail`.
-function Mk.candidates(player)
-    local out, groups = {}, {}
+-- `requestAccount` is the viewer's account while listing requests are open (ECListingActions): a
+-- blocked row then says whether a request could open it (`requestable`, else `requestReason`), and
+-- every row carries the newest case of its type (`application`, a public row) or nil.
+function Mk.candidates(player, requestAccount)
+    local LA = requestAccount and EC.ListingActions
+    local out, groups, requestTypes = {}, {}, LA and {} or nil
     local inv = player:getInventory()
     if not inv then return out end
     local ok, items = pcall(function() return inv:getItems() end)
@@ -331,7 +335,10 @@ function Mk.candidates(player)
                 if okW then equipped = worn == true and "worn" or "hand" end
             end
             if id and fullType then
+                local requestable, requestReason = false, nil
+                if LA and not pass then requestable, requestReason = LA.requestable(it, requestTypes) end
                 local key = fullType .. "|" .. tostring(pass == true) .. "|" .. tostring(reason or "") .. "|" .. tostring(equipped or "")
+                    .. "|" .. tostring(requestReason or requestable)
                 local unique = Codec.uniqueTypes[fullType] ~= nil
                 if unique then key = key .. "|" .. tostring(id) end
                 local snap = Codec.snapshot(it)
@@ -343,7 +350,8 @@ function Mk.candidates(player)
                 else
                     row = { itemId = id, itemIds = { id }, count = 1, item = fullType, ok = pass == true, reason = (not pass) and reason or nil,
                         rule = (not pass) and rule or nil, equipped = equipped, state = Codec.preview(snap), category = EC.itemCategory(it),
-                        unique = unique or nil, uniqueDetail = detail }
+                        unique = unique or nil, uniqueDetail = detail, requestable = requestable, requestReason = requestReason,
+                        application = LA and LA.application(fullType, requestAccount) or nil }
                     groups[key] = row
                     out[#out + 1] = row
                 end
@@ -773,9 +781,16 @@ end
 
 -- ---------- commands ----------
 
+-- The listing-request entry (ECListingActions.summary, no host switch): hidden on the client while
+-- it is off or its file cannot be read.
+local function requestSummary(account)
+    return EC.ListingActions and EC.ListingActions.summary(account, false) or nil
+end
+
 S.handlers["market.browse"] = function(player, args)
     local res = Mk.browse(S.principal(player), args)
     res.atTerminal = T.near(player)
+    res.requests = requestSummary(S.principal(player))
     res.requestId = type(args) == "table" and type(args.requestId) == "string" and #args.requestId <= 96 and args.requestId or nil
     S.reply(player, "market.browse", res)
 end
@@ -788,9 +803,12 @@ end
 -- requestId is echoed: an item dragged onto the picker waits for the answer to the read it asked
 -- for after the item arrived, not for whichever older read lands first.
 S.handlers["market.candidates"] = function(player, args)
+    local account = S.principal(player)
+    local requests = requestSummary(account)
     S.reply(player, "market.candidates", {
         requestId = type(args) == "table" and type(args.requestId) == "string" and #args.requestId <= 96 and args.requestId or nil,
-        items = Mk.candidates(player), atTerminal = T.near(player),
+        items = Mk.candidates(player, requests and requests.enabled and not requests.error and account or nil),
+        atTerminal = T.near(player), requests = requests,
         feePercent = EC.sandbox("MarketListingFeePercent", 2), taxPercent = EC.sandbox("MarketSalesTaxPercent", 5),
         priceMin = EC.sandbox("MarketPriceMin", 1), priceMax = EC.sandbox("MarketPriceMax", 1000000),
         mine = Mk.ownerCount(S.principal(player)), maxListings = EC.sandbox("MarketMaxListings", 5),

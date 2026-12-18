@@ -22,6 +22,7 @@ require "MinidoracatEconomy/ECLeaderboard"
 require "MinidoracatEconomy/ECItemDrop"
 require "MinidoracatEconomy/ECNavigate"
 require "MinidoracatEconomy/ECPanelWanted"
+require "MinidoracatEconomy/ECPanelRequests"
 require "MinidoracatEconomy/ECPanelGrid"
 
 local EC = MinidoracatEconomy
@@ -340,6 +341,10 @@ function Panel:createChildren()
     self.marketListButton = Button.create(0, 0, textWidth(listLabel) + 22, CHIP_H, listLabel, self,
         Panel.onMarketList, "primary")
     self:addChild(self.marketListButton)
+    -- listing requests: retitled and shown by the layout while the server's are open
+    self.marketRequestsButton = Button.create(0, 0, 60, CHIP_H, "", self, Panel.onRequestsEntry, "chip")
+    self.marketRequestsButton:setVisible(false)
+    self:addChild(self.marketRequestsButton)
     self.marketCatCombo = newCombo(self, 140, Panel.onMarketCat)
     self.marketCatCombo:addOptionWithData(getText(T .. "Shop_All"), "")
     -- the currency filter: "all" is the default, and it is also the one state in which a price
@@ -592,7 +597,7 @@ end
 function Panel:updateModalGuard()
     local guard = self.modalGuard
     if guard == nil then return end
-    local top = self.marketDialog or self.buyDialog or self.transferDialog or self.wantedDialog
+    local top = self.marketDialog or self.buyDialog or self.transferDialog or self.wantedDialog or self.requestsDialog
     if top == nil and self.prefsPopover ~= nil and self.prefsPopover:getIsVisible() then
         top = self.prefsPopover
     end
@@ -680,6 +685,7 @@ function Panel:keyboardTargets()
     if self.buyDialog then return self.buyDialog:keyboardTargets() end
     if self.transferDialog then return self.transferDialog:keyboardTargets() end
     if self.wantedDialog then return self.wantedDialog:keyboardTargets() end
+    if self.requestsDialog then return self.requestsDialog:keyboardTargets() end
     if self.prefsPopover and self.prefsPopover:getIsVisible() then
         return self.prefsPopover:keyboardTargets()
     end
@@ -778,8 +784,9 @@ end
 -- controls are all unreachable.
 function Panel:marketTargets(out)
     out[#out + 1] = { kind = "button", control = self.marketTabs, label = getText(T .. "Kb_Market_Modes") }
-    out[#out + 1] = { kind = "group", controls = { self.marketRefreshButton, self.marketListButton },
-        label = getText(T .. "Kb_Trade_Actions") }
+    -- the bar's order (ECPanelLayout): the listing requests' entry, when shown, before refresh
+    out[#out + 1] = { kind = "group", controls = { self.marketRequestsButton, self.marketRefreshButton,
+        self.marketListButton }, label = getText(T .. "Kb_Trade_Actions") }
     for _, desc in ipairs(self.marketSearch:keyboardTargets()) do out[#out + 1] = desc end
     out[#out + 1] = { kind = "button", control = self.marketSellerChip, label = self.marketSellerChip.fullTitle }
     out[#out + 1] = { kind = "combo", control = self.marketCatCombo, label = getText(T .. "Kb_Market_Cats") }
@@ -871,11 +878,12 @@ end
 
 function Panel:isModal()
     return self.marketDialog ~= nil or self.buyDialog ~= nil or self.transferDialog ~= nil or self.wantedDialog ~= nil
-        or (self.prefsPopover and self.prefsPopover:getIsVisible())
+        or self.requestsDialog ~= nil or (self.prefsPopover and self.prefsPopover:getIsVisible())
 end
 
 function Panel:onEscape()
     if self.marketDialog then self:closeMarketDialog(); return true end
+    if self.requestsDialog then self.requestsDialog:onEscape(); return true end
     -- the buy-order dialog's item picker folds before the dialog under it closes
     if self.wantedDialog then
         local picker = self.wantedDialog.picker
@@ -929,6 +937,7 @@ function Panel:setTab(tab)
         self:closeCombos()
         self:closeBuy()
         self:closeMarketDialog()
+        self:closeRequests()
         self:closeTransfer()
         self:unfocusEntries()
         self:cancelAuctionHistory()
@@ -3368,8 +3377,8 @@ end
 -- opened) or "sell" (the shop's buyback). nil while another dialog of this window is in the way,
 -- false on a page that takes no item.
 function Panel:dropTarget()
-    local dlg = self.marketDialog
-    if dlg then return dlg.mode == "pick" and (dlg.forAuction and "auction" or "list") or nil end
+    local dlg = self.marketDialog or self.requestsDialog
+    if dlg then return (dlg == self.requestsDialog or dlg.mode == "pick") and (dlg.forAuction and "auction" or "list") or nil end
     if self.buyDialog or self.transferDialog or (self.prefsPopover and self.prefsPopover:getIsVisible()) then
         return nil
     end
@@ -3457,7 +3466,8 @@ function Panel:takeWanted(dlg)
         if n > 0 then
             dlg.want = nil
             if not row.ok then
-                dlg.pickNote = row.detailText
+                -- a blocked item a request answers for opens its request; any other says why not
+                if W.requestRow(row) then self:onCandidate(row) else dlg.pickNote = row.detailText end
                 return true
             end
             self:onCandidate(row)
@@ -3480,8 +3490,9 @@ function Panel:takeItems(target, items)
     local Route = C.ItemRoute
     local lot = Route.lot(items)
     if not target or #lot == 0 or player == nil then return end
-    -- a trade step the player is typing into is never thrown away for this: only a picker (which
-    -- holds nothing typed) gives way
+    -- a trade step the player is typing into is never thrown away for this: only a picker or a
+    -- request (which hold nothing typed) give way
+    C.PanelRequests.close(self)
     local open = self.marketDialog
     local refusal = ((self.buyDialog or self.transferDialog or (open and open.mode ~= "pick")) and getText(T .. "Drop_Busy"))
         or self:itemRefusal(target, lot[1])
@@ -3588,6 +3599,11 @@ end
 function Panel:onCandidate(cand)
     local dlg = self.marketDialog
     if not dlg or dlg.mode ~= "pick" or not cand then return end
+    -- a blocked item a listing request answers for: its request, in place of the picker
+    if W.requestRow(cand) then
+        self:openRequests({ cand = cand, fromPicker = true, forAuction = dlg.forAuction })
+        return
+    end
     local info = self.marketInfo or {}
     if info.mailCapacity and (info.mailUsed or 0) >= info.mailCapacity then return end   -- no slot for the listing
     if not cand.ok then
@@ -3646,6 +3662,59 @@ function Panel:openMarketDialog(mode, row, forAuction)
 end
 
 function Panel:layoutMarketDialog() self:layoutDialog(self.marketDialog) end
+
+-- ----- listing requests (ECPanelRequests) -----
+
+-- opts: { cand = a picker row (one item's request), tab = board tab, fromPicker, forAuction }.
+-- Replaces the picker it came from; returns the dialog.
+function Panel:openRequests(opts)
+    opts = opts or {}
+    local trigger = Keys.focused()
+    opts.keyboard = Keys.isKeyboardFocused(trigger)
+    local old = C.PanelRequests.close(self) or self.marketDialog
+    self:closeMarketDialog()
+    -- the focus goes back where the first dialog of the chain was opened from, never in between
+    self.marketReturnFocus = nil
+    opts.returnFocus = (old and old.returnFocus) or (opts.keyboard and trigger or nil)
+    return C.PanelRequests.open(self, opts)
+end
+
+-- `back`: to the picker the request came from (which reads the backpack again, so a case just
+-- opened shows on its tile).
+function Panel:closeRequests(...)
+    local back = ...
+    local dlg = C.PanelRequests.close(self)
+    if not dlg then return end
+    if not (back and dlg.fromPicker and self:reopenPicker(dlg)) then self.marketReturnFocus = dlg.returnFocus end
+end
+
+-- The picker again from a request dialog `dlg` (closed already), on its requestable items;
+-- nil when it cannot open (not at a terminal, a trade in flight).
+function Panel:reopenPicker(dlg)
+    if self.marketDialog or self.marketPending or not self:tradeAllowed() then return nil end
+    local picker = self:openMarketDialog("pick", nil, dlg.forAuction)
+    picker.returnFocus = dlg.returnFocus
+    picker:setPickFilter("requestable")
+    return picker
+end
+
+-- "From my bag": the picker on the requestable items (no listing slot needed to ask).
+function Panel:requestFromBag()
+    local dlg = C.PanelRequests.close(self)
+    if dlg and not self:reopenPicker(dlg) then self.marketReturnFocus = dlg.returnFocus end
+end
+
+-- The board on its unread results first (and only on them once requests stopped: M.open).
+function Panel:onRequestsEntry()
+    local unread = math.floor(tonumber(C.listingInfo and C.listingInfo.unread) or 0)
+    self:openRequests({ tab = unread > 0 and "mine" or "pending" })
+end
+
+function Panel:onListing(kind, args)
+    local dlg = self.requestsDialog
+    if dlg == nil or kind == "admin" then return end
+    if kind == "changed" then dlg.readDue = true else dlg:onReply(args) end
+end
 
 function Panel:closeMarketDialog()
     local dlg = self.marketDialog
@@ -4424,10 +4493,15 @@ function Panel:prerender()
         self.wanted:rebuild()
     end
     local band, bandToken = self:statusBand()
+    -- the listing requests' entry chips come and go with the server's state and retitle on unread
+    local asks = C.listingVisible() and ((tonumber(C.listingInfo.unread) or 0) * 2 + (C.listingOpen() and 1 or 0)) or -1
     if self.width ~= self.layoutW or self.height ~= self.layoutH
         or self.layoutCollapsed ~= self.isCollapsed or (C.rewards ~= nil) ~= self.hadRewards
-        or self.layoutBand ~= band then
+        or self.layoutBand ~= band or self.layoutAsks ~= asks then
         self.hadRewards = C.rewards ~= nil
+        -- an entry that came or went changes the keyboard / controller targets too
+        if self.layoutAsks ~= asks then Keys.invalidate(self) end
+        self.layoutAsks = asks
         self:layout()
     end
     -- Rewards state is a snapshot (online time accrues server-side, sandbox thresholds can
@@ -4706,6 +4780,7 @@ function Panel:setVisible(visible)
         self:closeCombos()       -- a dropdown popup lives in the UIManager, not in this window
         self:closeBuy()
         self:closeMarketDialog()
+        self:closeRequests()
         self:closeTransfer()
         Detail.close(self)       -- a record of a window that is gone is not a record
         self:unfocusEntries()
@@ -4813,6 +4888,7 @@ function P.instance()
         C.onShop(function(kind, args) if P.window then P.window:onShop(kind, args) end end)
         C.onMail(function(kind, args) if P.window then P.window:onMail(kind, args) end end)
         C.onMarket(function(kind, args) if P.window then P.window:onMarket(kind, args) end end)
+        C.onListing(function(kind, args) if P.window then P.window:onListing(kind, args) end end)
         C.onTerminals(function() if P.window then P.window:onTerminals() end end)
         -- the public board: one read, one snapshot, and a note when the server's public rules
         -- moved under the page

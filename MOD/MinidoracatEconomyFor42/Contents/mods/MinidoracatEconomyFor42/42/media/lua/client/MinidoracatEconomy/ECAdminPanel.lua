@@ -1062,12 +1062,15 @@ end
 -- DisplayCategories (painted the way the vanilla inventory does), the catalog names its own SKU
 -- ids, and a forced delist or an auction cancel names the seller's account -- all of which stay
 -- verbatim. Anything else that looks like a fullType is shown by its item name.
-local function auditTargetText(action, field, target)
+local function auditTargetText(action, field, target, count)
     local raw = tostring(target or "-")
     -- an account merge pass is about the identity table as a whole, not one target
     if action == "ACCOUNT_MERGE_PASS" and raw == "identity" then return tr("Admin_Tab_Identity") end
     if (action == "whitelist" or action == "catalog") and field == "reload" then return auditFieldText("reload") end
     if action == "whitelist" then
+        -- the listing requests' switches and decisions, and the whitelist's own batches (a count)
+        local own = C.AdminRequests.auditTarget(field, target, count)
+        if own ~= nil then return own end
         if field == "category" then return itemCategoryName(raw) end
         return itemName(raw)
     end
@@ -1083,6 +1086,10 @@ end
 local function auditChangeText(e)
     local structured = U.catalogAuditText(e)
     if structured ~= nil then return structured end
+    if e.action == "whitelist" then
+        structured = C.AdminRequests.auditChange(e)
+        if structured ~= nil then return structured end
+    end
     local field = e.field
     if field == nil or field == "" then return nil end
     local before, after = auditValueText(e.before), auditValueText(e.after)
@@ -1917,7 +1924,7 @@ function Admin:createChildren()
         -- overview counts for keep room for their bubble (`navBadge`, painted by ECAdminWindow)
         local group = P.TAB_GROUPS[tab]
         b.navGroup = group and tr("Admin_Group_" .. group) or nil
-        b.navBadgeSlot = tab == "Recovery" or tab == "Identity"
+        b.navBadgeSlot = tab == "Recovery" or tab == "Identity" or tab == "Whitelist"
         self:addChild(b)
         self.subTabButtons[#self.subTabButtons + 1] = b
     end
@@ -2618,9 +2625,10 @@ end
 -- supply view). Badges count recovery cases and incomplete legacy records.
 function Admin:rebuildAttention()
     local items = {}
-    local function add(token, title, detail, go)
+    local function add(token, title, detail, go, ...)
+        local view = ...
         if #items < P.ATTENTION_MAX then
-            items[#items + 1] = { token = token, title = title, detail = detail, go = go }
+            items[#items + 1] = { token = token, title = title, detail = detail, go = go, view = view }
         end
     end
     local att = type(self.attention) == "table" and self.attention or EMPTY_ROW
@@ -2662,6 +2670,13 @@ function Admin:rebuildAttention()
         if type(wl.errorCode) == "string" and wl.errorCode ~= "" then
             add("errorText", tr("Admin_Ov_Whitelist"), U.fileErrorText(wl.errorCode, wl.errorDetail), "Whitelist")
         end
+        local reqs = type(self.requestsInfo) == "table" and self.requestsInfo or EMPTY_ROW
+        if reqs.error ~= nil then
+            add("errorText", tr("RequestAdmin_View"), C.AdminRequests.errorText(reqs.error), "Whitelist", "requests")
+        elseif (tonumber(reqs.pending) or 0) > 0 then
+            add("warn", getText(T .. "RequestAdmin_Ov", numText(reqs.pending)), tr("RequestAdmin_OvDetail"),
+                "Whitelist", "requests")
+        end
         local market = type(sys.market) == "table" and sys.market or EMPTY_ROW
         if (tonumber(market.held) or 0) > 0 then
             add("warn", getText(T .. "Admin_Ov_HeldListings", numText(market.held)), tr("Admin_Ov_HeldDetail"), "Listings")
@@ -2691,6 +2706,9 @@ function Admin:rebuildAttention()
     self.attentionItems = items
     for _, b in ipairs(self.subTabButtons) do
         if b.internal == "Recovery" then b.navBadge = held
+        elseif b.internal == "Whitelist" then
+            local reqs = type(self.requestsInfo) == "table" and self.requestsInfo or EMPTY_ROW
+            b.navBadge, b.navUnread = tonumber(reqs.pending) or 0, reqs.error ~= nil
         elseif b.internal == "Identity" then
             b.navBadge, b.navUnread = review, id.unreadable == true
             b.tooltip = tr("Admin_Tab_Identity")
@@ -2721,7 +2739,22 @@ function Admin:onAttentionGo(button)
     self:requestClose(function()
         if item.go == "Recovery" then self.recoveryPage:showAll() end
         self:setTab(item.go)
+        if item.view then self.whitelistPage:showView(item.view) end
     end)
+end
+
+-- The listing requests' summary (pending, the two switches, ruleRev), wherever it was last stated:
+-- admin.system's whitelist card, an admin.whitelist reply or an admin.requests reply. It drives
+-- the overview row, the Whitelist badge and the requests view chip.
+-- Only read_failed is the summary's own state; an admin.requests reply's `error` may be the refusal
+-- of the write it answers (case_stale, ...), which says nothing about the case file.
+function Admin:noteRequests(info)
+    if type(info) ~= "table" then return end
+    self.requestsInfo = { pending = tonumber(info.pending) or 0, enabled = info.enabled == true,
+        external = info.external == true, ruleRev = info.ruleRev,
+        error = info.error == "read_failed" and "read_failed" or nil }
+    self.whitelistPage:showPending(self.requestsInfo.pending)
+    self:rebuildAttention()
 end
 
 -- The one switch between the overview and the full supply view. No read: both draw the same
@@ -6021,7 +6054,7 @@ function Admin:onReply(kind, args)
             if not args.ok then
                 -- whitelist_invalid carries the file's own parse error: the code alone would not
                 -- tell the host which line to go and fix
-                local body = U.fileErrorText(args.error, args.detail)
+                local body = C.AdminRequests.errorText(args.error, args.detail)
                 self.message = { text = body, error = true }
             elseif req and req.action == "reload" then
                 self.message = { text = tr("Admin_Wl_Reloaded") }
@@ -6088,6 +6121,12 @@ function Admin:onReply(kind, args)
         end
         self.system = args
         self.systemAt = EC.now()
+        if type(args.whitelist) == "table" and type(args.whitelist.requests) == "table" then
+            -- an unreadable case file is said, never read as "nothing pending"
+            self.requestsInfo = { pending = tonumber(args.whitelist.requests.pending) or 0,
+                error = args.whitelist.requests.error == "read_failed" and "read_failed" or nil }
+            self.whitelistPage:showPending(self.requestsInfo.pending)
+        end
         -- the overview's counts (ECAdmin A.attention); a reply without them leaves none behind
         self.attention = type(args.attention) == "table" and args.attention or nil
         if type(args.supply) == "table" then self:adoptSupply(args) else self:rebuildAttention() end
@@ -6465,7 +6504,7 @@ function Admin:rebuildAudit()
             local action = tostring(e.action or "?")
             local keep = not fromFile or e.rolledBack == true
             local target = e.target or e.field or "-"
-            local targetText = action == "config" and configTargetText(e) or auditTargetText(action, e.field, target)
+            local targetText = action == "config" and configTargetText(e) or auditTargetText(action, e.field, target, e.count)
             local delta = tonumber(e.delta)
             local change, changeToken
             local structured = structuredChangeText(action, e)
@@ -6498,7 +6537,8 @@ function Admin:rebuildAudit()
                 changeToken = change and "text" or "textFaint"
                 change = change or "-"
             end
-            local reason = e.reason ~= nil and tostring(e.reason) or "-"
+            local reason = (action == "whitelist" and C.AdminRequests.auditReason(e))
+                or (e.reason ~= nil and tostring(e.reason)) or "-"
             local txId = tostring(e.txId or "-")
             local admin = auditActorText(action, e)
             local actionText = auditActionText(action)
@@ -9091,8 +9131,10 @@ function Admin:clearData()
     -- losing the right to read must not leave the whole server's balances on screen: the supply
     -- figures and the account list both go with it
     self.supply, self.supplyAt = nil, nil
-    -- and so do the overview's counts and the rail bubbles they feed
+    -- and so do the overview's counts and the rail bubbles they feed (the requests' pending count
+    -- included, before the rebuild, so the Whitelist bubble goes in the same pass)
     self.attention = nil
+    self.requestsInfo = nil
     self:rebuildAttention()
     self:rebuildWeek()
     self.accRequestId, self.curRequestId = nil, nil

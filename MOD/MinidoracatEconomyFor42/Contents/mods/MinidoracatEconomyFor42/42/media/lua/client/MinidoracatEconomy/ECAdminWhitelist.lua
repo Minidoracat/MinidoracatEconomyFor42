@@ -27,8 +27,10 @@
 --            three-state editor (allow / exclude / by category), NOT a binary switch, plus what
 --            is actually in force and where that verdict comes from. The search box searches the
 --            set rules only; searching the whole item universe is what the picker does.
+--   "requests" the players' listing requests (C.AdminRequests, its own transport and switches).
 -- A rule for an item whose mod is gone keeps its row (the file still carries the line, and it
--- still counts): its category is unknown, and "by category" is the way to drop it.
+-- still counts): its category is unknown, and "by category" is the way to drop it. The category
+-- batch (C.AdminWlBatch) is a full-page overlay of the "cats" view, like the picker.
 --
 -- The item picker is the shop slice's shared one (C.ItemPicker, policy "market": items no listing
 -- may ever carry are not offered at all). Picking never writes: the picked item joins the rules
@@ -42,6 +44,8 @@ require "ISUI/ISPanel"
 require "MinidoracatEconomy/ECWidgets"
 require "MinidoracatEconomy/ECItemPicker"
 require "MinidoracatEconomy/ECDetailWindow"
+require "MinidoracatEconomy/ECAdminRequests"
+require "MinidoracatEconomy/ECAdminWlBatch"
 
 local EC = MinidoracatEconomy
 local C = EC.Client
@@ -70,8 +74,8 @@ local WL_VISIBLE_MAX = 200
 local MODES = { "allow", "exclude", "inherit" }
 local MODE_KEY = { allow = "Admin_Wl_ModeAllow", exclude = "Admin_Wl_ModeExclude",
     inherit = "Admin_Wl_ModeInherit" }
-local VIEWS = { "cats", "items" }
-local VIEW_KEY = { cats = "Admin_Wl_ViewCats", items = "Admin_Wl_ViewItems" }
+local VIEWS = { "cats", "items", "requests" }
+local VIEW_KEY = { cats = "Admin_Wl_ViewCats", items = "Admin_Wl_ViewItems", requests = "RequestAdmin_View" }
 
 local function tr(key) return getText(T .. key) end
 local function lineH() return fontH.small + 6 end
@@ -107,6 +111,7 @@ local function paintCheck(el, x, y, size, on, off)
         fill(el, x + 4, y + 4, math.max(2, size - 8), math.max(2, size - 8), "accent", "rect")
     end
 end
+P.paintCheck = paintCheck
 
 -- ---------- the rules themselves (pure; no UI, no engine) ----------
 
@@ -242,6 +247,7 @@ local function chipRow(buttons, visible, x, y, width, height)
         end
     end
 end
+P.chipRow = chipRow
 
 local function selectedRow(list)
     if list == nil or list.getSelectedIndex == nil then return nil end
@@ -287,8 +293,9 @@ function Page:createChildren()
     self.inheritButton = chip(tr("Admin_Wl_InheritSelected"), Page.onModeSelected, "inherit")
     self.pickClearButton = chip(tr("Admin_Wl_PickClear"), Page.onPickClear, "pickClear")
     self.copyButton = chip(tr("Admin_Wl_CopySelected"), Page.onCopySelected, "copy")
+    self.batchButton = chip(tr("RequestAdmin_Batch"), Page.openBatch, "batch")
     self.actionButtons = { self.addButton, self.allowButton, self.excludeButton,
-        self.inheritButton, self.pickClearButton, self.copyButton }
+        self.inheritButton, self.pickClearButton, self.batchButton, self.copyButton }
 
     -- both lists carry controls inside their rows, so a press records where inside the row it
     -- landed; `clicked` is what tells the selection a mouse, not the keyboard, caused it
@@ -328,6 +335,11 @@ function Page:createChildren()
         function(record) self:onPicked(record) end,
         function() self:onPickCancelled() end)
     self:addChild(self.picker)
+    self.requestsPage = C.AdminRequests.create(self)
+    self:addChild(self.requestsPage)
+    -- the batch overlay paints over everything, the picker included
+    self.batch = C.AdminWlBatch.create(self)
+    self:addChild(self.batch)
 
     self:layout()
 end
@@ -339,8 +351,12 @@ function Page:invalidateKeyboard()
 end
 
 function Page:onView(button)
-    if self.view == button.internal then return end
-    self.view = button.internal
+    self:showView(button.internal)
+end
+
+function Page:showView(view)
+    if self.view == view or VIEW_KEY[view] == nil or self:isModal() then return end
+    self.view = view
     for _, b in ipairs(self.viewButtons) do b.active = b.internal == self.view end
     -- each view searches its own scope, so the box starts empty instead of carrying a query that
     -- meant something else on the other view
@@ -349,6 +365,23 @@ function Page:onView(button)
     pcall(self.searchEntry.unfocus, self.searchEntry)
     self:layout()
     self:invalidateKeyboard()
+end
+
+-- The players' pending count, wherever it was last stated (admin.system, this page's reply, an
+-- admin.requests reply): the view chip carries it.
+function Page:showPending(pending)
+    pending = tonumber(pending)
+    if pending == self.requestsPending then return end
+    self.requestsPending = pending
+    if self:getIsVisible() then self:layout() end
+end
+
+function Page:openBatch()
+    if self:isModal() or not self.owner:writeAllowed() or self.batchInfo == nil then return end
+    self.owner.message = nil
+    self.batch:setX(0); self.batch:setY(0)
+    self.batch:resize(self.width, self.height)
+    self.batch:open()
 end
 
 -- The standing notes (what this file is, and the classes no rule can ever allow) in the shared
@@ -500,6 +533,7 @@ end
 -- An item dragged onto the page or sent from the item menu: picked as if from the search.
 function Page:addRecord(record)
     if self.picker:isOpen() then self.picker:close() end
+    if self.batch:isOpen() then self.batch:close() end
     self:onPicked(record)
 end
 
@@ -518,20 +552,23 @@ end
 -- ----- overlay contract (the controller asks; the root obeys) -----
 
 function Page:isModal()
-    return self.picker:isOpen()
+    return self.picker:isOpen() or self.batch:isOpen()
 end
 
 function Page:onEscape()
+    if self.batch:isOpen() then return self.batch:onEscape() end
     if self:isModal() then
         self.picker:cancel()
         return true
     end
+    if self.view == "requests" then return self.requestsPage:onEscape() end
     return false
 end
 
 -- ----- keyboard targets (C.Keyboard walks these; this page owns no key dispatch) -----
 
 function Page:keyboardTargets()
+    if self.batch:isOpen() then return self.batch:keyboardTargets() end
     if self:isModal() then return self.picker:keyboardTargets() end
     local out = {}
     local function add(kind, label, control, controls)
@@ -544,8 +581,12 @@ function Page:keyboardTargets()
         end
         if #shown > 0 then add("group", label, nil, shown) end
     end
-    group(tr("Admin_Wl_Views"), { self.viewButtons[1], self.viewButtons[2], self.noteButton,
-        self.reloadButton })
+    group(tr("Admin_Wl_Views"), { self.viewButtons[1], self.viewButtons[2], self.viewButtons[3],
+        self.noteButton, self.reloadButton })
+    if self.view == "requests" then
+        for _, t in ipairs(self.requestsPage:keyboardTargets()) do out[#out + 1] = t end
+        return out
+    end
     out[#out + 1] = { kind = "entry", control = self.searchEntry._entry, frame = self.searchEntry,
         label = tr(self.view == "cats" and "Admin_Wl_CatSearchLabel" or "Admin_Wl_ItemSearchLabel") }
     group(tr("Admin_Wl_Actions"), self.actionButtons)
@@ -569,15 +610,24 @@ function Page:onReply(kind, args)
         self.sets = wlSets(args.whitelist)
         self.readError = nil
         self.timedOut = false
+        -- the batch's inputs travel with the document: a reply without them is a server that
+        -- cannot batch (or cannot vouch for its rule revision), never a reason to keep old ones
+        self.ruleRev = type(args.ruleRev) == "string" and args.ruleRev or nil
+        self.batchInfo = type(args.batch) == "table" and args.batch or nil
+        self.batch:checkRev()
     end
+    if type(args.requests) == "table" then self.owner:noteRequests(args.requests) end
     local sent = self.sent
     local mine = sent == nil or args.requestId == nil or sent.requestId == args.requestId
-    if mine then
+    if mine and sent ~= nil and sent.action == "batch" then
+        self.sent = nil
+        self.batch:onReply(args)
+    elseif mine then
         self.sent = nil
         if args.ok == false then
             -- whitelist_invalid carries what the file got wrong (field, entry): the code alone
             -- would not tell the host which line to go and fix
-            local body = U.fileErrorText(args.error, args.detail)
+            local body = C.AdminRequests.errorText(args.error, args.detail)
             self.owner.message = { text = body, error = true }
             self.readError = body
         elseif sent ~= nil and sent.action == "reload" then
@@ -596,6 +646,10 @@ end
 
 function Page:onTimeout(command)
     if command ~= "admin.whitelist" then return end
+    if self.sent ~= nil and self.sent.action == "batch" then
+        self.sent = nil
+        self.batch:onTimeout()
+    end
     self.sent = nil
     if self.whitelist == nil then self.timedOut = true end
     self:layout()
@@ -914,6 +968,7 @@ function Page:updateEnabled()
     self.addButton:setEnable(read and not modal)
     self.pickClearButton:setEnable(read and not modal)
     self.copyButton:setEnable(read and not modal)
+    self.batchButton:setEnable(write and self.batchInfo ~= nil)
     self.noteButton:setEnable(read and not modal)
     for _, b in ipairs(self.viewButtons) do b:setEnable(read and not modal) end
     setEntryEditable(self.searchEntry, read and not modal)
@@ -929,6 +984,7 @@ function Page:layout()
     local on = self:getIsVisible()
     local cats = on and self.view == "cats"
     local items = on and self.view == "items"
+    local requests = on and self.view == "requests"
     local listW = math.max(160, w - PAD * 2)
 
     -- row A: what the file says about itself, and the chip that re-reads it
@@ -945,6 +1001,10 @@ function Page:layout()
     local viewY = top + ch + 4
     local viewX = PAD
     for _, b in ipairs(self.viewButtons) do
+        if b.internal == "requests" then
+            local n = self.requestsPending or 0
+            b.fullTitle = n > 0 and getText(T .. "RequestAdmin_ViewCount", tostring(n)) or tr("RequestAdmin_View")
+        end
         b:setVisible(on)
         b:setWidth(math.min(textWidth(b.fullTitle) + 24, math.max(40, math.floor(w * 0.3))))
         b:setHeight(ch); b:setX(viewX); b:setY(viewY)
@@ -966,8 +1026,8 @@ function Page:layout()
         self.searchHint = hint
         self.searchEntry.placeholder = hint
     end
-    if not on and self.searchEntry:isFocused() then self.searchEntry:unfocus() end
-    self.searchEntry:setVisible(on)
+    if not (cats or items) and self.searchEntry:isFocused() then self.searchEntry:unfocus() end
+    self.searchEntry:setVisible(cats or items)
     self.searchEntry:setX(PAD); self.searchEntry:setY(searchY)
     self.searchEntry:setWidth(math.max(120, math.min(280, math.floor(w * 0.32))))
     self.searchEntry:setHeight(eh)
@@ -983,8 +1043,9 @@ function Page:layout()
     self.excludeButton.wanted = items
     self.inheritButton.wanted = items
     self.pickClearButton.wanted = items and self.pick ~= nil
-    self.copyButton.wanted = on
-    chipRow(self.actionButtons, on, PAD, actionY, listW, ch)
+    self.batchButton.wanted = cats
+    self.copyButton.wanted = cats or items
+    chipRow(self.actionButtons, cats or items, PAD, actionY, listW, ch)
 
     -- the rows start right under the one-line summary: the standing notes are a window now, so
     -- nothing here is ever traded for them
@@ -1001,6 +1062,14 @@ function Page:layout()
     -- nothing behind it can be reached while it is open
     self.picker:setX(0); self.picker:setY(0)
     self.picker:resize(w, h)
+    self.batch:setX(0); self.batch:setY(0)
+    self.batch:resize(w, h)
+
+    -- the requests view takes everything under the view chips
+    local rq = self.requestsPage
+    rq:setX(PAD); rq:setY(searchY)
+    rq:resize(listW, math.max(lh, h - PAD - searchY))
+    if rq:getIsVisible() ~= requests then rq:setVisible(requests) end
 
     self:rebuild()
     self:updateEnabled()
@@ -1020,6 +1089,7 @@ function Page:setVisible(visible)
     ISPanel.setVisible(self, visible)
     if not visible then
         self.picker:close()
+        if self.batch:isOpen() then self.batch:close() end
         pcall(self.searchEntry.unfocus, self.searchEntry)
         Detail.close(self)
     end
@@ -1035,6 +1105,7 @@ function Page:prerender()
     -- with the previous list
     local status, token = self:fileStatusText()
     text(self, fitText(status, g.statusW), PAD, g.statusY, token)
+    if self.view == "requests" then return end
     text(self, fitText(g.scopeLabel, g.scopeW), g.scopeX, g.scopeY, "textFaint")
     local summary = self:summaryText()
     if summary then
@@ -1054,6 +1125,7 @@ function Page:render() end
 
 function Page:refresh()
     self.owner:requestWhitelist()
+    if self.view == "requests" then self.requestsPage:read() end
 end
 
 function Page:tick(now)
@@ -1061,12 +1133,18 @@ function Page:tick(now)
     -- it is dropped, so a keyboard Enter can never be read as that click
     self.clicked = false
     if entryText(self.searchEntry) ~= self.searchSeen then self:onSearch() end
+    self.requestsPage:tick(now)
+    self.batch:tick()
 end
 
 -- The permission collapse: everything this page learned from the server is dropped, the staged
 -- pick with it, and the page reads as one that was never opened. No command is sent.
 function Page:clear()
     self.picker:close()
+    self.batch.sent = nil
+    if self.batch:isOpen() then self.batch:close() end
+    self.requestsPage:clear()
+    self.ruleRev, self.batchInfo, self.requestsPending = nil, nil, nil
     -- the standing notes quote this server's own file status: they go with the right to read it
     Detail.close(self)
     self.whitelist = nil
@@ -1085,6 +1163,7 @@ function Page:dispose()
     pcall(self.searchEntry.unfocus, self.searchEntry)
     Detail.close(self)
     self.picker:dispose()
+    self.requestsPage:dispose()
 end
 
 -- ---------- module API ----------

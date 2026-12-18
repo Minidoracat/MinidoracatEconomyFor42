@@ -277,6 +277,7 @@ ScriptManager = { instance = { FindItem = function(_, name)
     return { name = name, getFullName = function() return name end,
         getDisplayName = function() return name end, getDisplayCategory = function() return k.cat end,
         getDaysTotallyRotten = function() return k.rots or 1000000000 end, isItemType = function(_, t) return t == itemType end,
+        isHidden = function() return k.hidden == true end, getObsolete = function() return k.obsolete == true end,
         containsComponent = function(_, c) return c == ComponentType.FluidContainer and k.fluid == true end,
         getMapID = function() return k.mapId end }
 end } }
@@ -1156,6 +1157,9 @@ require("MinidoracatEconomy/ECTradeRadioRelay")
 require("MinidoracatEconomy/ECAuction")
 require("MinidoracatEconomy/ECExchange")
 require("MinidoracatEconomy/ECAdmin")
+require("MinidoracatEconomy/ECListingRequests")
+require("MinidoracatEconomy/ECListingActions")
+require("MinidoracatEconomy/ECListingExchange")
 require("MinidoracatEconomy/ECEntitlements")
 require("MinidoracatEconomy/ECTransfer")
 require("MinidoracatEconomy/ECIdentity")
@@ -1296,6 +1300,10 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 13   -- +13: daily random buyback (B
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: daily draw outages, repayment and one-batch views (BS-51..53)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 20   -- +20: shop snapshot, release, stock and candidate ordering (SO-1..20)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 10   -- +10: write refusals, audited self-credit, merged debit and bounded overview
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 33   -- +33: listing requests (scripts/test_listing_requests.lua LQ-1..29 with 16b, 23b, 27b, 29b: off by default, desk permissions, configure, nothing moves on a request, public rows, one pending case per type, eligibility, support / undo / seen, 5 and 20 limits, desk paging and filters, atomic review refusals, allow and its broadcasts, released slots, unread for participants, deny with a 7-day cooldown, rules closing cases, category batches, restart over an older world, unreadable and unwritable cases file, the picker entry)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 20   -- +20: the AI exchange files (scripts/test_listing_exchange.lua, run from test_listing_requests.lua)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 18   -- +18: switches, shared votes, current cases, interrupted decisions, receipts and restarts (LQ-30..36, LX-21..31)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: decline an unresolved request without granting access (LQ-37)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -26501,6 +26509,17 @@ assert(loadfile("scripts/test_buyback_schedule.lua"))({
     setOnline = function(list) onlinePlayers = list end, store = function() return modDataStore end,
 })
 
+-- ===== 上架白名單申請（情境在 scripts/test_listing_requests.lua；共用本檔的假全域與 check）=====
+io.write("scenario LQ: listing requests\n")
+assert(loadfile("scripts/test_listing_requests.lua"))({
+    check = check, fire = fire, fakePlayer = fakePlayer,
+    now = function() return nowMs end, setNow = function(v) nowMs = v end,
+    files = function() return files end, clearFiles = function() files = {} end,
+    sent = function() return sentCommands end, clearSent = function() sentCommands = {} end,
+    setOnline = function(list) onlinePlayers = list end, store = function() return modDataStore end,
+})
+
+-- Keep last: this fixture replaces the server's file API with client image storage.
 files = {}
 assert(loadfile("scripts/test_storage.lua"))(check, files, MEDIA .. "/client/MinidoracatEconomy/ECIconCache.lua")
 
