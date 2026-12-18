@@ -18,7 +18,7 @@
 -- What the admin decides is always a batch the admin built by hand: at most MAX_PICK cases, no
 -- select-all, each sent as {id, rev, fullType} so a case another admin closed (or one that was
 -- raised again) is refused as a whole by the server instead of being decided blind. Every
--- decision and both switches pass through an inline confirm step first.
+-- decision and every switch pass through an inline confirm step first.
 
 require "ISUI/ISPanel"
 require "ISUI/ISComboBox"
@@ -72,7 +72,20 @@ local function onOff(on) return tr(on and "RequestAdmin_On" or "RequestAdmin_Off
 -- whitelist batch (target "categories"/"types"), so the target shows the count, not a name.
 -- Each returns nil for a line it does not word, and the page falls back to its own wording.
 
-local SWITCH_KEY = { enabled = "RequestAdmin_Enabled", external = "RequestAdmin_External" }
+local SWITCH_KEY = { enabled = "RequestAdmin_Enabled", requireApproval = "RequestAdmin_Approval",
+    external = "RequestAdmin_External" }
+-- The three switches in the order the row, the confirm step and the keyboard walk them, and the
+-- stem of each one's confirm note (<stem>OnNote / <stem>OffNote).
+local SWITCHES = { "enabled", "requireApproval", "external" }
+local NOTE_KEY = { enabled = "RequestAdmin_Enable", requireApproval = "RequestAdmin_Approval",
+    external = "RequestAdmin_External" }
+
+-- A switch's state in the summary. requireApproval is on unless the server says false, so a
+-- reply without it (or no reply yet) never shows review as switched off.
+local function switchOn(info, field)
+    if field == "requireApproval" then return info == nil or info.requireApproval ~= false end
+    return info ~= nil and info[field] == true
+end
 
 local function switchText(code)
     local key = SWITCH_KEY[tostring(code)]
@@ -153,9 +166,13 @@ function Page:createChildren()
         return b
     end
     self.enabledButton = chip(tr("RequestAdmin_Enabled"), Page.onToggle, "enabled")
+    self.approvalButton = chip(tr("RequestAdmin_Approval"), Page.onToggle, "requireApproval")
     self.externalButton = chip(tr("RequestAdmin_External"), Page.onToggle, "external")
     self.refreshButton = chip(tr("Admin_Refresh"), Page.onRefresh, "refresh")
-    self.settingButtons = { self.enabledButton, self.externalButton, self.refreshButton }
+    self.switchButtons = { self.enabledButton, self.approvalButton, self.externalButton }
+    self.settingButtons = { self.enabledButton, self.approvalButton, self.externalButton, self.refreshButton }
+    -- a narrow page or a long translation splits the row in two rather than cutting the states off
+    self.settingRows = { { self.enabledButton, self.approvalButton }, { self.externalButton, self.refreshButton } }
     self.tabButtons, self.sortButtons, self.reasonButtons = {}, {}, {}
     for _, tab in ipairs(TABS) do
         self.tabButtons[#self.tabButtons + 1] = chip(getText(T .. TAB_KEY[tab], "0"), Page.onTab, tab)
@@ -513,22 +530,19 @@ end
 
 -- The switch chips never write by themselves: each one opens the confirm step for that one switch.
 -- The write names only that field, its new value and the settings revision the confirm was opened
--- on (info.configRev), so the other switch is never rewritten from a stale view; enabled/external
--- keep the pair the confirm shows.
+-- on (info.configRev), so the other switches are never rewritten from a stale view; the confirm
+-- keeps all three as they will stand. A settings file the server flags (settingsError) does not
+-- lock them: a confirmed change is how an admin rewrites that file.
 function Page:onToggle(button)
     local info = self:info()
-    if info == nil or type(info.configRev) ~= "string" or not self:canWrite() or self.confirm ~= nil then return end
-    local enabled, external = info.enabled == true, info.external == true
-    local value
-    if button.internal == "enabled" then
-        enabled = not enabled
-        value = enabled
-    else
-        external = not external
-        value = external
-    end
-    self.confirm = { kind = "configure", field = button.internal, configRev = info.configRev,
-        value = value, enabled = enabled, external = external }
+    local field = button.internal
+    if info == nil or type(info.configRev) ~= "string" or not self:canWrite() or self.confirm ~= nil
+        or SWITCH_KEY[field] == nil then return end
+    local c = { kind = "configure", field = field, configRev = info.configRev }
+    for _, f in ipairs(SWITCHES) do c[f] = switchOn(info, f) end
+    c[field] = not c[field]
+    c.value = c[field]
+    self.confirm = c
     self:layout()
     self:invalidateKeyboard()
 end
@@ -727,8 +741,7 @@ function Page:updateEnabled()
     local write = self.admin:writeAllowed() and api and not busy
     local idle = read and api and not confirm
     local configurable = write and info ~= nil and type(info.configRev) == "string" and not confirm
-    self.enabledButton:setEnable(configurable)
-    self.externalButton:setEnable(configurable)
+    for _, b in ipairs(self.switchButtons) do b:setEnable(configurable) end
     self.refreshButton:setEnable(idle and not busy)
     for _, b in ipairs(self.filterButtons) do b:setEnable(idle) end
     U.setEntryEditable(self.searchEntry, idle)
@@ -760,6 +773,8 @@ function Page:summaryText()
     if info == nil then return tr("Admin_Loading"), "textFaint" end
     local parts = getText(T .. "RequestAdmin_Pending", tostring(tonumber(info.pending) or 0))
     if info.ruleRev == nil then return parts .. "   " .. tr("RequestAdmin_NoRuleRev"), "warn" end
+    if info.settingsError == true then return parts .. "   " .. tr("RequestAdmin_SettingsError"), "warn" end
+    if info.requireApproval == false then return parts .. "   " .. tr("RequestAdmin_ApprovalOff"), "warn" end
     if info.enabled ~= true then return parts .. "   " .. tr("RequestAdmin_DisabledNote"), "warn" end
     if not self.admin:writeAllowed() then return parts .. "   " .. tr("Admin_Wl_ReadOnly"), "textFaint" end
     return parts .. "   " .. tr("RequestAdmin_Hint"), "textFaint"
@@ -768,21 +783,22 @@ end
 function Page:confirmLines(width)
     local c = self.confirm
     local lines = {}
-    local function add(s, token)
-        for _, line in ipairs(U.wrapText(s, width, 4)) do lines[#lines + 1] = { text = line, token = token } end
+    local function add(s, token, ...)
+        local most = ...
+        for _, line in ipairs(U.wrapText(s, width, most or 4)) do lines[#lines + 1] = { text = line, token = token } end
     end
     if c.kind == "configure" then
-        local info = self:info() or {}
+        local info = self:info()
         add(tr("RequestAdmin_ConfigTitle"), "text")
-        add(getText(T .. "Detail_Line", tr("RequestAdmin_Enabled"),
-            onOff(info.enabled == true) .. " -> " .. onOff(c.enabled)), c.field == "enabled" and "accent" or "textMuted")
-        add(getText(T .. "Detail_Line", tr("RequestAdmin_External"),
-            onOff(info.external == true) .. " -> " .. onOff(c.external)), c.field == "external" and "accent" or "textMuted")
-        if c.field == "enabled" then
-            add(tr(c.enabled and "RequestAdmin_EnableOnNote" or "RequestAdmin_EnableOffNote"), "textFaint")
-        else
-            add(tr(c.external and "RequestAdmin_ExternalOnNote" or "RequestAdmin_ExternalOffNote"), "textFaint")
+        for _, f in ipairs(SWITCHES) do
+            add(getText(T .. "Detail_Line", tr(SWITCH_KEY[f]), onOff(switchOn(info, f)) .. " -> " .. onOff(c[f])),
+                c.field == f and "accent" or "textMuted")
         end
+        -- the review note carries the scope (safe items only, a decline is no ban): never cut short
+        local note = NOTE_KEY[c.field] .. (c.value and "OnNote" or "OffNote")
+        if c.field == "enabled" and not c.requireApproval then note = "RequestAdmin_ApprovalOff" end
+        add(tr(note), "textFaint", 8)
+        if info ~= nil and info.settingsError == true then add(tr("RequestAdmin_SettingsError"), "warn") end
     else
         add(getText(T .. (c.kind == "allow" and "RequestAdmin_ConfirmAllow" or "RequestAdmin_ConfirmDeny"),
             tostring(#c.cases)), "text")
@@ -806,14 +822,27 @@ function Page:layout()
     local listing = on and c == nil
     local info = self:info()
 
-    -- row 1: the two switches (their state in the label) and the re-read
-    self.enabledButton.fullTitle = getText(T .. "Detail_Line", tr("RequestAdmin_Enabled"), onOff(info and info.enabled == true))
-    self.externalButton.fullTitle = getText(T .. "Detail_Line", tr("RequestAdmin_External"), onOff(info and info.external == true))
-    self.enabledButton.active = info ~= nil and info.enabled == true
-    self.externalButton.active = info ~= nil and info.external == true
-    for _, b in ipairs(self.settingButtons) do b.wanted = true end
-    chipRow(self.settingButtons, on, 0, 0, w, ch)
+    -- row 1: the three switches (their state in the label) and the re-read; two rows when the
+    -- labels do not fit side by side
+    local need = 0
+    for _, b in ipairs(self.switchButtons) do
+        local f = b.internal
+        b.fullTitle = getText(T .. "Detail_Line", tr(SWITCH_KEY[f]), onOff(switchOn(info, f)))
+        b.active = switchOn(info, f)
+    end
+    for _, b in ipairs(self.settingButtons) do
+        b.wanted = true
+        need = need + textWidth(b.fullTitle) + 26
+    end
     local y = ch + 4
+    if need <= w then
+        chipRow(self.settingButtons, on, 0, 0, w, ch)
+    else
+        chipRow(self.settingRows[1], on, 0, 0, w, ch)
+        chipRow(self.settingRows[2], on, 0, y, w, ch)
+        y = y + ch + 4
+    end
+    g.topY = y
 
     -- row 2: the two tabs (with their counts) and the order
     local counts = info and type(info.counts) == "table" and info.counts or {}
@@ -908,7 +937,7 @@ function Page:prerender()
     if g == nil then return end
     local lh = lineH()
     if g.confirm then
-        local y = (self.enabledButton.height or 0) + 4
+        local y = g.topY
         for _, line in ipairs(g.confirm) do
             text(self, line.text, 0, y, line.token)
             y = y + lh - 2

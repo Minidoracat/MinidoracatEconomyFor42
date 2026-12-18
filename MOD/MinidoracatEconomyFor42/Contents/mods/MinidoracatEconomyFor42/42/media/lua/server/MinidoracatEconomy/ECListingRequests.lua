@@ -11,7 +11,9 @@ EC.ListingRequests = R
 local WEEK = 7 * 86400000
 local REASONS = { policy = true, supply = true, compatibility = true }
 local history, cases, byId, latest, pending, batches, counts
-local ready, intent, enabled, external, externalSince, revision
+local ready, intent, enabled, requireApproval, external, externalSince, revision
+local SETTINGS, SETTINGS_LIMIT = X.ROOT .. "/listing/settings.json", 64
+local settingsSeen, settingsError
 local grant, world, seenChanges, lastRule, configRev, votesChanged
 local WINDOW = 512
 local function accountCounts(account)
@@ -34,10 +36,11 @@ local function closeCase(c, status, e)
 end
 
 local function restore(e)
-    if type(e.enabled) ~= "boolean" or type(e.cases) ~= "table" or type(e.batches) ~= "table"
+    if type(e.enabled) ~= "boolean" or (e.requireApproval ~= nil and type(e.requireApproval) ~= "boolean")
+        or type(e.cases) ~= "table" or type(e.batches) ~= "table"
         or EC.countKeys(e.cases) ~= #e.cases or e.count ~= #e.cases then return false end
     enabled, grant, externalSince, batches = e.enabled, e.grant, e.externalSince, e.batches
-    external = grant ~= nil
+    requireApproval, external = e.requireApproval ~= false, grant ~= nil
     for _, c in ipairs(e.cases) do
         if byId[c.id] or pending[c.fullType] or not c.supporters[c.owner] or type(c.seen) ~= "table" then return false end
         cases[#cases + 1], byId[c.id], latest[c.fullType] = c, c, c
@@ -65,8 +68,10 @@ local function apply(e)
     local op = e.op
     if intent and op ~= "finish" then return false end
     if op == "config" then
-        if type(e.enabled) ~= "boolean" or type(e.external) ~= "boolean" then return false end
-        if external ~= e.external then externalSince = e.at end
+        if type(e.enabled) ~= "boolean" or type(e.external) ~= "boolean"
+            or (e.requireApproval ~= nil and type(e.requireApproval) ~= "boolean") then return false end
+        if external ~= e.external or grant ~= e.grant then externalSince = e.at end
+        requireApproval = e.requireApproval ~= false
         enabled, external, grant = e.enabled, e.external, e.grant
         configRev = R.epoch .. ":" .. tostring(e.n)
     elseif op == "create" then
@@ -144,7 +149,8 @@ local function record(e)
     if not ready then return false, "read_failed" end
     if #history >= WINDOW and not intent then
         local checkpoint = EC.jsonEncode({ op = "snapshot", schema = 1, realm = R.realm, n = revision, at = EC.now(),
-            enabled = enabled, grant = grant, externalSince = externalSince, count = #cases, cases = cases, batches = batches })
+            enabled = enabled, requireApproval = requireApproval, grant = grant, externalSince = externalSince,
+            count = #cases, cases = cases, batches = batches })
         local ok, err = commit(checkpoint, false)
         if not ok then return false, err end
         history = { checkpoint }
@@ -160,9 +166,10 @@ local function record(e)
     return true
 end
 
-local function changed()
+local function changed(...)
+    local approved = ...
     votesChanged = false
-    S.broadcast("listing.changed", {})
+    S.broadcast("listing.changed", approved and { approved = true } or {})
     return true
 end
 
@@ -170,7 +177,7 @@ local function announce(d)
     if d.action == "allow" then S.broadcast("market.whitelist", { at = EC.now() }) end
     X.audit({ action = "whitelist", field = d.action, target = d.batchId, admin = d.actor, ok = true,
         count = #d.cases, source = d.source, reason = d.reason })
-    return changed()
+    return changed(d.action == "allow")
 end
 
 -- A lost acknowledgement can only bring back a notification, never a vote or a decision.
@@ -200,11 +207,138 @@ local function finish(refused)
     return announce(d)
 end
 
+local function hostEnabled()
+    return external and grant ~= nil and grant == world.listingGrant
+end
+
+function R.direct()
+    return ready and not intent and requireApproval == false
+end
+
+local function currentSettings()
+    return { realm = R.realm, enabled = enabled, requireApproval = requireApproval, external = hostEnabled() }
+end
+
+local function parseSettings(text)
+    if #text > 2048 or string.find(text, "[%[%]]") then return nil end
+    -- Four required scalar fields: count separators too, since jsonDecode keeps the last duplicate.
+    local _, fields = string.gsub(text, ":", "")
+    if fields ~= 4 then return nil end
+    local d = EC.jsonDecode(text)
+    if type(d) == "table" and type(d.realm) == "string" and string.match(d.realm, "^realm%-%d+$")
+        and type(d.enabled) == "boolean" and type(d.requireApproval) == "boolean" and type(d.external) == "boolean" then
+        return d
+    end
+end
+
+local function settingsText()
+    if not F.clear(SETTINGS) then return nil end
+    local lines = F.read(SETTINGS, SETTINGS_LIMIT)
+    if not lines then return nil end
+    if #lines == 0 and F.exists(SETTINGS) == false then return nil, lines end
+    return table.concat(lines, "\n"), lines
+end
+
+local function settingsState(text, failed, notify)
+    local changedState = settingsError ~= failed
+    settingsSeen, settingsError = text, failed
+    if failed and changedState then EC.log("listing settings not applied; check " .. SETTINGS) end
+    if changedState or notify then S.broadcast("listing.changed", { settings = true }) end
+end
+
+local function auditSetting(field, before, after, actor)
+    if before ~= after then
+        X.audit({ action = "whitelist", field = "requests", target = field, admin = actor,
+            before = before and "on" or "off", after = after and "on" or "off", ok = true })
+    end
+end
+
+-- Both the watcher and the desk accept the same complete settings, never a partial update.
+local function acceptSettings(d, text, actor)
+    local old = currentSettings()
+    local refresh = old.enabled ~= d.enabled or old.requireApproval ~= d.requireApproval
+    local update = refresh or external ~= d.external or old.external ~= d.external
+    if update then
+        local token = d.external and (old.external and grant or (R.epoch .. ":" .. tostring(revision + 1))) or nil
+        local ok, err = record({ op = "config", enabled = d.enabled, requireApproval = d.requireApproval,
+            external = d.external, grant = token, actor = actor })
+        if not ok then return false, err end
+        if d.external and not old.external then world.listingGrant = token end
+        auditSetting("enabled", old.enabled, d.enabled, actor)
+        auditSetting("requireApproval", old.requireApproval, d.requireApproval, actor)
+        auditSetting("external", old.external, d.external, actor)
+    end
+    if not d.external then world.listingGrant = nil end
+    if refresh then
+        S.broadcast("market.whitelist", { at = EC.now(), enabled = enabled, requireApproval = requireApproval,
+            error = not Codec.currentRuleRev() and "read_failed" or nil })
+    end
+    settingsState(text, false, update)
+    return true
+end
+
+local function writeSettings(d, lines, actor)
+    local text = EC.jsonEncode(d)
+    if not F.commit(SETTINGS, { text }, SETTINGS_LIMIT, false, lines) then
+        if not F.clear(SETTINGS) or not actor then settingsState(nil, true, false) end
+        return false, "file_write_failed"
+    end
+    local ok, err = acceptSettings(d, text, actor or "settings.json")
+    if not ok and not actor then
+        -- The automatic repair only closes a stale grant. Retry the journal, not the file write.
+        settingsState(nil, true, false)
+    elseif not ok then
+        -- Never treat a refused desk change as a hand edit on the next poll.
+        if not F.commit(SETTINGS, lines, SETTINGS_LIMIT, false, { text }) then
+            EC.log("listing settings rollback unconfirmed; check " .. SETTINGS)
+            if F.clear(SETTINGS) then
+                -- Failed before storage could leave its backup: keep the old values for restart recovery.
+                table.insert(lines, 1, "previous-lines=" .. tostring(#lines))
+                if not F.write(SETTINGS .. ".pending.json", lines) then
+                    EC.log("listing settings not protected; restore the file before restarting")
+                end
+            end
+            settingsState(text, true, false)
+        elseif #lines == 0 then
+            settingsState("", true, false)
+        end
+    end
+    return ok, err
+end
+
+local function loadSettings(boot, expected)
+    if not ready or intent then return end
+    local text, lines = settingsText()
+    if not lines then settingsState(nil, true, false); return end
+    if not boot and expected ~= text then return end
+    local d = text and parseSettings(text)
+    if boot and (not text or (d and d.realm ~= R.realm)) then
+        writeSettings(currentSettings(), lines, nil)
+    elseif not d or d.realm ~= R.realm then
+        settingsState(text, true, false)
+    elseif d.external and (grant ~= world.listingGrant or (external and not hostEnabled())) then
+        -- A rollback of either store cannot turn an unchanged external=true into a new grant.
+        d.external = false
+        writeSettings(d, lines, nil)
+    elseif not acceptSettings(d, text, "settings.json") then
+        settingsState(nil, true, false)
+    end
+end
+
+S.watchFile(SETTINGS, function()
+    local text, lines = settingsText()
+    if not lines and ready and not settingsError then settingsState(nil, true, false) end
+    return text
+end, function() return settingsSeen end, function(text)
+    loadSettings(false, text)
+end)
+
 function R.init(root)
     world, grant, seenChanges, lastRule = root or S.modData(), nil, {}, nil
     local meta = world.meta
     R.realm, R.epoch = meta.realmId, meta.epoch .. "-" .. tostring(S.startIndex)
-    ready, intent, enabled, external, externalSince, revision = false, nil, false, false, 0, 0
+    ready, intent, enabled, requireApproval, external, externalSince, revision = false, nil, true, true, false, 0, 0
+    settingsSeen, settingsError = nil, false
     cases, byId, latest, pending, batches, counts = {}, {}, {}, {}, {}, {}
     configRev, votesChanged = R.epoch .. ":0", false
     if not string.match(R.realm, "^realm%-%d+$") then return stop() end
@@ -225,11 +359,10 @@ function R.init(root)
         revision = e.n
     end
     if #history > 0 then world.listingHistory = true end
-    -- A private-file restore or a rollback of the world alone cannot re-enable this channel.
-    if not grant or world.listingGrant ~= grant then external, grant = false, nil end
     ready = true
     -- Never execute an old decision on startup. A changed file must already match the intended result.
     if intent then finish(false) end
+    loadSettings(true, nil)
     return ready
 end
 S.onInit(R.init)
@@ -279,31 +412,31 @@ function R.info(...)
     -- Only decisions and writes verify disk; the existing file watcher owns reload timing.
     local rev = not R.locked() and Codec.currentRuleRev()
     if not rev or ((refresh or lastRule ~= rev) and not reconcile()) then
-        return { enabled = false, external = false, error = "read_failed" }
+        return { enabled = false, requireApproval = true, external = false, error = "read_failed" }
     end
     lastRule = rev
-    return { enabled = enabled, external = external, configRev = configRev, pending = EC.countKeys(pending), ruleRev = rev }
+    return { enabled = enabled, requireApproval = requireApproval, external = hostEnabled(), settingsError = settingsError,
+        configRev = configRev, pending = EC.countKeys(pending), ruleRev = rev }
 end
 
 function R.configure(field, value, expected, actor)
-    if (field ~= "enabled" and field ~= "external") or type(value) ~= "boolean" then return false, "invalid_args" end
+    if (field ~= "enabled" and field ~= "external" and field ~= "requireApproval") or type(value) ~= "boolean" then
+        return false, "invalid_args"
+    end
     if R.locked() then return false, "read_failed" end
     if expected ~= configRev then return false, "case_stale" end
-    local accept, host = enabled, external
-    if field == "enabled" then accept = value else host = value end
-    if enabled == accept and external == host then return true end
-    local token = host and (grant or (R.epoch .. ":" .. tostring(revision + 1))) or nil
-    local ok, err = record({ op = "config", enabled = accept, external = host, grant = token, actor = actor })
-    if not ok then return false, err end
-    world.listingGrant = token
-    X.audit({ action = "whitelist", field = "requests", target = field, admin = actor,
-        before = value and "off" or "on", after = value and "on" or "off", ok = true })
-    return changed()
+    local text, lines = settingsText()
+    if not lines then return false, "file_write_failed" end
+    if text and text ~= settingsSeen then return false, "case_stale" end
+    local d = currentSettings()
+    if d[field] == value and text and not settingsError then return true end
+    d[field] = value
+    return writeSettings(d, lines, actor)
 end
 
 function R.create(account, fullType, category)
     if R.locked() then return false, "read_failed" end
-    if not enabled then return false, "disabled" end
+    if not enabled or not requireApproval then return false, "disabled" end
     local old = latest[fullType]
     if old and old.status == "pending" then return false, "already_pending" end
     if not Codec.ruleRev() then return false, "whitelist_stale" end
@@ -330,7 +463,7 @@ function R.participate(account, id, action)
         if c.status ~= "pending" then return false, "case_stale" end
         if account == c.owner then return false, "not_eligible" end
         if action == "support" then
-            if not enabled then return false, "disabled" end
+            if not enabled or not requireApproval then return false, "disabled" end
             if c.supporters[account] then return true end
             if accountCounts(account).supported >= 20 then return false, "support_limit" end
         elseif not c.supporters[account] then return false, "not_eligible" end
@@ -402,7 +535,7 @@ function R.host(batchId, order)
     if order then
         if order.realm ~= R.realm or order.epoch ~= R.epoch or order.expiresAt <= now or order.expiresAt > now + 120000 then
             result = "expired"
-        elseif not external or order.expiresAt - 120000 < externalSince then
+        elseif not hostEnabled() or order.expiresAt - 120000 < externalSince then
             result = "disabled"
         else
             local ok, err = decide({ cases = order.cases, action = order.action, reason = order.reason, before = order.ruleRev,

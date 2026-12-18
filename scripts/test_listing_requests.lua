@@ -18,7 +18,7 @@ local DAY = 86400000
 
 -- requestable test items: an ordinary MOD single item in a category the default whitelist keeps closed
 local function T(i) return "LqMod.Gizmo" .. i end
-for i = 1, 31 do knownItems[T(i)] = { w = 0.1, cat = "Communications", main = "Normal" } end
+for i = 1, 34 do knownItems[T(i)] = { w = 0.1, cat = "Communications", main = "Normal" } end
 knownItems["LqMod.Excluded"] = { w = 0.1, cat = "Communications", main = "Normal" }
 knownItems["LqMod.Blocked"] = { w = 0.1, cat = "Communications", main = "Normal" }
 knownItems["LqMod.Sight"] = { w = 0.1, cat = "LqSights", main = "Normal", itemType = "WEAPON_PART" }
@@ -104,6 +104,31 @@ local function ids(rows)
     for i, r in ipairs(rows or {}) do out[i] = r.id end
     return out
 end
+-- settings.json as the server wrote it, and the host's hand edit of its switches (every other field kept)
+local SETTINGS = EC.ListingExchange.DIR .. "/settings.json"
+local function settings()
+    local f = ctx.files()[SETTINGS]
+    local doc = f and EC.jsonDecode(table.concat(f.lines, "\n"))
+    return type(doc) == "table" and doc or nil
+end
+local function writeSettings(text) ctx.files()[SETTINGS] = { lines = { text }, opens = 0 } end
+local function handEdit(changes)
+    local doc = assert(settings())
+    for k, v in pairs(changes) do doc[k] = v end
+    writeSettings(EC.jsonEncode(doc))
+    return doc
+end
+-- two watcher looks (S.watchFile): one sees the text, the next one past the settle time takes it in
+local function settle()
+    for _ = 1, 2 do
+        advance(S.WATCH_MS); fire("OnTickEvenPaused")
+        advance(S.WATCH_SETTLE_MS); fire("OnTickEvenPaused")
+    end
+end
+local function restart()
+    advance(1000)
+    fire("OnServerStarted")
+end
 
 -- ===== world =====
 ctx.store()[EC.MODDATA_KEY] = nil
@@ -136,17 +161,28 @@ openCats[#openCats + 1] = "LqGone"
 ctx.files()[Codec.FILE] = { lines = { EC.jsonEncode({ categories = openCats }) }, opens = 0 }
 assert(Codec.load())
 
--- LQ-1: off by default; nothing is filed and the picker offers nothing
+-- LQ-1: a new world takes requests and reviews them; the host channel is off; settings.json says so
 local info0 = R.info()
+local file0 = settings()
+check(info0.enabled == true and info0.requireApproval == true and info0.external == false and info0.error == nil
+    and R.direct() == false and file0 ~= nil and EC.countKeys(file0) == 4 and file0.realm == R.realm and file0.enabled == true
+    and file0.requireApproval == true and file0.external == false and Codec.check(instanceItem(T(1)), ann, "market") ~= true,
+    "LQ-1: a new world takes requests with review on and the host channel off, written to settings.json with its realm")
+
+-- LQ-1b: an administrator closes intake: nothing is filed and the picker offers nothing
+local shut = adm(boss, { action = "configure", field = "enabled", value = false, configRev = info0.configRev })
+local infoOff = R.info()
 local off = apply(ann, T(1))
 local candOff, rowsOff = candidates(ann)
-check(info0.enabled == false and info0.external == false and info0.error == nil and off.ok == false and off.error == "disabled"
-    and #allCases() == 0 and candOff.requests ~= nil and candOff.requests.enabled == false and rowsOff[T(1)].requestable ~= true,
-    "LQ-1: intake is off by default; a create is refused as disabled and the picker offers no request")
+check(shut.ok == true and shut.requireApproval == true and infoOff.enabled == false and infoOff.requireApproval == true
+    and settings().enabled == false and off.ok == false and off.error == "disabled" and #allCases() == 0
+    and candOff.requests ~= nil and candOff.requests.enabled == false and candOff.requests.requireApproval == true
+    and rowsOff[T(1)].requestable ~= true,
+    "LQ-1b: with intake closed a create is refused as disabled and the picker offers no request")
 
 -- LQ-2: who may read and who may write the review desk
 local denied = adm(ann, { action = "list" })
-local roCfg = adm(reader, { action = "configure", field = "external", value = true, configRev = info0.configRev })
+local roCfg = adm(reader, { action = "configure", field = "external", value = true, configRev = infoOff.configRev })
 local roList = adm(reader, { action = "list" })
 check(denied.ok == false and denied.error == "forbidden" and denied.items == nil and denied.pending == nil and denied.counts == nil
     and roCfg.ok == false and roCfg.error == "forbidden" and roCfg.items == nil and R.info().enabled == false and R.info().external == false
@@ -155,15 +191,18 @@ check(denied.ok == false and denied.error == "forbidden" and denied.items == nil
     "LQ-2: a player is refused with no data, a read-only admin reads the desk but cannot switch it on")
 
 -- LQ-3: each confirmation applies to a single switch and the version shown to the administrator.
-local badCfg = adm(boss, { action = "configure", field = "enabled", value = "true", configRev = info0.configRev })
-local on = adm(boss, { action = "configure", field = "enabled", value = true, configRev = info0.configRev })
+local badCfg = adm(boss, { action = "configure", field = "enabled", value = "true", configRev = infoOff.configRev })
+local on = adm(boss, { action = "configure", field = "enabled", value = true, configRev = infoOff.configRev })
 check(badCfg.ok == false and badCfg.error == "invalid_args" and on.ok == true and on.perms.write == true
     and R.info().enabled == true and R.info().external == false,
     "LQ-3: configure refuses a non-boolean and turns intake on with the external channel still off")
 
 do
     local second = fakePlayer("lq-second"); second.role = "admin"
+    ctx.clearSent()
     local a = adm(boss, { action = "configure", field = "external", value = true, configRev = on.configRev })
+    check(sentCount("market.whitelist") == 0 and sentCount("listing.changed", function(x) return x.settings == true end) == 9,
+        "LQ-30b: changing only the external channel does not invalidate any backpack")
     local savedGrant = S.modData().listingGrant
     local b = adm(second, { action = "configure", field = "external", value = false, configRev = a.configRev })
     local stale = adm(boss, { action = "configure", field = "enabled", value = false, configRev = a.configRev })
@@ -173,8 +212,204 @@ do
         "LQ-30: a stale intake confirmation cannot undo another administrator's revocation")
     S.modData().listingGrant = savedGrant
     R.init()
-    check(savedGrant and not R.info().external, "LQ-31: rolling the world back to its old grant cannot revive a revoked channel")
+    check(savedGrant and not R.info().external and settings().external == false,
+        "LQ-31: rolling the world back to its old grant cannot revive a revoked channel")
     S.modData().listingGrant = nil
+end
+
+-- ===== settings.json: the host edits the same three switches by hand =====
+do
+    -- LQ-38: a valid hand edit is taken in by the watcher
+    local before = R.info()
+    handEdit({ requireApproval = false })
+    ctx.clearSent()
+    settle()
+    local hand = R.info()
+    check(hand.requireApproval == false and R.direct() == true and hand.enabled == true and hand.external == false
+        and hand.configRev ~= before.configRev and sentCount("listing.changed", function(x) return x.settings == true end) == 9
+        and sentCount("market.whitelist", function(x) return x.enabled == true and x.requireApproval == false and not x.error end) == 9,
+        "LQ-38: a hand edit of settings.json is taken in: review off, a new confirmation version, players told")
+
+    -- LQ-39: the admin page writes the switch back into the file
+    local back = adm(boss, { action = "configure", field = "requireApproval", value = true, configRev = hand.configRev })
+    local file = settings()
+    check(back.ok == true and back.requireApproval == true and R.info().requireApproval == true and R.direct() == false
+        and file ~= nil and EC.countKeys(file) == 4 and file.realm == R.realm and file.requireApproval == true
+        and file.enabled == true and file.external == false,
+        "LQ-39: an administrator turns review back on and settings.json follows with the realm and the other switches")
+    local roOff = adm(reader, { action = "configure", field = "requireApproval", value = false, configRev = R.info().configRev })
+    local badOff = adm(boss, { action = "configure", field = "requireApproval", value = "false", configRev = R.info().configRev })
+    local staleOk, staleErr = R.configure("requireApproval", false, hand.configRev, "lq-admin")
+    check(roOff.ok == false and roOff.error == "forbidden" and badOff.ok == false and badOff.error == "invalid_args"
+        and staleOk == false and staleErr == "case_stale" and R.direct() == false and settings().requireApproval == true,
+        "LQ-39b: a read-only admin, a non-boolean and an outdated confirmation leave review on in memory and on disk")
+
+    do
+        local commit, rev = EC.Storage.commit, R.info().configRev
+        local function failWrite(path)
+            EC.Storage.commit = function(name, ...)
+                if name == path then return false end
+                return commit(name, ...)
+            end
+            local ok, err = R.configure("requireApproval", false, rev, "lq-admin")
+            EC.Storage.commit = commit
+            return not ok and err == "file_write_failed" and not R.direct() and settings().requireApproval
+        end
+        local first, second = failWrite(SETTINGS), failWrite(R.FILE)
+        local retry = R.configure("requireApproval", false, rev, "lq-admin")
+        check(first and second and retry and R.direct() and not settings().requireApproval,
+            "LQ-39c: a refused settings or history write keeps the file and permits an immediate retry")
+        assert(R.configure("requireApproval", true, R.info().configRev, "lq-admin"))
+        rev = R.info().configRev
+        local rolled = failWrite(R.FILE)
+        handEdit({ requireApproval = false })
+        settle()
+        check(rolled and R.direct() and not R.info().settingsError,
+            "LQ-39d: after compensation, a matching hand edit is still new")
+        assert(R.configure("requireApproval", true, R.info().configRev, "lq-admin"))
+        local marker = SETTINGS .. ".pending.json"
+        ctx.files()[marker] = { lines = { "previous-lines=1" }, opens = 0 }
+        settle()
+        local warned = adm(reader, { action = "list" }).settingsError
+        local blocked = R.configure("requireApproval", false, R.info().configRev, "lq-admin")
+        local kept = ctx.files()[marker].lines[1]
+        ctx.files()[marker] = nil
+        settle()
+        check(warned and not blocked and kept == "previous-lines=1" and not R.direct() and not R.info().settingsError,
+            "LQ-39e: the watcher flags a pending write until the file is readable again, never clearing the marker")
+
+        -- Reject the history AND the compensating write. A read failure cannot erase the refusal.
+        local oldSettings, oldHistory = copy(ctx.files()[SETTINGS]), #ctx.files()[R.FILE].lines
+        local wrote = false
+        EC.Storage.commit = function(path, ...)
+            if path == R.FILE or (path == SETTINGS and wrote) then return false end
+            if path == SETTINGS then wrote = true end
+            return commit(path, ...)
+        end
+        local failed, why = R.configure("external", true, R.info().configRev, "lq-admin")
+        EC.Storage.commit = commit
+        local savedMarker = ctx.files()[marker]
+        local protected = savedMarker and savedMarker.lines[1] == "previous-lines=1" and savedMarker.lines[2] == oldSettings.lines[1]
+        settle()
+        ctx.files()[marker] = nil
+        settle()
+        local refused = not R.info().external and R.info().settingsError and #ctx.files()[R.FILE].lines == oldHistory
+        ctx.files()[marker] = savedMarker
+        restart()
+        check(not failed and why == "file_write_failed" and protected and refused and not R.info().external and R.info().settingsError,
+            "LQ-39f: a double write failure cannot grant access on a later poll and the backup protects the restart")
+        ctx.files()[SETTINGS], ctx.files()[marker] = oldSettings, nil
+        settle()
+        assert(not R.info().external and not R.info().settingsError)
+    end
+
+    -- LQ-40: a file the server cannot take keeps the switches and is not rewritten
+    local revGood = R.info().configRev
+    local refused = {
+        "{",
+        EC.jsonEncode({ realm = R.realm, enabled = true, external = false, requireApproval = "false" }),
+        '{"realm":"' .. R.realm .. '","enabled":true,"external":false,"requireApproval":true,"requireApproval":false}',
+        EC.jsonEncode({ realm = R.realm, enabled = true, requireApproval = false }),
+        EC.jsonEncode({ realm = R.realm, enabled = true, external = false, requireApproval = false, extra = true }),
+        EC.jsonEncode({ realm = "realm-999999", enabled = true, external = false, requireApproval = false }),
+    }
+    local held, flagged = true, true
+    for _, text in ipairs(refused) do
+        writeSettings(text)
+        settle()
+        local i = R.info()
+        if i.requireApproval ~= true or R.direct() or i.enabled ~= true or i.external ~= false or i.configRev ~= revGood
+            or ctx.files()[SETTINGS].lines[1] ~= text then held = false end
+        local desk = adm(reader, { action = "list" })
+        if desk.ok ~= true or desk.settingsError ~= true then flagged = false end
+    end
+    writeSettings("{")
+    restart()
+    local bootDesk = adm(reader, { action = "list" })
+    check(held and flagged and R.info().requireApproval == true and R.info().enabled == true and R.direct() == false
+        and ctx.files()[SETTINGS].lines[1] == "{" and bootDesk.ok == true and bootDesk.settingsError == true,
+        "LQ-40: broken JSON, a wrong type, a missing or extra key and another world's file keep every switch, running and at a restart, and stay on disk flagged")
+
+    -- LQ-41: an administrator can replace a file the server refused
+    local fixed = adm(boss, { action = "configure", field = "enabled", value = false, configRev = R.info().configRev })
+    local f1 = settings()
+    local fixedDesk = adm(reader, { action = "list" })
+    check(fixed.ok == true and R.info().enabled == false and f1 ~= nil and EC.countKeys(f1) == 4 and f1.realm == R.realm
+        and f1.enabled == false and f1.requireApproval == true and f1.external == false and fixedDesk.settingsError ~= true,
+        "LQ-41: an administrator's change replaces a refused settings.json with a valid one")
+    assert(adm(boss, { action = "configure", field = "enabled", value = true, configRev = R.info().configRev }).ok)
+
+    -- LQ-42: a hand edit the server has not taken in yet is not overwritten by the admin page
+    local revC = R.info().configRev
+    handEdit({ enabled = false })
+    local clash = adm(boss, { action = "configure", field = "requireApproval", value = false, configRev = revC })
+    local kept = settings()
+    settle()
+    check(clash.ok == false and clash.error == "case_stale" and kept.enabled == false and kept.requireApproval == true
+        and R.info().enabled == false and R.info().requireApproval == true and R.direct() == false and settings().enabled == false,
+        "LQ-42: an admin change made while a hand edit waits is refused as stale; the hand edit stays and is taken in")
+    handEdit({ enabled = true })
+    settle()
+    assert(R.info().enabled == true)
+
+    -- LQ-43: edits made while the server was down take effect at the start, the host channel too
+    local beforeGrant = copy(ctx.files()[R.FILE])
+    handEdit({ enabled = false, requireApproval = false, external = true })
+    restart()
+    local cold = R.info()
+    local coldGrant = S.modData().listingGrant
+    check(cold.enabled == false and cold.requireApproval == false and cold.external == true and R.direct() == true and coldGrant ~= nil,
+        "LQ-43: all three switches edited while the server was down apply at the start, the host channel with a new grant")
+
+    -- LQ-44: a world rolled back to before the grant does not revive the channel; the file is set back to false
+    S.modData().listingGrant = nil
+    do
+        local commit, writes = EC.Storage.commit, 0
+        EC.Storage.commit = function(path, ...)
+            if path == R.FILE then return false end
+            if path == SETTINGS then writes = writes + 1 end
+            return commit(path, ...)
+        end
+        restart()
+        settle(); settle(); settle()
+        local safe = writes == 1 and not R.info().external and not settings().external and R.info().settingsError
+        EC.Storage.commit = commit
+        settle()
+        check(safe and not R.info().external and not R.info().settingsError and not settings().external,
+            "LQ-44d: a failed automatic grant repair warns and retries only the history until it recovers")
+    end
+    local rolled = settings()
+    check(R.info().external == false and rolled ~= nil and rolled.external == false and rolled.requireApproval == false
+        and rolled.enabled == false and R.info().requireApproval == false and S.modData().listingGrant == nil,
+        "LQ-44: the file still says on but the world lost its grant: the channel stays off and settings.json is set back to false")
+    handEdit({ external = true })
+    restart()
+    check(R.info().external == true and S.modData().listingGrant ~= nil and settings().external == true,
+        "LQ-44b: the host switching it on again by hand before a start opens the channel")
+    ctx.files()[R.FILE] = beforeGrant
+    restart()
+    local locked = not R.info().external and settings().external == false and S.modData().listingGrant == nil
+    handEdit({ external = true })
+    restart()
+    check(locked and R.info().external and S.modData().listingGrant ~= nil,
+        "LQ-44c: restoring only a pre-grant history closes the host channel until an explicit new grant")
+
+    -- LQ-45: a missing file or another world's file is written again from this world's switches
+    for _, set in ipairs({ { "external", false }, { "requireApproval", true }, { "enabled", true } }) do
+        assert(adm(boss, { action = "configure", field = set[1], value = set[2], configRev = R.info().configRev }).ok)
+    end
+    ctx.files()[SETTINGS] = nil
+    restart()
+    local regen = settings()
+    writeSettings(EC.jsonEncode({ realm = "realm-999999", enabled = false, external = true, requireApproval = false }))
+    restart()
+    local foreign = settings()
+    check(regen ~= nil and EC.countKeys(regen) == 4 and regen.realm == R.realm and regen.enabled == true
+        and regen.requireApproval == true and regen.external == false
+        and foreign ~= nil and foreign.realm == R.realm and foreign.enabled == true and foreign.requireApproval == true
+        and foreign.external == false and R.info().enabled == true and R.info().external == false and R.direct() == false
+        and S.modData().listingGrant == nil,
+        "LQ-45: a missing settings.json or one of another world is rewritten from this world's switches at the start, opening nothing")
 end
 
 -- LQ-4: a request takes nothing from the player
@@ -356,11 +591,11 @@ check(allowed.ok == true and ca.status == "allowed" and cb.status == "allowed" a
 local apub
 for _, r in ipairs(adm(reader, { action = "list", tab = "allowed" }).items) do if r.id == a.id then apub = r end end
 check(apub ~= nil and apub.supporters == 4 and apub.status == "allowed" and apub.source == "game"
-    and sentCount("market.whitelist") == 9 and sentCount("listing.changed", function(x) return EC.countKeys(x) == 0 end) >= 1
-    and sentCount("listing.changed", function(x) return EC.countKeys(x) ~= 0 end) == 0
+    and sentCount("market.whitelist") == 9
+    and sentCount("listing.changed", function(x) return x.approved == true and EC.countKeys(x) == 1 end) == 9
     and EC.countKeys(S.modData().market.listings) == listingsBefore and L.getBalance("lq-ann", "survivor").available == annBal.available
     and Codec.status().counts.categories == catsBefore,
-    "LQ-16b: the closed case keeps its supporter count, every player hears the whitelist and an empty change notice, nothing is listed and no category moves")
+    "LQ-16b: the closed case keeps its supporter count, every player hears the whitelist and a single approval flag, nothing is listed and no category moves")
 
 -- LQ-17: a closed case frees the owner's slot, takes no new support and lets the item list
 local late = req(gus, { action = "support", id = a.id })
@@ -390,6 +625,10 @@ check(deniedR.ok == true and d3.status == "denied" and d3.reason == "supply" and
     and Codec.ruleRev() == denyRev and Codec.check(instanceItem(T(3))) ~= true,
     "LQ-19: a denial records its reason and a retry time seven days on, and leaves the whitelist alone")
 local cool = apply(gus, T(3))
+assert(R.configure("requireApproval", false, R.info().configRev, "lq-admin"))
+check(Codec.check(instanceItem(T(3)), gus, "market") and d3.status == "denied" and not Codec.typeAllowed(T(3)),
+    "LQ-19b: denial is not an exclusion during direct listing, and is not an approval either")
+assert(R.configure("requireApproval", true, R.info().configRev, "lq-admin"))
 advance(7 * DAY - 60000)
 for _ = 1, 3 do fire("OnTickEvenPaused") end
 local stillCool = apply(gus, T(3))
@@ -568,6 +807,60 @@ local _, rowsFiled = candidates(fay)
 check(rowsFiled[T(24)].requestable == true and rowsFiled[T(24)].application and rowsFiled[T(24)].application.id == retried.id
     and rowsFiled[T(24)].application.supporters == 1 and namesNone(rowsFiled[T(24)].application, NAMES),
     "LQ-29b: an item with a pending case shows that case's public row")
+
+-- ===== review off: what the closed categories let through, and what still holds =====
+do
+    local Mk = EC.Market
+    local pend = R.latest(T(24))
+    assert(req(fay, { action = "support", id = pend.id }).ok)
+    local pendRev, wlRev = pend.rev, Codec.ruleRev()
+    local offCfg = adm(boss, { action = "configure", field = "requireApproval", value = false, configRev = R.info().configRev })
+    R.info(true)
+    local free = give(ann, T(32))
+    local _, rowsFree = candidates(ann)
+    local listedFree = cmd(ann, "market.list", { itemId = free.id, price = 10 })
+    local freeAuction = give(ann, T(33))
+    local auction = cmd(ann, "auction.create", { itemId = freeAuction.id, startPrice = 10, minutes = 1440 })
+    local noNew = apply(bob, T(34))
+    local noVote = req(bob, { action = "support", id = pend.id })
+    check(offCfg.ok == true and offCfg.requireApproval == false and R.direct() == true and settings().requireApproval == false
+        and rowsFree[T(32)] and rowsFree[T(32)].listingOnly == true and not rowsFree[T(32)].requestable
+        and rowsFree[T(32)].ok == true and listedFree.ok == true and auction.ok == true
+        and noNew.ok == false and noNew.error == "disabled" and R.latest(T(34)) == nil
+        and noVote.ok == false and noVote.error == "disabled" and caseOf(pend.id).status == "pending" and caseOf(pend.id).rev == pendRev
+        and supporters(pend.id) == 2 and Codec.ruleRev() == wlRev,
+        "LQ-46: with review off a closed-category item lists on the market and at auction; no case is filed or supported, the pending one is left as it was and the whitelist is not edited")
+    local undo = req(fay, { action = "undo", id = pend.id })
+    check(undo.ok and supporters(pend.id) == 1 and caseOf(pend.id).status == "pending",
+        "LQ-46b: existing support can be withdrawn during direct listing")
+
+    local function rule(fullType, prep)
+        local it = instanceItem(fullType)
+        if prep then prep(it) end
+        local pass, reason, why = Codec.check(it, ann, "market")
+        return pass == true or (why or reason)
+    end
+    local worn = rule(T(32), function(it) it.equipped = true end)
+    check(rule("LqMod.Excluded") == "excluded" and rule("LqMod.Blocked") == "blocked" and rule("Base.Sheep") == "fixed"
+        and rule("LqMod.Sight") ~= true and rule("LqMod.Hidden") ~= true and rule("LqMod.OldSight") ~= true and worn == "equipped"
+        and Codec.check(instanceItem("LqMod.Sight"), ann, "auction") ~= true
+        and Codec.check(instanceItem(T(32))) ~= true and Codec.typeAllowed(T(32)) ~= true,
+        "LQ-47: review off still refuses excluded, MOD-blocked, fixed, weapon-part and hidden types and an equipped item, and opens nothing for buy orders")
+
+    local onCfg = adm(boss, { action = "configure", field = "requireApproval", value = true, configRev = R.info().configRev })
+    local again = give(ann, T(32))
+    local relist = cmd(ann, "market.list", { itemId = again.id, price = 10 })
+    local bought = cmd(bob, "market.buy", { listingId = listedFree.listingId, price = 10 })
+    local pulled = cmd(ann, "auction.cancel", { auctionId = auction.auctionId })
+    local vote = req(bob, { action = "support", id = pend.id })
+    local filed = apply(bob, T(34))
+    check(onCfg.ok == true and R.direct() == false and settings().requireApproval == true and relist.ok == false
+        and relist.error == "not_whitelisted" and Codec.check(instanceItem(T(32)), ann, "market") ~= true and Codec.ruleRev() == wlRev
+        and bought.ok == true and not Mk.listingExists(listedFree.listingId) and pulled.ok == true
+        and vote.ok == true and supporters(pend.id) == 2 and filed.ok == true and R.latest(T(34)).status == "pending",
+        "LQ-48: review back on refuses the type again; what was listed meanwhile still sells or is withdrawn, and requests and support are taken again")
+    assert(req(bob, { action = "undo", id = pend.id }).ok)
+end
 
 -- ===== AI exchange (scripts/test_listing_exchange.lua): intake on, external off, types 25..30 unfiled =====
 do

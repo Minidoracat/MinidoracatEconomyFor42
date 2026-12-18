@@ -2671,6 +2671,9 @@ function Admin:rebuildAttention()
             add("errorText", tr("Admin_Ov_Whitelist"), U.fileErrorText(wl.errorCode, wl.errorDetail), "Whitelist")
         end
         local reqs = type(self.requestsInfo) == "table" and self.requestsInfo or EMPTY_ROW
+        if reqs.settingsError == true then
+            add("warn", tr("RequestAdmin_OvSettings"), tr("RequestAdmin_SettingsError"), "Whitelist", "requests")
+        end
         if reqs.error ~= nil then
             add("errorText", tr("RequestAdmin_View"), C.AdminRequests.errorText(reqs.error), "Whitelist", "requests")
         elseif (tonumber(reqs.pending) or 0) > 0 then
@@ -2708,7 +2711,7 @@ function Admin:rebuildAttention()
         if b.internal == "Recovery" then b.navBadge = held
         elseif b.internal == "Whitelist" then
             local reqs = type(self.requestsInfo) == "table" and self.requestsInfo or EMPTY_ROW
-            b.navBadge, b.navUnread = tonumber(reqs.pending) or 0, reqs.error ~= nil
+            b.navBadge, b.navUnread = tonumber(reqs.pending) or 0, reqs.error ~= nil or reqs.settingsError == true
         elseif b.internal == "Identity" then
             b.navBadge, b.navUnread = review, id.unreadable == true
             b.tooltip = tr("Admin_Tab_Identity")
@@ -2743,16 +2746,15 @@ function Admin:onAttentionGo(button)
     end)
 end
 
--- The listing requests' summary (pending, the two switches, ruleRev), wherever it was last stated:
--- admin.system's whitelist card, an admin.whitelist reply or an admin.requests reply. It drives
--- the overview row, the Whitelist badge and the requests view chip.
+-- The overview and badge only need the pending count and errors (also sent by admin.system).
+-- Whitelist and request reads additionally supply all three switches and the rule revision.
 -- Only read_failed is the summary's own state; an admin.requests reply's `error` may be the refusal
 -- of the write it answers (case_stale, ...), which says nothing about the case file.
 function Admin:noteRequests(info)
     if type(info) ~= "table" then return end
     self.requestsInfo = { pending = tonumber(info.pending) or 0, enabled = info.enabled == true,
-        external = info.external == true, ruleRev = info.ruleRev,
-        error = info.error == "read_failed" and "read_failed" or nil }
+        external = info.external == true, requireApproval = info.requireApproval ~= false, ruleRev = info.ruleRev,
+        settingsError = info.settingsError == true, error = info.error == "read_failed" and "read_failed" or nil }
     self.whitelistPage:showPending(self.requestsInfo.pending)
     self:rebuildAttention()
 end
@@ -6124,6 +6126,7 @@ function Admin:onReply(kind, args)
         if type(args.whitelist) == "table" and type(args.whitelist.requests) == "table" then
             -- an unreadable case file is said, never read as "nothing pending"
             self.requestsInfo = { pending = tonumber(args.whitelist.requests.pending) or 0,
+                settingsError = args.whitelist.requests.settingsError == true,
                 error = args.whitelist.requests.error == "read_failed" and "read_failed" or nil }
             self.whitelistPage:showPending(self.requestsInfo.pending)
         end

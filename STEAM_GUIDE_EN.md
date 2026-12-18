@@ -123,7 +123,7 @@ A server option; it only appears once the server allows it.
 [h3]Listing requests[/h3]
 {{img:14-listing-requests-en.jpg}}
 [list]
-[*] [b]Request an item type[/b]: if enabled, select an item at a terminal when only its category prevents listing. Nothing leaves your bag and there is no charge. You may have up to 5 requests pending.
+[*] [b]Request an item type[/b]: by default, you can ask at a terminal to list an item if only its category is closed. You keep the item and pay nothing. Each account can have 5 requests pending.
 [*] [b]Support and follow[/b]: one pending request per item type, server-wide. Its author counts as the first supporter. You can support up to 20 other requests without owning the items. Withdrawing support does not cancel a request. Popularity never grants approval.
 [*] [b]Results[/b]: the market shows progress and counts. Participants get a new result indicator. Approval allows the type, but you still have to list the item. After a rejection, everyone must wait 7 days to request that type again unless an admin opens it sooner.
 [/list]
@@ -376,8 +376,12 @@ A server option.
 {{img:15-admin-review-en.jpg}}
 [list]
 [*] [b]Categories[/b]: choose open or close, then select categories individually or across all matching pages. Paging keeps your selection; changing filters clears it. Preview before applying. Item exceptions remain intact. Categories with missing information or weapon parts cannot be opened in bulk.
-[*] [b]Item requests[/b]: off by default. Sort by wait time or support, select up to 20 types manually and check their full codes before approving or choosing a rejection reason. Approval applies to that type for everyone. All other checks still apply. If a rule or case changed, refresh and select again.
-[*] [b]Outside the game[/b]: the separately installed host tool lists all pending requests and the last 30 days of results. Accepting external decisions is a separate switch, off by default. The server must be running and syncing. Check the matching receipt before treating a batch as complete.
+[*] [b]Item requests[/b]: requests and review are on by default. Sort by wait time or support, select up to 20 types and check their full codes before approving or giving a rejection reason. Refresh if someone else acted first.
+[*] [b]Pause requests[/b]: switching off enabled stops new requests and support. It does not waive approval.
+[*] [b]Skip review[/b]: turn off requireApproval to let players list or auction eligible items directly. This pauses new requests and support without resolving existing cases or changing the whitelist, shop or buy orders. Turn review back on to restore the original rules for new listings.
+[*] [b]Restrictions[/b]: exclusions, blocks by other mods and item state checks still apply. Rejecting a request does not ban the item. Use exclusions to keep it off the market.
+[*] [b]Outside the game[/b]: read listing/requests.json for all pending cases and the last 30 days of results. No extra software is required. External decisions (external) are off by default. Check the matching receipt to confirm a decision took effect. Give the reviewer write access to listing/decisions/ only, not listing/ or the settings file.
+[*] [b]Settings[/b]: the admin panel writes to listing/settings.json. You can also edit the three true/false values there. Keep realm unchanged. The server checks every 30 seconds and confirms changes 2 seconds later. Invalid files leave the previous settings in effect.
 [/list]
 [h3]Categories closed by default[/h3]
 [table]
@@ -574,7 +578,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 === ⚠️ Known limits
 [list]
 [*] [b]Dedicated multiplayer servers only[/b]: single-player and Host / co-op are not supported.
-[*] [b]Not every modded item can be traded[/b]: listing needs the server whitelist plus supported item types and state checks.
+[*] [b]Not every modded item can be traded[/b]: skipping review only lifts the category restriction on eligible items. Item type and state checks still apply.
 [*] [b]Protection has limits[/b]: map ATMs are not protected from fire, explosions or removal by other mods, and removed ATMs are not put back; registered vanilla cabinets can still burn.
 [*] [b]Radio voice[/b]: not private chat; general chat relay and the various distance cases are not fully tested yet.
 [*] [b]No backup feature[/b]: apart from World save assist, this mod never changes server settings or forces extra saves; back up with your host's tools.
@@ -601,7 +605,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [/list]
 [h3]Can I list clothing, watches, bags, keys or furniture?[/h3]
 [list]
-[*] Yes, if the whitelist allows the item type or its category. Watches are Accessories. The categories for bags, keys, furniture and pocket watches are closed by default.
+[*] Yes. By default, the whitelist must allow the item type or its category. Watches are Accessories. The categories for bags, keys, furniture and pocket watches are closed by default.
 [*] Holes, patches, blood, dirt, wetness, colour, alarm settings, key IDs, a padlock's key count, a lamp's bulb and colour, a radio's saved channels and a hand-built radio's stats reach the buyer as they are; empty bags and key rings first.
 [*] Take clothing off first: the picker marks "Wearing" and "In hand". A patch sewn over a hole cannot be kept: remove it, or at Tailoring 8+ remove it and repair the hole with the same fabric.
 [/list]

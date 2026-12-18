@@ -116,10 +116,14 @@ end
 function LA.summary(account, admin)
     local info = R.info() or {}
     local s = {
-        enabled = info.enabled == true, pending = info.pending or 0, ruleRev = info.ruleRev, error = info.error,
+        enabled = info.enabled == true, requireApproval = info.requireApproval ~= false,
+        pending = info.pending or 0, ruleRev = info.ruleRev, error = info.error,
         mineCount = 0, supportCount = 0, unread = 0,
     }
-    if admin then s.external, s.configRev = info.external == true, info.configRev end
+    if admin then
+        s.external, s.configRev = info.external == true, info.configRev
+        s.settingsError = info.settingsError == true
+    end
     if s.error then
         s.pending = 0
     elseif account then
@@ -132,6 +136,7 @@ end
 -- One backpack item for the market picker: true only for a real item the whitelist blocks that a
 -- request could open; otherwise false and the codec's reason code.
 function LA.requestable(item, cache)
+    if R.direct() then return false, "disabled" end
     local ok, _, reason = Codec.requestableItem(item, cache)
     if ok then return true, nil end
     return false, reason or "not_eligible"

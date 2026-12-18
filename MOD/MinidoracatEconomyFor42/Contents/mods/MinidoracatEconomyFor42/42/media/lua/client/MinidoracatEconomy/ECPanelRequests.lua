@@ -12,8 +12,9 @@
 -- (C.listingReady: one in flight, the next 650 ms after the answer, since the server drops a
 -- second one inside its 500 ms window without a reply); the reply is matched on its requestId and
 -- a late one dropped before it touches anything. Rows carry counts only, never a player's name.
--- After the server stops taking requests, a player who still has a result, a request or a
--- support sees "my requests" only: read, mark read, withdraw a support; nothing new.
+-- After the server stops taking requests (or switches review off, when those items list
+-- directly), a player who still has a result, a request or a support sees "my requests" only:
+-- read, mark read, withdraw a support; nothing new.
 
 require "ISUI/ISPanel"
 if not MinidoracatEconomy or not MinidoracatEconomy.Client or not MinidoracatEconomy.Client.UI then
@@ -44,10 +45,16 @@ local SORTS = { "old", "many", "new" }
 local function tr(key, ...) return getText(T .. key, ...) end
 local function int(v) return math.floor(tonumber(v) or 0) end
 
+-- Why nothing new can be asked: review switched off (the items list directly), else requests off.
+local function closedText()
+    return tr(C.listingExempt() and "Request_ApprovalOff" or "Request_Error_disabled")
+end
+
 -- The server's refusal in words: the request's own codes first, then the market's (terminal,
 -- frozen account, a whitelist rule, an item state), then the plain failure.
 function M.errorText(args)
     local code = tostring(args and args.error or "unknown")
+    if code == "disabled" then return closedText() end
     return getTextOrNull(T .. "Request_Error_" .. code) or W.marketError(args) or tr("Request_Error_unknown")
 end
 
@@ -338,7 +345,7 @@ function Dialog:refreshDetail()
         if cand and not pending and not cooling and not can.create then
             -- why this held item cannot be asked for now
             local why = cand.requestReason
-            lines[#lines + 1] = (not open and tr("Request_Error_disabled")) or (why == "blocked" and tr("Request_BlockedNote"))
+            lines[#lines + 1] = (not open and closedText()) or (why == "blocked" and tr("Request_BlockedNote"))
                 or M.errorText({ error = why or "not_eligible" })
         end
         if can.create then
@@ -605,8 +612,8 @@ function Dialog:prerender()
         text(self, fitText((string.gsub(self.message, "%s*\n%s*", " ")), w - PAD * 2), PAD, self.messageY,
             self.messageToken or "textMuted")
     end
-    local foot = (not open and "Request_Error_disabled") or (board and "Request_BoardFooter") or "Request_PickerFooter"
-    text(self, fitText(tr(foot), w - PAD * 2), PAD, self.footY + 4, "textFaint")
+    local foot = (not open and closedText()) or tr(board and "Request_BoardFooter" or "Request_PickerFooter")
+    text(self, fitText(foot, w - PAD * 2), PAD, self.footY + 4, "textFaint")
 end
 
 function Dialog:render() end

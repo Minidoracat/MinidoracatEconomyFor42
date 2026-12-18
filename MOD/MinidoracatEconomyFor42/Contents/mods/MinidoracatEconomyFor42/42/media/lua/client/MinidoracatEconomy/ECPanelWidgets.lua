@@ -783,7 +783,7 @@ local function candidateRow(it)
     -- shirt and a held axe read as such without hovering them
     local tag = (it.equipped == "worn" or it.equipped == "hand") and getText(T .. "Market_Tag_" .. it.equipped) or nil
     local row = {
-        itemId = it.itemId, itemIds = ids, count = count, item = it.item, ok = ok, unique = it.unique == true,
+        itemId = it.itemId, itemIds = ids, count = count, item = it.item, ok = ok, unique = it.unique == true, listingOnly = it.listingOnly == true,
         name = name, altName = alt, texture = itemTexture(it.item), state = it.state,
         qtyText = lot, detailText = detail, tagText = tag, category = category,
         -- listing requests (ECListingActions): whether a request could open this blocked item, and

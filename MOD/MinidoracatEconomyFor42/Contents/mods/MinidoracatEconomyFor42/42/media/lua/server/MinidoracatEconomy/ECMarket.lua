@@ -350,6 +350,7 @@ function Mk.candidates(player, requestAccount)
                 else
                     row = { itemId = id, itemIds = { id }, count = 1, item = fullType, ok = pass == true, reason = (not pass) and reason or nil,
                         rule = (not pass) and rule or nil, equipped = equipped, state = Codec.preview(snap), category = EC.itemCategory(it),
+                        listingOnly = rule == "direct" or nil,
                         unique = unique or nil, uniqueDetail = detail, requestable = requestable, requestReason = requestReason,
                         application = LA and LA.application(fullType, requestAccount) or nil }
                     groups[key] = row
@@ -807,7 +808,8 @@ S.handlers["market.candidates"] = function(player, args)
     local requests = requestSummary(account)
     S.reply(player, "market.candidates", {
         requestId = type(args) == "table" and type(args.requestId) == "string" and #args.requestId <= 96 and args.requestId or nil,
-        items = Mk.candidates(player, requests and requests.enabled and not requests.error and account or nil),
+        items = Mk.candidates(player, requests and requests.enabled and requests.requireApproval ~= false
+            and not requests.error and account or nil),
         atTerminal = T.near(player), requests = requests,
         feePercent = EC.sandbox("MarketListingFeePercent", 2), taxPercent = EC.sandbox("MarketSalesTaxPercent", 5),
         priceMin = EC.sandbox("MarketPriceMin", 1), priceMax = EC.sandbox("MarketPriceMax", 1000000),

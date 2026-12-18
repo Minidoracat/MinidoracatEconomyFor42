@@ -979,7 +979,7 @@ end
 -- excludeTypes), "blocked" (another mod blocked the type, Codec.blockItemType), "unique" (a unique
 -- type outside the market and auctions), "fixed" (EC.LISTING_FIXED_TYPES, live animals: never,
 -- whatever the file says) or "category" (its EC.itemCategory is not on the list; the picker names
--- that category).
+-- that category). A successful "direct" row is for listings only, never buy-order payment.
 -- `player` and `channel` name the intake. A unique type (above) on the "market" or "auction"
 -- channel skips the whitelist (its mod declared it tradeable) and container_not_empty (the mod
 -- carries the contents), and its handler's check(item, player, channel) is asked last: a refusal
@@ -1001,10 +1001,19 @@ function Codec.check(item, ...)
     if unique and not Codec.UNIQUE_CHANNELS[channel] then return false, "not_whitelisted", "unique" end
     local script = call(item, "getScriptItem")
     if EC.isFixedType(script) then return false, "not_whitelisted", "fixed" end
+    local direct = false
     if not unique and not wl.types[fullType] and not wl.categories[EC.itemCategory(item)] then
-        return false, "not_whitelisted", "category"
+        -- Direct listing is temporary. Never change the rules used for orders or pending cases.
+        local requests = EC.ListingRequests
+        if not Codec.UNIQUE_CHANNELS[channel] or not requests or not requests.direct() or not Codec.currentRuleRev() then
+            return false, "not_whitelisted", "category"
+        end
+        local eligible, category = Codec.requestableType(fullType)
+        if not eligible or category ~= EC.itemCategory(item) then return false, "not_whitelisted", "category" end
+        direct = true
     end
     local pass, reason = Codec.stateCheck(item, unique ~= nil)
+    if pass and direct then return true, nil, "direct" end
     if not pass or not unique then return pass, reason end
     local called, verdict, detail = uniqueCall(unique, "check", item, player, channel)
     if called and verdict == true then return true end

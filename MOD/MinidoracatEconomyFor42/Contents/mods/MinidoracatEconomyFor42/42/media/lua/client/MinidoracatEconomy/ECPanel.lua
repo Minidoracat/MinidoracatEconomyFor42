@@ -3710,10 +3710,17 @@ function Panel:onRequestsEntry()
     self:openRequests({ tab = unread > 0 and "mine" or "pending" })
 end
 
+-- Re-read the picker once: approvals and settings changes already invalidate it via market.whitelist.
 function Panel:onListing(kind, args)
+    if kind == "admin" then return end
     local dlg = self.requestsDialog
-    if dlg == nil or kind == "admin" then return end
-    if kind == "changed" then dlg.readDue = true else dlg:onReply(args) end
+    if kind == "changed" then
+        local picker = self.marketDialog
+        if not args.settings and not args.approved and picker and picker.mode == "pick" then self:askCandidates(nil) end
+        if dlg then dlg.readDue = true end
+    elseif dlg then
+        dlg:onReply(args)
+    end
 end
 
 function Panel:closeMarketDialog()
@@ -3820,7 +3827,8 @@ function Panel:onMarket(kind, args)
     end
     if kind == "whitelist" then
         local open = self.marketDialog
-        if open and open.mode == "pick" then self:askCandidates() end
+        if open and open.mode == "pick" then self:askCandidates(nil) end
+        if args.enabled ~= nil and self.shown and not self.isCollapsed and self.tab == "Market" then self:layout() end
         return
     end
     -- The shared slot is released by the very read that reserved it, matched on that read's own

@@ -923,9 +923,10 @@ function C.onMarket(fn) C.marketListeners[#C.marketListeners + 1] = fn end
 
 
 -- ---------- listing requests ----------
--- The entry state of the player's listing requests, from the newest market.browse /
--- market.candidates `requests` or listing.requests reply: { enabled, pending, ruleRev, error?,
--- mineCount, supportCount, unread }. nil, `enabled` false or an `error` hides every entry.
+-- The listing entry reads the latest market.browse, market.candidates or listing.requests reply.
+-- market.whitelist may refresh enabled, requireApproval and error without touching pending,
+-- ruleRev, error?, mineCount, supportCount, unread }. nil, `enabled` false, `requireApproval`
+-- false (review off: those items list directly) or an `error` closes new requests and support.
 C.listingInfo = nil
 C.listingListeners = {}
 -- fn(kind, args): kind "player" (listing.requests reply), "admin" (admin.requests reply) or
@@ -965,10 +966,15 @@ function C.listingRequest(args, admin)
     send(admin and "admin.requests" or "listing.requests", args)
     return true
 end
--- New requests and support: only while the server takes them.
+-- New requests and support: only while the server takes them and still reviews them.
 function C.listingOpen()
     local info = C.listingInfo
-    return info ~= nil and info.enabled == true and info.error == nil
+    return info ~= nil and info.enabled == true and info.requireApproval ~= false and info.error == nil
+end
+-- Review switched off by the server (said explicitly, never assumed from a missing field).
+function C.listingExempt()
+    local info = C.listingInfo
+    return info ~= nil and info.requireApproval == false and info.error == nil
 end
 -- The way in to the player's own cases: while open, and after it closed too for a player with an
 -- unread result, an open request or a support to look at (or withdraw). Never on a server that
@@ -976,7 +982,7 @@ end
 function C.listingVisible()
     local info = C.listingInfo
     if info == nil or info.error ~= nil then return false end
-    return info.enabled == true or (tonumber(info.unread) or 0) > 0 or (tonumber(info.mineCount) or 0) > 0
+    return C.listingOpen() or (tonumber(info.unread) or 0) > 0 or (tonumber(info.mineCount) or 0) > 0
         or (tonumber(info.supportCount) or 0) > 0
 end
 
@@ -997,8 +1003,9 @@ handlers["listing.requests"] = function(args)
     if listingRetiredId(args.requestId) then return end
     -- a refusal without data (no permission) leaves the entry as it was
     if args.enabled ~= nil then
-        noteListing({ enabled = args.enabled, pending = args.pending, ruleRev = args.ruleRev, error = args.error == "read_failed"
-            and args.error or nil, mineCount = args.mineCount, supportCount = args.supportCount, unread = args.unread }, args.requestId)
+        noteListing({ enabled = args.enabled, requireApproval = args.requireApproval, pending = args.pending,
+            ruleRev = args.ruleRev, error = args.error == "read_failed" and args.error or nil, mineCount = args.mineCount,
+            supportCount = args.supportCount, unread = args.unread }, args.requestId)
     end
     notify(C.listingListeners, "listing", "player", args)
 end
@@ -1128,8 +1135,13 @@ handlers["market.notice"] = function(args)
     notify(C.marketListeners, "market", "notice", args)
 end
 
--- The whitelist changed under an open picker: { at }. The candidate list is now stale.
+-- A settings change also refreshes the entry in Mine and History, without losing the player's counts.
 handlers["market.whitelist"] = function(args)
+    if args.enabled ~= nil then
+        local info = C.listingInfo or {}
+        info.enabled, info.requireApproval, info.error = args.enabled, args.requireApproval, args.error
+        C.listingInfo = info
+    end
     notify(C.marketListeners, "market", "whitelist", args)
 end
 

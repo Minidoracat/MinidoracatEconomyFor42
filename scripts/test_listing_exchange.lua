@@ -30,6 +30,11 @@ local function exported(i)
     for _, c in ipairs(read("requests").cases) do if c.fullType == t.types[i] then return c end end
 end
 local function pending(i) return R.latest(t.types[i]).status == "pending" end
+local function settings()
+    local f = files[DIR .. "settings.json"]
+    local doc = f and EC.jsonDecode(table.concat(f.lines, "\n"))
+    return type(doc) == "table" and doc or nil
+end
 
 for i = 1, 4 do assert(t.apply(t.players.fay, t.types[i]).ok) end
 tick(31000)
@@ -137,6 +142,16 @@ R.init()
 check(#files[R.FILE].lines < 512 and R.latest(t.types[5]).supporters[voter] ~= was and R.latest(t.types[1]).status == "allowed"
     and EC.jsonEncode(R.receipt("allowpair")) == original, "LX-20: checkpoint keeps votes, closed cases and original batch receipts")
 
+-- Restore from the checkpoint alone: an existing settings file could hide a lost review switch.
+for i = #files[R.FILE].lines + 1, 511 do assert(toggle()) end
+assert(R.configure("requireApproval", false, R.info().configRev, "lx-admin"))
+assert(R.host("compact", false))
+files[DIR .. "settings.json"] = nil
+R.init()
+check(#files[R.FILE].lines < 512 and R.direct() and settings().requireApproval == false,
+    "LX-20b: a checkpoint restores direct listing and rebuilds the missing settings file with review off")
+assert(R.configure("requireApproval", true, R.info().configRev, "lx-admin"))
+
 local path = DIR .. "receipts/allowpair.json"
 local marker = path .. ".pending.json"
 local oldFile = files[path]
@@ -167,6 +182,9 @@ local quickReceipt = send(quick)
 check(quickReceipt and quickReceipt.status == "applied" and R.latest(t.types[5]).status == "denied",
     "LX-24: after restart a fresh batch finishes in two polls despite 65 completed decisions and broken input")
 
+-- this world turns review off with its host channel still open: neither may follow it into another world
+assert(R.configure("requireApproval", false, R.info().configRev, "lx-admin"))
+assert(R.direct() and R.info().external)
 local currentFile = R.FILE
 local savedHistory = files[currentFile]
 files[currentFile] = nil
@@ -174,10 +192,17 @@ R.init()
 check(R.locked() and not R.writing() and R.info().error == "read_failed", "LX-25: missing history is not a first installation or a whitelist lock")
 files[currentFile] = savedHistory
 R.init({ meta = { realmId = "realm-100", epoch = "100" } })
-check(R.FILE ~= currentFile and #R.cases() == 0 and not R.info().external and not R.info().enabled and not R.locked(),
-    "LX-26: a new world starts with no cases or grants; its predecessor remains intact")
+local born = settings()
+check(R.FILE ~= currentFile and #R.cases() == 0 and not R.info().external and R.info().enabled == true
+    and R.info().requireApproval == true and not R.direct() and not R.locked()
+    and born and born.realm == R.realm and born.external == false and born.requireApproval == true and born.enabled == true,
+    "LX-26: a new world starts with no cases, no grant and review on, whatever the last world's settings.json said; its predecessor remains intact")
 R.init()
-check(R.FILE == currentFile and R.receipt("zpriority").status == "applied", "LX-27: returning to an older realm restores its own history")
+local back = settings()
+check(R.FILE == currentFile and R.receipt("zpriority").status == "applied" and R.info().requireApproval == false
+    and back and back.realm == R.realm and back.requireApproval == false,
+    "LX-27: returning to an older realm restores its own history and switches")
+assert(R.configure("requireApproval", true, R.info().configRev, "lx-admin"))
 
 assert(t.apply(t.players.fay, t.types[6]).ok)
 local function interruptedBefore(id)
