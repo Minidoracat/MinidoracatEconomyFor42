@@ -750,7 +750,11 @@ end
 local function optionValueText(spec, value)
     if value == nil then return tr("Admin_Set_Missing") end
     if spec.kind == "bool" then return tr(value == true and "Admin_On" or "Admin_Off") end
-    if spec.kind == "list_int" then return listText(value, spec.unit == "coin") end
+    if spec.kind == "list_int" then
+        -- an empty list (CheckinAmountSteps' default) means the option is not in use
+        if string.match(tostring(value), "^%s*$") then return tr("Admin_Off") end
+        return listText(value, spec.unit == "coin")
+    end
     if spec.kind == "roles" then return roleSummary(value) end
     local n = tonumber(value)
     if n == nil then return tostring(value) end

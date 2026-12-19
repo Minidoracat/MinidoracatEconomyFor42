@@ -2,8 +2,9 @@
 --
 --   Daily check-in: up to CheckinDailyLimit claims per account per *server reward day* (real-world
 --   clock; the day flips at RewardDayResetHour in the RewardTimezoneUTC zone, default Taiwan
---   (UTC+8) 00:00), a fixed amount each. The first claim of a day needs CheckinMinPlaytimeMinutes
---   of connected time; claim N >= 2 needs (N - 1) * CheckinIntervalMinutes, never less than the
+--   (UTC+8) 00:00), CheckinAmount each or the per-claim CheckinAmountSteps (R.amountFor). The first
+--   claim of a day needs CheckinMinPlaytimeMinutes of connected time; claim N >= 2 needs
+--   (N - 1) * CheckinIntervalMinutes, never less than the
 --   first threshold. Both use today's total connected time, so late collection does not postpone
 --   later rewards. Nothing carries into another reward day. No server-wide cap by default (fuse only).
 --   Connected time is real time spent online on this server: it stops at logout, continues on the
@@ -272,7 +273,7 @@ end
 local function countDay(username, c, day)
     if c.streakDay == day or c.playedMs < R.requiredOnlineMs(0) then return end
     if c.streakDay ~= nil and day < c.streakDay then return end
-    if EC.sandbox("CheckinAmount", 30) <= 0 or L.isFrozen(username) then return end
+    if not R.checkinOn() or L.isFrozen(username) then return end
     c.streak = R.streakOf(c, day) + 1
     c.streakDay = day
     if c.streak > (tonumber(c.streakBest) or 0) then c.streakBest = c.streak end
@@ -452,14 +453,15 @@ function R.observe(player, ms)
 end
 
 -- Why the next daily claim would be refused right now, or nil when it would be paid. The one rule
--- R.state and the tick's change check share: plain reads, no table of its own, no survival lookup
--- and no log, so the tick can ask it for every online player each minute. `c` is already touched
--- to the current reward day; `cur` is the reward currency's Cfg.currency view (nil: not loaded).
+-- R.state and the tick's change check share: plain reads, no table of its own and no survival
+-- lookup, so the tick can ask it for every online player each minute (a steps list that is not
+-- valid is logged once per text, in R.amountFor). `c` is already touched to the current reward
+-- day; `cur` is the reward currency's Cfg.currency view (nil: not loaded).
 local function blockedReason(username, c, cur)
-    local amount = EC.sandbox("CheckinAmount", 30)
-    if amount <= 0 then
+    if not R.checkinOn() then
         -- CheckinAmount 0 turns the daily reward off outright (zeroOff): no zero-value credit, no
         -- consumed index, no receipt. Survival milestones have their own amounts and keep running.
+        -- A CheckinAmountSteps list that is not valid keeps it off the same way (R.amountFor).
         return "checkin_disabled"
     end
     if R.isBackdated(c, c.day) then
@@ -472,6 +474,7 @@ local function blockedReason(username, c, cur)
     if L.isFrozen(username) then return "account_frozen" end
     local claimed = c.claimedCount
     if R.dailyLimit() - claimed <= 0 then return "daily_limit_reached" end
+    local amount = R.amountFor(claimed + 1)
     if R.requiredOnlineMs(claimed) - c.playedMs > 0 then
         return claimed > 0 and "interval_not_elapsed" or "not_enough_playtime"
     end
@@ -524,7 +527,7 @@ function R.onTick()
     local day = R.dayKey(ms)
     -- Uptime only for a stretch the daily reward was on at both ends: switching it on just before
     -- a tick must not witness the minute before it, nor switching it off just after one.
-    local on = EC.sandbox("CheckinAmount", 30) > 0
+    local on = R.checkinOn()
     if prev > 0 and on and upOn and ms - prev <= R.UPTIME_GAP_MS then noteUptime(prev, ms, day) end
     local cur = Cfg and Cfg.currency and Cfg.currency(R.CURRENCY) or nil
     local seen = {}
@@ -555,6 +558,43 @@ function R.dailyLimit()
     local n = math.floor(tonumber(EC.sandbox("CheckinDailyLimit", 1)) or 1)
     if n < 1 then n = 1 elseif n > 24 then n = 24 end
     return n
+end
+
+-- What the index-th claim of a reward day pays: CheckinAmountSteps names each claim in order and
+-- its last number repeats past the end; empty, every claim pays CheckinAmount. CheckinAmount stays
+-- the off switch (0 = no daily reward) whatever the steps say - callers check it first.
+-- nil when the steps are set but are not a list the admin page would store (the option's own
+-- schema: whole numbers in range, item count, no empty item): such a list keeps the check-in off,
+-- never pays part of it.
+local stepsRaw, stepsList = nil, nil   -- the last text parsed and its list (false: no list)
+local function steps()
+    local raw = EC.sandbox("CheckinAmountSteps", "")
+    if raw ~= stepsRaw then
+        stepsRaw = raw
+        if string.match(raw, "^%s*$") then
+            stepsList = false
+        else
+            stepsList = EC.parseIntList(raw, EC.OPTION_BY_KEY.CheckinAmountSteps)
+            if not stepsList then
+                EC.log("sandbox CheckinAmountSteps is not a valid list, the daily check-in stays off: " .. raw)
+            end
+        end
+    end
+    return stepsList
+end
+
+function R.amountFor(index)
+    local list = steps()
+    if list == false then return EC.sandbox("CheckinAmount", 30) end
+    if not list then return nil end
+    return list[math.min(math.max(1, index), #list)]
+end
+
+-- The daily reward's one on-switch: CheckinAmount above 0 and no steps list that is not valid.
+-- Payment, the login run and the uptime that witnesses a missed day all ask this, so a day the
+-- check-in was off for either reason breaks nobody's run.
+function R.checkinOn()
+    return EC.sandbox("CheckinAmount", 30) > 0 and steps() ~= nil
 end
 
 function R.intervalMs()
@@ -593,7 +633,9 @@ function R.state(username, ms)
     local intervalMs = R.intervalMs()
     local requiredOnlineMs = R.requiredOnlineMs(claimed)
     local remainingOnlineMs = math.max(0, requiredOnlineMs - c.playedMs)
+    -- the next claim: today's next one, or tomorrow's first once today's are all taken
     local amount = EC.sandbox("CheckinAmount", 30)
+    if amount > 0 then amount = R.amountFor(remainingClaims > 0 and claimed + 1 or 1) or 0 end
     local cap = EC.sandbox("CheckinServerDailyCap", 0)
     local bucket = R.rollupPeek(day, R.CURRENCY)
     local paidToday = bucket and bucket.checkinTotal or 0

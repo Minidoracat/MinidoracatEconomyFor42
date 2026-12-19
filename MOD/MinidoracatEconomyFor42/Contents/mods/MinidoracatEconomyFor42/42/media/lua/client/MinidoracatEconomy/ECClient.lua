@@ -143,7 +143,12 @@ handlers["hello.ack"] = function(args)
         args.shopThrough = math.max(C.session.shopThrough, args.shopThrough)
     end
     C.session = args
-    C.options = type(args.options) == "table" and args.options or nil
+    -- a handshake built before a config push that already landed keeps the newer switches
+    local rev = tonumber(args.optionsRev)
+    if rev == nil or C.optionsRev == nil or rev >= C.optionsRev then
+        C.options = type(args.options) == "table" and args.options or nil
+        C.optionsRev = rev
+    end
     C.seasonState = type(args.seasonState) == "table" and args.seasonState or nil
     setUnclaimed(args)
     C.currencies = args.currencies or C.currencies
@@ -158,6 +163,8 @@ handlers["hello.ack"] = function(args)
         .. " terminals=" .. tostring(args.terminals and #args.terminals or 0))
     -- The item menu uses the cached catalog. Refresh on login if this wallet missed a broadcast.
     if not C.shop or (args.shopThrough and args.shopThrough > (C.shop.through or 0)) then C.requestShop() end
+    -- an open leaderboard learns the switches that came with this session (a board may be off)
+    notify(C.leaderboardListeners, "leaderboard", "config", args)
 end
 
 -- Who this client is to the server (hello.ack): `account` owns the money, the mail and the
@@ -195,8 +202,12 @@ handlers["config"] = function(args)
     end
     -- a deposit source was taken or renamed (ECExchange): the push carries the whole table
     if type(args.exchangeSources) == "table" then C.exchangeSources = args.exchangeSources end
-    if type(args.options) == "table" then
+    local rev = tonumber(args.optionsRev)
+    -- server commands arrive reliable but unordered: an older snapshot never replaces a newer one
+    if type(args.options) == "table" and (rev == nil or C.optionsRev == nil or rev >= C.optionsRev) then
+        C.optionsRev = rev
         local changed = optionValue(C.options, "LeaderboardEnabled") ~= optionValue(args.options, "LeaderboardEnabled")
+            or optionValue(C.options, "LeaderboardWealthEnabled") ~= optionValue(args.options, "LeaderboardWealthEnabled")
             or optionValue(C.options, "LeaderboardShowAmounts") ~= optionValue(args.options, "LeaderboardShowAmounts")
         C.options = args.options
         if changed then
@@ -368,7 +379,7 @@ end
 
 function C.requestLeaderboard(kind, currency, season, page)
     page = page or 1
-    currency = kind == "wealth" and currency or nil
+    currency = (kind == "wealth" or kind == "spend") and currency or nil
     season = kind == "survival" and (season or "current") or nil
     C.leaderboardError = nil
     local query = tostring(kind) .. "\1" .. tostring(currency or "") .. "\1" .. tostring(season or "") .. "\1" .. tostring(page)

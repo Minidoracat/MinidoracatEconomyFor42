@@ -1114,6 +1114,7 @@ handlers.hello = function(player, args)
         remoteReadOnly = EC.sandbox("RemoteReadOnly", true),
         currencies = S.Config and S.Config.snapshot() or nil,
         options = S.Config and S.Config.options() or nil,
+        optionsRev = S.Config and S.Config.optionsRev() or nil,
         -- The seasons a client needs before it can even label a board or a reward page. Taken
         -- through the same public projection the leaderboard replies use (ECStats.seasonState),
         -- so the handshake can never publish a season field the boards keep private.

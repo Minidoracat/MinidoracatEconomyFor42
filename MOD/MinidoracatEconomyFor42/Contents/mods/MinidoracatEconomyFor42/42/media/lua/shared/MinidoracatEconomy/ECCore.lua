@@ -791,6 +791,9 @@ end
 --   currency values live in config.currencies (ECConfig) and are edited through the currency page
 EC.OPTIONS = {
     { key = "CheckinAmount", group = "rewards", kind = "int", min = 0, max = 1000000, step = 10, default = 30, unit = "coin", zeroOff = true },
+    -- per-claim amounts of one reward day ("30;20": first claim 30, every later one 20); empty =
+    -- every claim pays CheckinAmount (ECRewards R.amountFor). Cleared by resetting the override.
+    { key = "CheckinAmountSteps", group = "rewards", kind = "list_int", min = 1, max = 1000000, maxItems = 24, default = "", unit = "coin", positional = true },
     { key = "CheckinMinPlaytimeMinutes", group = "rewards", kind = "int", min = 0, max = 1440, step = 5, default = 15, unit = "minutes" },
     { key = "CheckinServerDailyCap", group = "rewards", kind = "int", min = 0, max = 100000000, step = 1000, default = 0, unit = "coin", zeroUnlimited = true },
     { key = "CheckinDailyLimit", group = "rewards", kind = "int", min = 1, max = 24, step = 1, default = 1 },
@@ -817,6 +820,7 @@ EC.OPTIONS = {
     { key = "MapATMAsTerminal", group = "general", kind = "bool", default = true },
     { key = "MapATMAllowDestruction", group = "general", kind = "bool", default = false },
     { key = "LeaderboardEnabled", group = "general", kind = "bool", default = true },
+    { key = "LeaderboardWealthEnabled", group = "general", kind = "bool", default = true },
     { key = "LeaderboardShowAmounts", group = "general", kind = "bool", default = false },
     -- minutes since the last seen world save before ECServer, asked for one (S.needWorldSave),
     -- sets an engine SaveWorldEveryMinutes of 0 to this value until that save is seen
@@ -874,6 +878,11 @@ for _, o in ipairs(EC.OPTIONS) do EC.OPTION_BY_KEY[o.key] = o end
 -- is empty / too long. Shared by the server validator and the panel's pre-check.
 function EC.parseIntList(text, spec)
     if type(text) ~= "string" then return nil end
+    -- a positional list (item n is the n-th claim's) refuses an empty item instead of closing the
+    -- gap: "30;;500" must not pay the second claim 500
+    if spec.positional and (string.find(text, "^%s*;") or string.find(text, ";%s*;") or string.find(text, ";%s*$")) then
+        return nil
+    end
     local out = {}
     for item in string.gmatch(text, "[^;]+") do
         local n = tonumber((string.gsub(item, "^%s*(.-)%s*$", "%1")))

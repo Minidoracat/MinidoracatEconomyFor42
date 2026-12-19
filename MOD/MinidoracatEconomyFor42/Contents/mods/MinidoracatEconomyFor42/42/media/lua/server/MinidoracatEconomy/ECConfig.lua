@@ -69,6 +69,12 @@ function C.emitExchangeConfig()
     X.emit("exchange.config", { currencies = C.exchangeSnapshot(), sources = true })
 end
 
+-- Server commands travel reliable but unordered (PacketTypes ClientCommand: RELIABLE, not
+-- RELIABLE_ORDERED), so a handshake built before a push can land after it. Every snapshot of the
+-- options carries this process's count of pushes, and a client keeps the newest it has seen.
+local optionsRev = 0
+function C.optionsRev() return optionsRev end
+
 -- Every runtime change: event + audit line + config push to everyone online.
 local function changed(id, field, before, after, actor, reason)
     C.emitExchangeConfig()   -- the projection first, then the change record and its audit line
@@ -76,7 +82,9 @@ local function changed(id, field, before, after, actor, reason)
     X.audit({ action = "config", currency = id, field = field, before = before, after = after, admin = actor, reason = reason })
     -- `radio` rides along so a frequency, range or relay change reaches every client's channel
     -- registration and station text at once, without waiting for a reconnect (hello.ack).
-    S.broadcast("config", { currencies = C.snapshot(), options = C.options(), remoteReadOnly = EC.sandbox("RemoteReadOnly", true),
+    optionsRev = optionsRev + 1
+    S.broadcast("config", { currencies = C.snapshot(), options = C.options(), optionsRev = optionsRev,
+        remoteReadOnly = EC.sandbox("RemoteReadOnly", true),
         radio = S.Radio and S.Radio.clientInfo() or nil })
 end
 

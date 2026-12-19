@@ -1308,6 +1308,9 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 14   -- +14: listing settings.json a
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 6    -- +6: denial vs exclusion, settings write failure, rollback retry, pending marker, restored grant and withdrawal (LQ-19b, 39c..e, 44c, 46b)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: external switch notice, double write failure and automatic repair (LQ-30b, 39f, 44d)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: review switch restored from the listing checkpoint alone (LX-20b)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 10   -- +10: per-claim check-in amounts, the next claim after the day's last, the balance cap, sandbox lists refused whole and a bad list's day witnessing nothing (scenario CS)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 19   -- +19: the monthly spending board, the holdings board's own switch, refunds, merged accounts, broken, backward and impossible months (scenario SP)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: an older options snapshot never replaces a newer one (RC-14)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -24836,6 +24839,16 @@ do
     list(10, 9, 3)
     check(skipped and left() == 3, "SO-19: a delayed handshake cannot revive a full list from before a known reset")
 end
+local boardConfigs = 0
+C.onLeaderboard(function(kind) if kind == "config" then boardConfigs = boardConfigs + 1 end end)
+server("config", { options = { LeaderboardWealthEnabled = { value = true } }, optionsRev = 5 })
+server("hello.ack", { account = "fresh", login = "one", options = { LeaderboardWealthEnabled = { value = false } }, optionsRev = 4 })
+local keptNewer = C.option("LeaderboardWealthEnabled") == true
+server("config", { options = { LeaderboardWealthEnabled = { value = false } }, optionsRev = 3 })
+local keptAgain = C.option("LeaderboardWealthEnabled") == true
+server("hello.ack", { account = "fresh", login = "one", options = { LeaderboardWealthEnabled = { value = false } }, optionsRev = 6 })
+check(keptNewer and keptAgain and C.option("LeaderboardWealthEnabled") == false and boardConfigs == 3,
+    "RC-14: server commands arrive unordered: an older options snapshot, handshake or push, never replaces a newer one, and every handshake tells the leaderboard")
 C.session = { login = "old-login", account = "old-account" }
 C.myAuctions, C.auction, C.recoveryHeld = { selling = {} }, { items = {} }, 2
 local historySeen = false
@@ -26503,6 +26516,328 @@ do
             store = function() return modDataStore end })
     end
 end
+
+-- ===== 情境 CS：每日簽到每次的金額分開設定 =====
+io.write("scenario CS: per-claim check-in amounts\n")
+;(function()
+modDataStore[EC.MODDATA_KEY] = nil
+files, sentCommands = {}, {}
+SandboxVars.MinidoracatEconomy.RewardDayResetHour = 4
+SandboxVars.MinidoracatEconomy.RewardTimezoneUTC = 8
+SandboxVars.MinidoracatEconomy.CheckinAmount = 10
+SandboxVars.MinidoracatEconomy.CheckinAmountSteps = "30;20"
+SandboxVars.MinidoracatEconomy.CheckinMinPlaytimeMinutes = 2
+SandboxVars.MinidoracatEconomy.CheckinDailyLimit = 3
+SandboxVars.MinidoracatEconomy.CheckinIntervalMinutes = 30
+SandboxVars.MinidoracatEconomy.CheckinServerDailyCap = 0
+nowMs = nowMs + 1000
+fire("OnServerStarted")
+nowMs = R.nextResetMs(nowMs) + 1000          -- a whole reward day ahead: no reset inside the claims
+local eve = fakePlayer("steps-eve")
+local boss = fakePlayer("steps-boss"); boss.role = "admin"
+onlinePlayers = { eve, boss }
+local function tick(minutes)
+    for _ = 1, minutes do nowMs = nowMs + 60000; fire("OnTickEvenPaused") end
+end
+local function bal() return L.getBalance("steps-eve", "survivor").available end
+local function claim(tag)
+    nowMs = nowMs + 600
+    local s = R.state("steps-eve", nowMs)
+    fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.checkin", eve,
+        { day = s.day, rewardIndex = s.claimedCount + 1, requestId = tag })
+    return lastSent("rewards.checkin").args, s
+end
+tick(4)
+local first, before = claim("steps-1")
+check(before.amount == 30 and first.ok == true and first.amount == 30 and bal() == 30 and first.state.amount == 20,
+    "the first claim of the day pays the first step, and the state it hands back already names the next claim's amount")
+tick(30)
+local second = claim("steps-2")
+tick(30)
+local third = claim("steps-3")
+check(second.ok == true and second.amount == 20 and third.ok == true and third.amount == 20 and bal() == 70,
+    "the second claim pays the second step, and the last step repeats for every claim past the end of the list")
+local spentDay = R.state("steps-eve", nowMs)
+check(spentDay.remainingClaims == 0 and spentDay.canClaim == false and spentDay.blockedReason == "daily_limit_reached"
+    and spentDay.amount == 30,
+    "once the day's claims are all taken, the next claim it names is tomorrow's first step, not a fourth claim that does not exist")
+SandboxVars.MinidoracatEconomy.CheckinServerDailyCap = 40
+nowMs = R.nextResetMs(nowMs) + 1000
+tick(4)
+local capFirst = claim("steps-cap-1")
+tick(30)
+local capSecond = claim("steps-cap-2")
+check(capFirst.ok == true and capFirst.amount == 30 and capSecond.ok ~= true and capSecond.error == "cap_exceeded"
+    and bal() == 100,
+    "the server's daily cap weighs what this claim would pay (30 + 20 > 40), not the flat amount underneath (30 + 10 would fit)")
+SandboxVars.MinidoracatEconomy.CheckinServerDailyCap = 0
+-- 餘額上限 1000：餘額 985 時第二次（20）超過、固定的 10 卻放得下；餘額 980 時 20 剛好、固定的 30 放不下
+assert(Cfg.setBalanceMax("survivor", 1000, "root", "steps cap"))
+L.credit("steps-eve", "survivor", 885, "SYSTEM_MINT", { requestId = "steps-mint", reasonCode = "t" })
+local capped = R.state("steps-eve", nowMs)
+assert(L.debit("steps-eve", "survivor", 5, "SYSTEM_BURN", { kind = "shop_buy", requestId = "steps-burn", reasonCode = "shop_buy" }).ok)
+SandboxVars.MinidoracatEconomy.CheckinAmount = 30
+local roomy = R.state("steps-eve", nowMs)
+local fits = claim("steps-room")
+SandboxVars.MinidoracatEconomy.CheckinAmount = 10
+assert(Cfg.setBalanceMax("survivor", nil, "root", "steps cap"))
+check(capped.canClaim == false and capped.blockedReason == "balance_cap" and capped.amount == 20
+    and roomy.canClaim == true and fits.ok == true and fits.amount == 20 and bal() == 1000,
+    "the balance cap weighs what this claim would pay: 985 + 20 over 1000 is refused though a flat 10 would fit, 980 + 20 is paid though a flat 30 would not")
+SandboxVars.MinidoracatEconomy.CheckinAmount = 0
+local off = R.state("steps-eve", nowMs)
+check(off.amount == 0 and off.canClaim == false and off.blockedReason == "checkin_disabled",
+    "an amount of zero still switches the check-in off, whatever the steps say")
+SandboxVars.MinidoracatEconomy.CheckinAmount = 10
+SandboxVars.MinidoracatEconomy.CheckinAmountSteps = ""
+check(R.state("steps-eve", nowMs).amount == 10,
+    "with no steps every claim pays the flat amount again")
+local refused = true
+for i, bad in ipairs({ "1000001;20", "30;0;500", "30;0.5", "30;abc", string.rep("5;", 24) .. "5", "30;;500", ";500", "30;20;" }) do
+    SandboxVars.MinidoracatEconomy.CheckinAmountSteps = bad
+    local s = R.state("steps-eve", nowMs)
+    local res = claim("steps-bad-" .. i)
+    refused = refused and s.canClaim == false and s.blockedReason == "checkin_disabled" and s.amount == 0
+        and res.ok ~= true
+end
+SandboxVars.MinidoracatEconomy.CheckinAmountSteps = "  "
+local blank = R.state("steps-eve", nowMs).amount
+SandboxVars.MinidoracatEconomy.CheckinAmountSteps = ""
+check(refused and bal() == 1000 and blank == 10,
+    "a steps list in the sandbox file the admin page would refuse (over the maximum, a zero, a fraction, a word, 25 items, an empty item anywhere) keeps the check-in off and pays nothing, never part of the list; a blank one is no list")
+SandboxVars.MinidoracatEconomy.CheckinAmountSteps = "30;0"
+nowMs = R.nextResetMs(nowMs) + 1000
+local offDay = R.dayKey(nowMs)
+tick(5)
+local offState = R.state("steps-eve", nowMs)
+SandboxVars.MinidoracatEconomy.CheckinAmountSteps = ""
+check(R.checkinOn() == true and S.modData().upDays[offDay] == nil and offState.streakToday == false,
+    "a day a bad steps list keeps the check-in off is not witnessed and counts into nobody's run, the same as a day with the amount at zero")
+local function setSteps(value)
+    nowMs = nowMs + 600
+    fire("OnClientCommand", EC.COMMAND_MODULE, "admin.option", boss,
+        { key = "CheckinAmountSteps", value = value, requestId = "steps-opt-" .. tostring(nowMs) })
+    return lastSent("admin.option").args
+end
+local set = setSteps("50; 25")
+check(set.ok == true and EC.sandbox("CheckinAmountSteps", "") == "50;25" and R.state("steps-eve", nowMs).amount == 50
+    and setSteps("30;0").error == "invalid_args" and setSteps("").error == "invalid_args"
+    and setSteps("30,20").error == "invalid_args" and setSteps("30;;500").error == "invalid_args"
+    and EC.sandbox("CheckinAmountSteps", "") == "50;25",
+    "an admin sets the steps at runtime (stored normalised, the next claim follows at once), while a zero step, an empty list, a comma list or an empty item is refused and changes nothing")
+for _, key in ipairs({ "RewardDayResetHour", "RewardTimezoneUTC", "CheckinAmount", "CheckinAmountSteps",
+    "CheckinMinPlaytimeMinutes", "CheckinDailyLimit", "CheckinIntervalMinutes", "CheckinServerDailyCap" }) do
+    SandboxVars.MinidoracatEconomy[key] = nil
+end
+onlinePlayers = {}
+end)()
+
+-- ===== 情境 SP：本月消費榜只算付給系統的錢 =====
+-- 交易以帳本實際收到的分錄重現（商店、成交稅、轉帳手續費、其他 MOD 收費與退款），受測的是
+-- 提交後的計數、月份切換、壞資料與公開榜回覆。
+io.write("scenario SP: the monthly spending board counts money paid to the system\n")
+;(function()
+modDataStore[EC.MODDATA_KEY] = nil
+files, sentCommands = {}, {}
+SandboxVars.MinidoracatEconomy.RewardDayResetHour = 0
+SandboxVars.MinidoracatEconomy.RewardTimezoneUTC = 8
+nowMs = nowMs + 1000
+fire("OnServerStarted")
+local startDay = R.dayKey(nowMs)
+nowMs = R.nextResetMs(nowMs) + 3600000       -- an hour into a reward day: no day flips below
+local ann, bob, cat = fakePlayer("sp-ann"), fakePlayer("sp-bob"), fakePlayer("sp-cat")
+onlinePlayers = { ann, bob, cat }
+local serial = 0
+local function post(kind, reasonCode, postings)
+    serial = serial + 1
+    local res = L.post({ kind = kind, requestId = "sp-" .. serial, reasonCode = reasonCode, postings = postings })
+    assert(res.ok, tostring(res.error))
+end
+local function shop(name, n)
+    serial = serial + 1
+    assert(L.debit(name, "survivor", n, "SYSTEM_BURN", { kind = "shop_buy", requestId = "sp-" .. serial, reasonCode = "shop_buy" }).ok)
+end
+local function board(who, args)
+    serial, nowMs = serial + 1, nowMs + 600
+    args.requestId = "sp-board-" .. serial
+    fire("OnClientCommand", EC.COMMAND_MODULE, "leaderboard", who, args)
+    return lastSent("leaderboard").args
+end
+local function spent(name)
+    local s = S.modData().spend
+    local rows = s and s.rows and s.rows.survivor
+    return rows and rows[name]
+end
+for _, name in ipairs({ "sp-ann", "sp-bob", "sp-cat" }) do
+    serial = serial + 1
+    L.credit(name, "survivor", 5000, "SYSTEM_MINT", { requestId = "sp-" .. serial, reasonCode = "t" })
+end
+check(spent("sp-ann") == nil and spent("sp-bob") == nil and spent("sp-cat") == nil
+    and S.modData().spend.since == startDay,
+    "coins handed to players by the system are not anybody's spending, and the record the server opened at start names its first day")
+shop("sp-ann", 600)
+post("market_buy", "market_buy", {
+    { account = "sp-bob", currency = "survivor", amount = -1000 },
+    { account = "sp-cat", currency = "survivor", amount = 950, fee = 50 },
+    { account = "SYSTEM_BURN", currency = "survivor", amount = 50 },
+})
+post("transfer", "transfer", {
+    { account = "sp-bob", currency = "survivor", amount = -306, fee = 6 },
+    { account = "sp-ann", currency = "survivor", amount = 300 },
+    { account = "SYSTEM_BURN", currency = "survivor", amount = 6 },
+})
+check(spent("sp-ann") == 600 and spent("sp-cat") == 50 and spent("sp-bob") == 6,
+    "a shop purchase counts in full, a sale's tax counts to the seller who bore it and a transfer's fee to its sender - never the price or the amount that moved between players")
+post("mod", "entitlement_purchase", {
+    { account = "sp-cat", currency = "survivor", amount = -1500 },
+    { account = "MOD:SpVehicles", currency = "survivor", amount = 1500 },
+})
+post("mod", "quest_reward", {
+    { account = "MOD:SpQuests", currency = "survivor", amount = -400 },
+    { account = "sp-cat", currency = "survivor", amount = 400 },
+})
+check(spent("sp-cat") == 1550, "another mod's charge counts, and another mod paying a player out takes nothing back")
+post("mod", "entitlement_refund", {
+    { account = "MOD:SpVehicles", currency = "survivor", amount = -1500 },
+    { account = "sp-cat", currency = "survivor", amount = 1500 },
+})
+local afterRefund = spent("sp-cat")
+post("mod", "entitlement_purchase", {
+    { account = "sp-cat", currency = "survivor", amount = -1500 },
+    { account = "MOD:SpVehicles", currency = "survivor", amount = 1500 },
+})
+check(afterRefund == 50 and spent("sp-cat") == 1550,
+    "an entitlement refund takes its amount back off the player it paid, so buying and refunding again cannot climb the board")
+post("mod", "entitlement_refund", {
+    { account = "SYSTEM_MINT", currency = "survivor", amount = -700 },
+    { account = "sp-cat", currency = "survivor", amount = 700 },
+})
+check(spent("sp-cat") == 1550, "a refund code on money no mod account paid back takes nothing off the board")
+post("transfer", "entitlement_refund", {
+    { account = "sp-ann", currency = "survivor", amount = -306, fee = 6 },
+    { account = "sp-bob", currency = "survivor", amount = 300 },
+    { account = "SYSTEM_BURN", currency = "survivor", amount = 6 },
+})
+check(spent("sp-ann") == 606 and spent("sp-bob") == 6,
+    "a refund code on a commit that pays the system still counts what was paid in, and takes nothing off a player no mod account paid")
+local pub = board(bob, { kind = "spend", currency = "survivor", page = 1 })
+local e = pub.entries or {}
+check(pub.ok == true and pub.kind == "spend" and pub.total == 3 and pub.showAmounts == false
+    and e[1].username == "sp-cat" and e[1].rank == 1 and e[1].amount == nil and e[1].tier == 2
+    and e[2].username == "sp-ann" and e[2].tier == 1 and e[3].username == "sp-bob" and e[3].amount == 6
+    and e[3].tier == nil and pub.self.amount == 6 and pub.self.rank == 3 and pub.self.page == 1
+    and pub.month == string.sub(R.dayKey(nowMs), 1, 6)
+    and pub.since == (string.sub(startDay, 1, 6) == pub.month and startDay or pub.month .. "01"),
+    "the board ranks this month's spenders, withholds other players' sums unless the server opens them but still shows their badge, and tells the asking player their own sum and rank")
+SandboxVars.MinidoracatEconomy.LeaderboardShowAmounts = true
+local opened = board(ann, { kind = "spend", currency = "survivor", page = 1 })
+SandboxVars.MinidoracatEconomy.LeaderboardShowAmounts = nil
+check(opened.showAmounts == true and (opened.entries or {})[1].amount == 1550 and opened.entries[1].tier == 2
+    and opened.entries[3].amount == 6, "with amounts made public every listed sum is shown beside its badge")
+SandboxVars.MinidoracatEconomy.LeaderboardWealthEnabled = false
+local noWealth = board(bob, { kind = "wealth", currency = "survivor" })
+local stillSpend = board(bob, { kind = "spend", currency = "survivor" })
+local stillSurvival = board(bob, { kind = "survival" })
+SandboxVars.MinidoracatEconomy.LeaderboardWealthEnabled = nil
+SandboxVars.MinidoracatEconomy.LeaderboardEnabled = false
+local allOff = board(bob, { kind = "spend", currency = "survivor" })
+SandboxVars.MinidoracatEconomy.LeaderboardEnabled = nil
+check(noWealth.error == "leaderboard_disabled" and noWealth.entries == nil and stillSpend.ok == true
+    and stillSurvival.ok == true and allOff.error == "leaderboard_disabled" and allOff.entries == nil
+    and board(bob, { kind = "spend", currency = "nope" }).error == "unknown_currency",
+    "the holdings board can be switched off alone while the survival and spending boards stay, and the server-wide switch still closes the spending board")
+-- 下個獎勵月的第一天
+local month = string.sub(R.dayKey(nowMs), 1, 6)
+local t = R.nextResetMs(nowMs)
+while string.sub(R.dayKey(t + 1000), 1, 6) == month do t = R.nextResetMs(t + 1000) end
+nowMs = t + 3600000
+shop("sp-bob", 40)
+local fresh = board(ann, { kind = "spend", currency = "survivor" })
+check(fresh.ok == true and fresh.total == 1 and (fresh.entries[1] or {}).username == "sp-bob"
+    and fresh.self.amount == 0 and fresh.self.rank == nil and fresh.since == R.dayKey(nowMs)
+    and string.sub(fresh.since, 7, 8) == "01" and fresh.month ~= month,
+    "a new reward month starts a clean board on its first day: last month's spending does not carry over")
+post("mod", "entitlement_refund", {
+    { account = "MOD:SpVehicles", currency = "survivor", amount = -1500 },
+    { account = "sp-cat", currency = "survivor", amount = 1500 },
+})
+local crossed = board(cat, { kind = "spend", currency = "survivor" })
+check(crossed.ok == true and crossed.total == 1 and crossed.self.amount == 0 and crossed.self.rank == nil,
+    "refunding last month's purchase this month leaves nothing spent this month, never a negative sum on the board")
+post("shop_buy", "shop_buy", {
+    { account = "sp-ann", currency = "survivor", amount = -100, fee = 10 },
+    { account = "sp-bob", currency = "survivor", amount = -50 },
+    { account = "SYSTEM_BURN", currency = "survivor", amount = 150 },
+})
+check(spent("sp-ann") == 100 and spent("sp-bob") == 90,
+    "a payer who also bore a fee is counted the fee plus the rest of what they paid, never the fee twice at another payer's cost")
+serial = serial + 1
+L.credit("sp-old", "survivor", 500, "SYSTEM_MINT", { requestId = "sp-" .. serial, reasonCode = "t" })
+shop("sp-old", 500)                          -- a merged alias holds nothing: its wallet is empty
+legacyRoute("sp-old", "sp-ann")
+local merged = board(ann, { kind = "spend", currency = "survivor" })
+local oldListed = false
+for _, row in ipairs(merged.entries or {}) do
+    if row.username == "sp-old" then oldListed = true end
+end
+check(merged.ok == true and merged.total == 2 and merged.self.amount == 600 and merged.self.rank == 1
+    and not oldListed, "spending written under an account that was merged since counts for the account it belongs to now, once")
+S.modData().spend.rows.survivor["sp-ann"] = false
+local unreadable = board(ann, { kind = "spend", currency = "survivor" })
+check(unreadable.ok == false and unreadable.error == "data_unreadable" and unreadable.entries == nil,
+    "one unreadable row (a false where a sum belongs) refuses the whole board instead of publishing ranks with a hole in them")
+shop("sp-ann", 10)
+S.modData().spend.rows.survivor["sp-ann"] = 10
+check(S.modData().spend.broken == true and board(ann, { kind = "spend", currency = "survivor" }).error == "data_unreadable"
+    and L.getBalance("sp-ann", "survivor").available == 4284,
+    "a purchase the board could not count still moves the money, and marks the month so its board stays refused instead of quietly missing it")
+local function nextMonthStart(at)
+    local m = string.sub(R.dayKey(at), 1, 6)
+    local t2 = R.nextResetMs(at)
+    while string.sub(R.dayKey(t2 + 1000), 1, 6) == m do t2 = R.nextResetMs(t2 + 1000) end
+    return t2 + 3600000
+end
+nowMs = nextMonthStart(nowMs)
+local healed = board(ann, { kind = "spend", currency = "survivor" })
+nowMs = nowMs + 4 * 86400000                 -- the month's first spending on its 5th
+shop("sp-bob", 15)
+local first = string.sub(R.dayKey(nowMs), 1, 6) .. "01"
+check(healed.ok == true and healed.total == 0 and healed.since == first and S.modData().spend.since == first
+    and spent("sp-bob") == 15 and S.modData().spend.broken ~= true,
+    "last month's broken record does not refuse the new month: its board opens empty and, spent in first on the 5th, still counts from the 1st")
+local thisMonth = string.sub(R.dayKey(nowMs), 1, 6)
+S.modData().spend = { v = EC.Stats.SPEND_VERSION, month = tonumber(thisMonth), rows = {} }
+shop("sp-bob", 5)
+check(S.modData().spend.broken == true and S.modData().spend.month == thisMonth
+    and board(bob, { kind = "spend", currency = "survivor" }).error == "data_unreadable"
+    and L.getBalance("sp-bob", "survivor").available == 5000 - 1000 - 306 + 300 - 40 - 50 - 15 - 5,
+    "a spending record that is not readable is marked broken for the month, never replaced by a clean one that hides the hole")
+local y, mo = tonumber(string.sub(thisMonth, 1, 4)), tonumber(string.sub(thisMonth, 5, 6)) + 1
+if mo > 12 then y, mo = y + 1, 1 end
+local ahead = string.format("%04d%02d", y, mo)
+S.modData().spend = { v = EC.Stats.SPEND_VERSION, month = ahead, since = ahead .. "01", rows = { survivor = { ["sp-cat"] = 80 } } }
+shop("sp-bob", 7)
+local behind = board(bob, { kind = "spend", currency = "survivor" })
+check(S.modData().spend.month == ahead and spent("sp-cat") == 80 and spent("sp-bob") == 7
+    and behind.ok == true and behind.month == ahead and behind.total == 2 and behind.self.amount == 7,
+    "a reward day moved back behind the month already counted keeps counting into that newer month instead of wiping it")
+local refusedRecords = true
+for _, rec in ipairs({
+    { v = EC.Stats.SPEND_VERSION, month = string.sub(thisMonth, 1, 4) .. "00", rows = {} },
+    { v = EC.Stats.SPEND_VERSION, month = thisMonth, since = ahead .. "01", rows = {} },
+    { v = EC.Stats.SPEND_VERSION, month = thisMonth, since = thisMonth .. "32", rows = {} },
+    { v = EC.Stats.SPEND_VERSION, month = "999912", since = "99991201", rows = {} },
+}) do
+    S.modData().spend = rec
+    refusedRecords = refusedRecords and board(bob, { kind = "spend", currency = "survivor" }).error == "data_unreadable"
+end
+shop("sp-bob", 3)
+check(refusedRecords and S.modData().spend.month == thisMonth and S.modData().spend.broken == true,
+    "a record with no such month, a start day outside its month or a month further ahead than the next is refused, and the next purchase marks this month broken instead of counting into it")
+SandboxVars.MinidoracatEconomy.RewardDayResetHour = nil
+SandboxVars.MinidoracatEconomy.RewardTimezoneUTC = nil
+onlinePlayers = {}
+end)()
 
 -- ===== 通用收購時段排程（情境在 scripts/test_buyback_schedule.lua；共用本檔的假全域與 check）=====
 assert(loadfile("scripts/test_buyback_schedule.lua"))({

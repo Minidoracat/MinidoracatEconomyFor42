@@ -18,10 +18,11 @@
 --   * one board at a time: one currency for the wealth board, one season for the survival board.
 --     A rank across two currencies is not a rank, and neither is one across two seasons.
 --
--- Two kinds share this one page, because they are the same board with another column: the
--- wealth board of a currency (live, paged by the server) and the longest single life recorded
--- in one season. The selectors follow the kind - a wealth board has no season and a survival
--- board has no currency - and the server is the only source of the seasons on offer.
+-- Three kinds share this one page, because they are the same board with another column: the
+-- wealth board of a currency (live, paged by the server), this month's spending of a currency
+-- (what each player paid to the system, with display-only badges) and the longest single life
+-- recorded in one season. The selectors follow the kind - the money boards have no season and a
+-- survival board has no currency - and the server is the only source of the seasons on offer.
 
 require "ISUI/ISPanel"
 
@@ -51,13 +52,33 @@ local currencyIds, currencyLabel, defaultCurrency = W.currencyIds, W.currencyLab
 local placeRow = W.placeRow
 local survivalText = U.survivalText
 
--- The two boards this page can read. The key is what the server is asked for, so a kind the
--- server does not know can never be selected here.
-local KINDS = { "wealth", "survival" }
+-- The boards this page can read, in the order the box offers them. The key is what the server is
+-- asked for, so a kind the server does not know can never be selected here, and the holdings board
+-- leaves the box while the server keeps it switched off (the server refuses it either way).
+local KIND_LABEL = { spend = "Leaderboard_Spend", survival = "Leaderboard_Survival", wealth = "Leaderboard_Wealth" }
 local SEASON_CURRENT = "current"
 
+local function kindIds()
+    if C.option("LeaderboardWealthEnabled") == false then return { "spend", "survival" } end
+    return { "spend", "survival", "wealth" }
+end
+
 local function kindLabel(kind)
-    return getText(T .. (kind == "survival" and "Leaderboard_Survival" or "Leaderboard_Wealth"))
+    return getText(T .. (KIND_LABEL[kind] or "Leaderboard_Wealth"))
+end
+
+-- A monthly spending badge (1..3, sent by the server) in words; nil for none.
+local function tierLabel(tier)
+    local n = tonumber(tier)
+    if n == nil or n < 1 or n > 3 or n ~= math.floor(n) then return nil end
+    return getText(T .. "Leaderboard_Tier" .. tostring(n))
+end
+
+-- "YYYYMMDD" -> "YYYY-MM-DD"; anything else as it came.
+local function dayText(day)
+    local y, m, d = string.match(tostring(day or ""), "^(%d%d%d%d)(%d%d)(%d%d)$")
+    if y == nil then return tostring(day or "") end
+    return y .. "-" .. m .. "-" .. d
 end
 
 -- The label of one season option: the season's own number, or "the season being played" for the
@@ -90,7 +111,15 @@ function Cell:render()
     local ty = math.floor((h - fontH.small) / 2)
     local token = e.mine and "accent" or "text"
     textRight(self, e.rankText, cols.rankR, ty, token)
-    text(self, fitText(e.name, cols.nameW), cols.name, ty, token)
+    if e.badge then
+        -- a long account name gives way to its badge, never the other way round
+        local shown = fitText(e.name, math.max(0, cols.nameW - textWidth(e.badge) - 6))
+        local bx = cols.name + textWidth(shown) + 6
+        text(self, shown, cols.name, ty, token)
+        text(self, fitText(e.badge, math.max(0, cols.name + cols.nameW - bx)), bx, ty, token)
+    else
+        text(self, fitText(e.name, cols.nameW), cols.name, ty, token)
+    end
     -- a known amount gets its coin; a withheld one is a dash and nothing else, and a survival
     -- time is a duration of its own with no currency behind it
     if e.amount ~= nil then
@@ -107,10 +136,10 @@ end
 -- ---------- construction ----------
 
 function LB.create(panel)
-    local page = setmetatable({ panel = panel, page = 1, kind = "wealth", season = SEASON_CURRENT,
+    local page = setmetatable({ panel = panel, page = 1, kind = "spend", season = SEASON_CURRENT,
         currency = defaultCurrency(), seasonState = C.seasonState }, Page)
     page.kindCombo = newCombo(panel, 120, function(_, combo) page:onKind(combo) end)
-    comboFill(page.kindCombo, KINDS, kindLabel, page.kind)
+    page:fillKinds()
     page.curCombo = newCombo(panel, 140, function(_, combo) page:onCurrency(combo) end)
     page:fillCurrencies()
     page.seasonCombo = newCombo(panel, 140, function(_, combo) page:onSeason(combo) end)
@@ -131,6 +160,22 @@ function LB.create(panel)
     page.nextButton.internal = 1
     page.rows = {}
     return page
+end
+
+-- The kinds the server publishes now. A kind it withdrew falls back to the first one on offer.
+-- Called when the page opens and on a config push, never per frame.
+function Page:fillKinds()
+    local ids = kindIds()
+    local sig = table.concat(ids, ",")
+    if sig == self.kindSig then return end
+    self.kindSig = sig
+    local known = false
+    for _, id in ipairs(ids) do
+        if id == self.kind then known = true end
+    end
+    -- a withdrawn board's page number is not a page of the one that replaces it
+    if not known then self.kind, self.page = ids[1], 1 end
+    comboFill(self.kindCombo, ids, kindLabel, self.kind)
 end
 
 -- The box offers the registered currencies and nothing else: "all" is not a rank.
@@ -289,6 +334,7 @@ function Page:infoCard()
     local survival = self.kind == "survival"
     local snap = self.snapshot
     local card = { sourceIcon = "chart", name = kindLabel(self.kind), rows = {}, chips = {}, sections = {} }
+    local spend = self.kind == "spend"
     if survival then
         card.iconKey = "users"
         card.sub = seasonLabel(snap and type(snap.selectedSeason) == "table" and snap.selectedSeason or nil)
@@ -314,9 +360,17 @@ function Page:infoCard()
     if survival then
         self:seasonFacts(snap.selectedSeason, rows, chips)
         notes[1] = { text = getText(T .. "Leaderboard_SurvivalNote") }
-    elseif snap.showAmounts ~= true then
-        chips[1] = { label = getText(T .. "Leaderboard_PillOthers"), value = getText(T .. "Leaderboard_PillHidden") }
-        notes[1] = { text = getText(T .. "Leaderboard_AmountsHidden") }
+    else
+        if spend then
+            rows[#rows + 1] = { label = getText(T .. "LbCard_Since"), value = dayText(self:sinceDay(snap)) }
+            notes[#notes + 1] = { text = getText(T .. "Leaderboard_SpendNote") }
+            local tiers = self:tierText(snap)
+            if tiers then notes[#notes + 1] = { text = tiers } end
+        end
+        if snap.showAmounts ~= true then
+            chips[1] = { label = getText(T .. "Leaderboard_PillOthers"), value = getText(T .. "Leaderboard_PillHidden") }
+            notes[#notes + 1] = { text = getText(T .. "Leaderboard_AmountsHidden") }
+        end
     end
     if tonumber(snap.at) then
         rows[#rows + 1] = { label = getText(T .. "LbCard_At"),
@@ -327,6 +381,25 @@ function Page:infoCard()
         card.sections[#card.sections + 1] = { title = getText(T .. "LbCard_Notes"), lines = notes }
     end
     return card
+end
+
+-- Where this month's count starts, as the server sent it: its 1st, or the day the server began
+-- counting when that fell inside this month. A reply without one is read as the 1st.
+function Page:sinceDay(snap)
+    if snap.since == nil and type(snap.month) == "string" then return snap.month .. "01" end
+    return snap.since
+end
+
+function Page:periodText(snap)
+    return getText(T .. "Leaderboard_SpendPeriod", dayText(self:sinceDay(snap)))
+end
+
+-- The badge thresholds the server sent, in words; nil when it sent none.
+function Page:tierText(snap)
+    local tiers = type(snap.tiers) == "table" and snap.tiers or nil
+    if tiers == nil or #tiers ~= 3 then return nil end
+    return getText(T .. "Leaderboard_TierNote", amountText(tiers[1]), amountText(tiers[2]), amountText(tiers[3]),
+        currencyLabel(snap.currency))
 end
 
 -- The season of a survival board as chips (open or closed, records missing) and rows (start,
@@ -389,7 +462,7 @@ function Page:request(n)
     if self.kind == "survival" then
         C.requestLeaderboard("survival", nil, self.season, self.page)
     else
-        C.requestLeaderboard("wealth", self.currency, nil, self.page)
+        C.requestLeaderboard(self.kind, self.currency, nil, self.page)
     end
 end
 
@@ -422,10 +495,19 @@ end
 
 function Page:onReply(kind, args)
     if kind == "config" then
-        -- the registry may have been renamed in the same push the public rules came in
+        -- the registry may have been renamed in the same push the public rules came in, and the
+        -- holdings board may have been switched on or off
+        local before, beforeKey = self.kind, self:infoKey()
+        self:fillKinds()
         self:fillCurrencies()
         self.snapshot = nil
         self.error = nil
+        if self.kind ~= before then
+            -- the board being read was withdrawn: its card goes with it (open even while the
+            -- window is folded), and no other card does
+            self:closeCombos()
+            if C.DetailWindow.isOpen(self.panel, beforeKey) then C.DetailWindow.close(self.panel) end
+        end
         self:rebuild()
         if self.panel:pageVisible("Leaderboard") then self:request(self.page) end
         return true
@@ -504,6 +586,9 @@ function Page:rebuild()
             currency = (not survival) and snap.currency or nil, amount = amount,
             rankText = tostring(tonumber(e.rank) or "-"),
         }
+        -- a spending badge rides beside the name, so it shows whether the amount is public or not
+        local tier = (not survival) and tierLabel(e.tier) or nil
+        if tier then row.badge = "[" .. tier .. "]" end
         if survival then
             -- whole game minutes, spelled out as days/hours/minutes. A row the server sent no
             -- time for says it is unknown; it never reads as a life that lasted no time at all
@@ -619,8 +704,9 @@ end
 
 -- ---------- paint ----------
 
+local TITLE = { spend = "Leaderboard_SpendTitle", survival = "Leaderboard_SurvivalTitle", wealth = "Leaderboard_Title" }
 function Page:title()
-    return getText(T .. (self.kind == "survival" and "Leaderboard_SurvivalTitle" or "Leaderboard_Title"))
+    return getText(T .. (TITLE[self.kind] or "Leaderboard_Title"))
 end
 
 -- The first season (made when the mod was installed or migrated) is always marked partial: it
@@ -688,6 +774,14 @@ function Page:selfLine(snap)
         -- refuses the whole read otherwise, data_unreadable), so this is a malformed reply.
         return nil, getText(T .. "Leaderboard_Error_data_unreadable"), "errorText"
     end
+    if self.kind == "spend" then
+        local cur = currencyLabel(snap.currency)
+        local line = rank and getText(T .. "Leaderboard_SpendSelf", tostring(rank), amountText(amount), cur)
+            or getText(T .. "Leaderboard_SpendSelfNone", amountText(amount), cur)
+        local tier = tierLabel(mine.tier)
+        if tier then line = line .. "  [" .. tier .. "]" end
+        return rankText, line, "text"
+    end
     if rank then
         return rankText, getText(T .. "Leaderboard_SelfRank", tostring(rank), amountText(amount),
             currencyLabel(snap.currency)), "text"
@@ -724,8 +818,13 @@ function Page:noteText()
     local _, note = self:selfLine(snap)
     if self.kind == "survival" then
         note = note .. "\n\n" .. self:seasonNote(snap) .. "\n\n" .. getText(T .. "Leaderboard_SurvivalNote")
-    elseif snap.showAmounts ~= true then
-        note = note .. "\n" .. getText(T .. "Leaderboard_AmountsHidden")
+    else
+        if self.kind == "spend" then
+            note = note .. "\n" .. self:periodText(snap) .. "\n" .. getText(T .. "Leaderboard_SpendNote")
+            local tiers = self:tierText(snap)
+            if tiers then note = note .. "\n" .. tiers end
+        end
+        if snap.showAmounts ~= true then note = note .. "\n" .. getText(T .. "Leaderboard_AmountsHidden") end
     end
     -- the moment of the server's own census, not of this request: paging inside that window
     -- reads one and the same board, so no rank jumps between two pages
@@ -772,8 +871,9 @@ function Page:draw(owner)
     local hty = hy + math.floor((ROW - fontH.small) / 2)
     textRight(owner, getText(T .. "Leaderboard_Rank"), hx + cols.rankR, hty, "textMuted")
     text(owner, getText(T .. "Leaderboard_Player"), hx + cols.name, hty, "textMuted")
-    textRight(owner, getText(T .. (self.kind == "survival" and "Leaderboard_SurvivalColumn"
-        or "Leaderboard_Amount")), hx + cols.amountR, hty, "textMuted")
+    local column = (self.kind == "survival" and "Leaderboard_SurvivalColumn")
+        or (self.kind == "spend" and "Leaderboard_SpendColumn") or "Leaderboard_Amount"
+    textRight(owner, getText(T .. column), hx + cols.amountR, hty, "textMuted")
     if #self.rows == 0 and self.snapshot ~= nil then
         text(owner, getText(T .. "Leaderboard_Empty"), hx + PAD,
             self.list.y + math.floor((ROW - fontH.small) / 2), "textMuted")

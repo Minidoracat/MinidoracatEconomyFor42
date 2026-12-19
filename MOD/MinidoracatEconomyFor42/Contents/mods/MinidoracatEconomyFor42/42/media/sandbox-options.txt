@@ -28,15 +28,24 @@ option MinidoracatEconomy.MapATMAllowDestruction
     translation = MinidoracatEconomy_MapATMAllowDestruction,
 }
 
-/* Public holdings leaderboard (read-only board in the player panel). Enabled shows the board at
-   all; ShowAmounts additionally reveals other players' amounts (a player always sees their own).
-   Ranks are per currency, total holdings, offline players included. */
+/* Public leaderboards (read-only boards in the player panel). Enabled shows the boards at all
+   (holdings, survival, monthly spending); WealthEnabled keeps the holdings board alone; ShowAmounts
+   additionally reveals other players' amounts on the money boards (a player always sees their own).
+   Holdings rank total holdings per currency, offline players included. */
 option MinidoracatEconomy.LeaderboardEnabled
 {
     type = boolean,
     default = true,
     page = MinidoracatEconomy,
     translation = MinidoracatEconomy_LeaderboardEnabled,
+}
+
+option MinidoracatEconomy.LeaderboardWealthEnabled
+{
+    type = boolean,
+    default = true,
+    page = MinidoracatEconomy,
+    translation = MinidoracatEconomy_LeaderboardWealthEnabled,
 }
 
 option MinidoracatEconomy.LeaderboardShowAmounts
@@ -70,6 +79,18 @@ option MinidoracatEconomy.CheckinAmount
     default = 30,
     page = MinidoracatEconomy,
     translation = MinidoracatEconomy_CheckinAmount,
+}
+
+/* Per-claim check-in amounts, ';'-separated positive integers (no commas: ScriptParser splits on
+   them): the first claim of a reward day pays the first number, the second claim the second, and
+   the last number repeats for every later claim. Empty = every claim pays CheckinAmount, which
+   also stays the off switch (0 stops the check-in whatever this says). */
+option MinidoracatEconomy.CheckinAmountSteps
+{
+    type = string,
+    default = ,
+    page = MinidoracatEconomy,
+    translation = MinidoracatEconomy_CheckinAmountSteps,
 }
 
 option MinidoracatEconomy.CheckinMinPlaytimeMinutes

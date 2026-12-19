@@ -1046,7 +1046,9 @@ function Panel:refresh()
         if not C.wallet then C.requestWallet() end
     elseif self.tab == "Leaderboard" then
         -- a public board moves whenever anybody trades: the page asks again every time it is
-        -- opened, through the transport's own read gate
+        -- opened, through the transport's own read gate; the set of boards follows the server's
+        -- switches as they stand now
+        self.leaderboard:fillKinds()
         self.leaderboard:fillCurrencies()
         self.leaderboard:request(self.leaderboard.page)
     end

@@ -7,7 +7,8 @@
 --                          side and the top holders (admin dashboard, currency page)
 --   St.accounts(args)      the paged, sorted, filtered account list behind admin.accounts
 --   St.leaderboard(...)    the public boards behind the `leaderboard` command: total holdings of
---                          one currency, or one season's longest single lives (ECSeasons' record)
+--                          one currency, one season's longest single lives (ECSeasons' record),
+--                          or this month's spending of one currency (md.spend, kept below)
 --   St.wealth(cur, ms)     the holding distribution of one currency (admin.report, ECReports)
 --
 -- It also owns the money-flow classification every report shares (St.flows) and the daily
@@ -56,6 +57,9 @@ St.QUERY_CHARS = 64               -- account filter, as the client sends it
 St.REQUEST_ID_MAX = 96
 St.PAGE_MAX = 1000000             -- a page number, not an arithmetic expression
 St.DAY_MS = 86400000
+-- Monthly spending badges, shown beside a name even while amounts are hidden: display only.
+St.SPEND_TIERS = { 500, 1500, 3000 }
+St.SPEND_VERSION = 1
 
 local md = nil
 local cache = nil
@@ -504,7 +508,8 @@ local function wealthReply(username, args, page, at, requestId)
             page = page, at = at, requestId = requestId }
     end
     -- A disabled currency is still readable: the coins people hold did not stop existing.
-    if EC.sandbox("LeaderboardEnabled", true) ~= true then
+    -- The holdings board has a switch of its own under the server-wide one.
+    if EC.sandbox("LeaderboardEnabled", true) ~= true or EC.sandbox("LeaderboardWealthEnabled", true) ~= true then
         return { ok = false, error = "leaderboard_disabled", kind = "wealth", currency = currency,
             page = page, at = at, requestId = requestId }
     end
@@ -617,9 +622,229 @@ local function survivalReply(username, args, page, at, requestId)
         entries = entries, self = selfView, requestId = requestId }
 end
 
+-- ---------- monthly spending board ----------
+--
+-- md.spend = { v, month = "YYYYMM", since = "YYYYMMDD", rows = { [currency] = { [account] = n } },
+-- broken? }. The month is the server's reward month (the reward day's reset hour and zone), and
+-- it is counted as the ledger commits, never by a rescan: a month that began before this version
+-- only knows its spending from `since` on, and the reply says so. Spending is what a player paid
+-- to the system - SYSTEM_BURN (shop, fees, taxes) and MOD:* (another mod's charge, an entitlement)
+-- - never what moved between players. A posting's `fee` names who bore a tax or a fee (a sale's
+-- seller, a transfer's sender); the rest of a sink goes to the player whose balance went down. An
+-- entitlement refund takes back what a mod account paid out, off the player it reached.
+-- shortcut: a mod's own refund of its own charge (any reason code but entitlement_refund) is not
+-- taken back, so that mod's buy-and-refund loop would inflate the board; name it here if one appears.
+
+local function nextMonth(month)
+    local y, m = tonumber(string.sub(month, 1, 4)), tonumber(string.sub(month, 5, 6)) + 1
+    if m > 12 then y, m = y + 1, 1 end
+    return string.format("%04d%02d", y, m)
+end
+
+local MONTH_DAYS = { 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 }
+-- A record this file can trust for `month`: a real month no later than the next one (a reward day
+-- moved by a reset hour or zone reaches one month ahead at most; a record further out came from a
+-- clock that was wrong and would hold every later month), and a `since` that is a day of it.
+local function spendRecord(s, month)
+    if type(s) ~= "table" or s.v ~= St.SPEND_VERSION or type(s.rows) ~= "table" or type(s.month) ~= "string"
+        or string.match(s.month, "^%d%d%d%d%d%d$") == nil or s.month > nextMonth(month) then
+        return false
+    end
+    local mm = tonumber(string.sub(s.month, 5, 6))
+    if mm < 1 or mm > 12 then return false end
+    if s.since == nil then return true end
+    if type(s.since) ~= "string" or string.match(s.since, "^%d%d%d%d%d%d%d%d$") == nil
+        or string.sub(s.since, 1, 6) ~= s.month then
+        return false
+    end
+    local dd = tonumber(string.sub(s.since, 7, 8))
+    return dd >= 1 and dd <= MONTH_DAYS[mm]
+end
+
+-- The record a commit of `day` counts into. Months only move forward: a reward day moved back
+-- across the 1st (the reset hour or zone changed at the turn of a month) keeps counting into the
+-- newer month instead of wiping it. A month that follows a counted one counts from its 1st. A
+-- record that cannot be read raises, and the commit hook marks the month broken: never a clean
+-- record that would pass the hole off as complete. Written through S.modData(): a commit made
+-- while the server is still starting (before St.init hands this file its root) counts the same.
+local function spendMonth(day)
+    local root = S.modData()
+    local month = string.sub(day, 1, 6)
+    local s = root.spend
+    if s == nil then
+        s = { v = St.SPEND_VERSION, month = month, since = day, rows = {} }
+        root.spend = s
+    elseif not spendRecord(s, month) then
+        error("unreadable spending record")
+    elseif month > s.month then
+        s = { v = St.SPEND_VERSION, month = month, since = month .. "01", rows = {} }
+        root.spend = s
+    end
+    return s
+end
+
+local function noteSpend(day, ev)
+    local net, fee, sink, back, order = {}, {}, {}, {}, {}
+    for _, p in ipairs(ev.postings or {}) do
+        local id, amount, account = p.currency, p.amount, p.account
+        if type(account) == "string" and type(id) == "string" and EC.CURRENCIES[id] and type(amount) == "number" then
+            local class = EC.accountClass(account)
+            if class == "player" then
+                local key = account .. "\1" .. id
+                if net[key] == nil then
+                    net[key], fee[key] = 0, 0
+                    order[#order + 1] = { account = account, id = id, key = key }
+                end
+                net[key] = net[key] + amount
+                if type(p.fee) == "number" and p.fee > 0 then fee[key] = fee[key] + p.fee end
+            elseif amount > 0 and (account == "SYSTEM_BURN" or class == "mod") then
+                sink[id] = (sink[id] or 0) + amount
+            elseif amount < 0 and class == "mod" then
+                back[id] = (back[id] or 0) - amount
+            end
+        end
+    end
+    local delta = {}
+    -- a fee or a tax first goes to whoever bore it, the rest to whoever paid it in
+    for pass = 1, 2 do
+        for _, o in ipairs(order) do
+            local pool = sink[o.id] or 0
+            local owed = pass == 1 and fee[o.key] or -net[o.key] - (delta[o.key] or 0)
+            if pool > 0 and owed > 0 then
+                local take = math.min(owed, pool)
+                sink[o.id] = pool - take
+                delta[o.key] = (delta[o.key] or 0) + take
+            end
+        end
+    end
+    if ev.reasonCode == "entitlement_refund" then
+        -- an entitlement refund takes back only what a mod account actually paid out, off the
+        -- players it reached; whatever else the same commit paid in still counts above
+        for _, o in ipairs(order) do
+            local pool = back[o.id] or 0
+            if pool > 0 and net[o.key] > 0 then
+                local take = math.min(net[o.key], pool)
+                back[o.id] = pool - take
+                delta[o.key] = (delta[o.key] or 0) - take
+            end
+        end
+    end
+    local s = nil
+    for _, o in ipairs(order) do
+        local d = delta[o.key]
+        if d ~= nil and d ~= 0 then
+            s = s or spendMonth(day)
+            if s.broken == true then return end     -- a month with a hole stays refused as it is
+            local cur = s.rows[o.id]
+            if cur == nil then
+                cur = {}
+                s.rows[o.id] = cur
+            elseif type(cur) ~= "table" then
+                error("unreadable spending rows")
+            end
+            local old = cur[o.account]
+            if old ~= nil and not isBalance(old) then error("unreadable spending row") end
+            cur[o.account] = (old or 0) + d
+        end
+    end
+end
+
+local function spendTier(amount)
+    local tier = nil
+    for i, floor in ipairs(St.SPEND_TIERS) do
+        if amount >= floor then tier = i end
+    end
+    return tier
+end
+
+-- This month's spenders of one currency, most first, equal sums sharing a rank, as
+-- list, month, since, err, own. nil list when the month's record cannot be trusted: one
+-- unreadable row makes every rank unprovable. A row written before an account merge counts for
+-- the account it belongs to now (S.accountOf), as the ledger routes every later posting.
+local function spendList(currency, month, username)
+    local s = md.spend
+    if s == nil then return {}, month, nil, nil, 0 end
+    if not spendRecord(s, month) then return nil, month, nil, "data_unreadable" end
+    -- a record behind this month counted the month before: this one starts empty on its 1st,
+    -- whatever happened to the last one
+    if s.month < month then return {}, month, month .. "01", nil, 0 end
+    month = s.month
+    if s.broken == true then return nil, month, nil, "data_unreadable" end
+    local rows = s.rows[currency]
+    if rows == nil then return {}, month, s.since, nil, 0 end
+    if type(rows) ~= "table" then return nil, month, nil, "data_unreadable" end
+    local sums = {}
+    for name, n in pairs(rows) do
+        if type(name) ~= "string" or name == "" or not isBalance(n) then
+            return nil, month, nil, "data_unreadable"
+        end
+        local acct = S.accountOf(name)
+        if not L.isSystemAccount(acct) then sums[acct] = (sums[acct] or 0) + n end
+    end
+    local list = {}
+    for acct, n in pairs(sums) do
+        if n > 0 then list[#list + 1] = { username = acct, amount = n } end
+    end
+    sortRows(list, function(x, y)
+        if x.amount ~= y.amount then return x.amount > y.amount end
+        return nameLess(x, y)
+    end)
+    local rank, prev = 0, nil
+    for i = 1, #list do
+        local e = list[i]
+        if prev == nil or e.amount ~= prev then rank, prev = i, e.amount end
+        e.rank = rank
+    end
+    -- a refund of last month's purchase can take this month below zero: shown as nothing spent
+    return list, month, s.since, nil, math.max(0, sums[username] or 0)
+end
+
+-- The spending board of one currency for the running reward month. Refusals in the holdings
+-- board's order: the currency registry is public static configuration, the switch comes next.
+local function spendReply(username, args, page, at, requestId)
+    local currency = args.currency
+    if type(currency) ~= "string" then
+        return { ok = false, error = "invalid_args", kind = "spend", at = at, requestId = requestId }
+    end
+    if not EC.CURRENCIES[currency] then
+        return { ok = false, error = "unknown_currency", kind = "spend", currency = currency,
+            page = page, at = at, requestId = requestId }
+    end
+    if EC.sandbox("LeaderboardEnabled", true) ~= true then
+        return { ok = false, error = "leaderboard_disabled", kind = "spend", currency = currency,
+            page = page, at = at, requestId = requestId }
+    end
+    local list, month, since, err, own = spendList(currency, string.sub(R.dayKey(at), 1, 6), username)
+    if list == nil then
+        return { ok = false, error = err, kind = "spend", currency = currency, page = page, at = at,
+            requestId = requestId }
+    end
+    local showAmounts = EC.sandbox("LeaderboardShowAmounts", false) == true
+    local perPage = St.LEADERBOARD_PER_PAGE
+    local total = #list
+    local pages = math.max(1, math.ceil(total / perPage))
+    if page > pages then page = pages end
+    local entries = {}
+    for i = (page - 1) * perPage + 1, math.min(total, page * perPage) do
+        local e = list[i]
+        entries[#entries + 1] = { rank = e.rank, username = e.username, tier = spendTier(e.amount),
+            amount = (showAmounts or e.username == username) and e.amount or nil }
+    end
+    local selfView = { amount = own, tier = spendTier(own) }
+    for i = 1, total do
+        if list[i].username == username then
+            selfView.rank, selfView.page = list[i].rank, math.ceil(i / perPage)
+            break
+        end
+    end
+    return { ok = true, kind = "spend", currency = currency, month = month, since = since, tiers = St.SPEND_TIERS,
+        page = page, pages = pages, total = total, entries = entries, self = selfView,
+        showAmounts = showAmounts, at = at, requestId = requestId }
+end
+
 -- {kind, currency (wealth), season (survival), page?, requestId?} -> the public reply.
 -- `username` is the asking player: they see their own figure and their own rank whatever the
--- server tells everyone else. The two boards share the page size, the tie rule and the
+-- server tells everyone else. The boards share the page size, the tie rule and the
 -- server-wide off switch, and nothing else: `season` never selects a historical balance (there
 -- is no such record - holdings are what they are now), and the amount switch never hides a
 -- survival time. `kind` is mandatory: there is no default board, so a client can never ask for
@@ -629,11 +854,13 @@ function St.leaderboard(username, args)
     local requestId, idOk = St.requestId(args.requestId)
     local page = validPage(args.page)
     local kind = args.kind
-    if not idOk or not page or (kind ~= "wealth" and kind ~= "survival") then
+    local known = kind == "wealth" or kind == "survival" or kind == "spend"
+    if not idOk or not page or not known then
         return { ok = false, error = "invalid_args", at = at, requestId = requestId,
-            kind = (kind == "wealth" or kind == "survival") and kind or nil }
+            kind = known and kind or nil }
     end
     if kind == "survival" then return survivalReply(username, args, page, at, requestId) end
+    if kind == "spend" then return spendReply(username, args, page, at, requestId) end
     return wealthReply(username, args, page, at, requestId)
 end
 
@@ -960,12 +1187,30 @@ L.onCommitted(function(ev)
             end
         end
     end
+    -- a month with a hole in it refuses its board until the next month starts a clean record
+    local spendOk, spendErr = pcall(noteSpend, day, ev)
+    if not spendOk then
+        EC.log("spending board failed on " .. tostring(day) .. ": " .. tostring(spendErr))
+        local root = S.modData()
+        local s = root.spend
+        local month = string.sub(day, 1, 6)
+        if spendRecord(s, month) and s.month >= month then
+            s.broken = true
+        else
+            root.spend = { v = St.SPEND_VERSION, month = month, since = day, rows = {}, broken = true }
+        end
+    end
 end)
 
 function St.init(root)
     md = root
     cache = nil
     supDay = nil
+    -- the spending count starts with this version, and the board says from which day
+    if root ~= nil and root.spend == nil then
+        local day = R.dayKey(EC.now())
+        root.spend = { v = St.SPEND_VERSION, month = string.sub(day, 1, 6), since = day, rows = {} }
+    end
 end
 
 S.Stats = St
