@@ -1,24 +1,24 @@
-[h1]Minidoracat Economy for B42 42.23.0-0.37.0[/h1]
-[i]2026-12-18[/i]
+[h1]Minidoracat Economy for B42 42.23.0-0.38.0[/h1]
+[i]2026-12-20[/i]
 
 [b]English summary[/b]
 [list]
-[*] Players can now request individual item types at a terminal by default. No items or money are taken.
-[*] Support a request and track its progress in the market. Approval lets you list the item yourself.
-[*] Admins can change matching categories across all pages and review up to 20 selected item types at once.
-[*] Approval is required by default. Admins can waive it for eligible market listings and auctions without changing the whitelist. Exclusions and item state checks still apply.
-[*] Long item names no longer hide the quantity when you deliver a buy order. Select an item to see its full name and condition.
+[*] New Monthly spending leaderboard, shown first: who paid the system the most this month, with bronze, silver and gold badges for show.
+[*] Server owners can set a different amount for each daily check-in claim, for example 30 for the first and 20 after.
+[*] The holdings leaderboard can now be turned off on its own; survival and spending boards stay.
 [/list]
 
 [h3]✨ 新增[/h3]
 [list]
-[*] [b]申請開放單品[/b]：預設受理申請。到終端選取只因分類未開放而不能上架的背包物品，就能申請開放這一種物品。不收走物品也不扣款。
-[*] [b]支持與追蹤[/b]：同款物品有人申請了，直接支持即可。在市場能看到支持人數、進度和審核結果。核准後仍要自己上架；駁回會列出理由和可再次申請的時間。
-[*] [b]批次調整白名單[/b]：管理員可跨頁全選符合搜尋的分類，預覽後一起開放或關閉。審核申請時可手動勾選最多 20 種物品，一次核准或駁回。
-[*] [b]上架審核[/b]：預設要先核准。管理員關閉審核後，可申請的物品就能直接上架或拍賣。禁售和物品狀態限制仍有效，重開審核會恢復原白名單規則。
+[*] [b]本月消費排行榜[/b]：排行榜多了「本月消費」，依幣別列出這個月誰付給系統最多錢。打開排行榜時預設顯示這一榜。
+[list]
+[*] 計入商店購買、刊登與拍賣手續費、成交稅、轉帳手續費和其他 MOD 的收費；玩家之間的貨款與轉帳本金不算，權益退款會扣回。
+[*] 每月第一個獎勵日歸零；累積 500、1,500、3,000 會在名字旁顯示銅、銀、金徽章，只是展示，不發獎勵。
+[/list]
+[*] [b]每日簽到每次的金額可以分開設定[/b]：服主可以讓一天內的第 1 次、第 2 次……簽到各領不同金額，例如第 1 次 30、之後每次 20。獎勵頁與領取鈕顯示的是下一次可領的金額。
 [/list]
 
-[h3]🔧 修正[/h3]
+[h3]🔄 變更[/h3]
 [list]
-[*] [b]求購交貨[/b]：漫畫書名等物品名稱太長時，選單不再截掉件數。選取後可在下方查看完整名稱和狀態。
+[*] [b]持有資產榜可以單獨關閉[/b]：服主可以只關持有資產榜，生存榜與本月消費榜照常顯示。關閉後持有資產榜會從排名類別消失。
 [/list]

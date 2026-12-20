@@ -209,16 +209,18 @@ A server option; it only appears once the server allows it.
 === 🧰 Rewards, seasons and leaderboards
 {{img:05-rewards-milestones-en.jpg}}
 [list]
-[*] [b]Daily online rewards[/b]: unlock with connected time that day; how many and the thresholds are set by the server. Collecting late never delays the next one.
-[*] [b]Progress[/b]: a progress bar shows today's online minutes and the threshold, and the claim button shows the amount; a gold "Ready" beside Rewards means one can be claimed.
+[*] [b]Daily online rewards[/b]: unlock with connected time that day; how many, the thresholds and the amount of each claim are set by the server (for example 30 for the first claim, then 20 each). Collecting late never delays the next one.
+[*] [b]Progress[/b]: a progress bar shows today's online minutes and the threshold, and the claim button shows the amount of the next claim; a gold "Ready" beside Rewards means one can be claimed.
 [*] [b]Login streak[/b]: a day counts once your online time reaches the first check-in threshold, claimed or not; a "Login streak" pill at the top of the Rewards page shows the days, and the daily check-in rules show your best and whether today counted. A day the server was up long enough without you reaching it resets the count; days the server was down or the daily check-in was off never break it. It is a record only, with no extra rewards; admins see it on the player page.
 [*] [b]Survival milestones[/b]: paid automatically, once per milestone per account per season, from one character's survival this season; a track shows reached milestones, the next one (days to go) and those after.
 [/list]
 [h3]Leaderboards[/h3]
 {{img:11-leaderboard-en.jpg}}
 [list]
-[*] [b]Holdings board[/b]: ranked per currency; a card on top shows your rank and total holdings, with "Go to my rank".
-[*] [b]Amounts[/b]: by default only your own amount is shown exactly; admins can make other players' amounts public.
+[*] [b]Monthly spending board[/b]: shown first when you open Leaderboards; per currency, who paid the system the most this month: shop purchases, listing and auction fees, sale tax, transfer fees and other mods' charges. Money between players and transfer principal do not count; entitlement refunds are taken back.
+[*] [b]Spending badges[/b]: 500, 1,500 and 3,000 this month show a bronze, silver or gold badge next to the name, for show only, with no rewards. It resets on the first reward day of each month; in the month a server updates to this version, only spending after the update counts, and the board shows where counting started.
+[*] [b]Holdings board[/b]: ranked per currency; a card on top shows your rank and total holdings, with "Go to my rank". The server can turn off this board alone.
+[*] [b]Amounts[/b]: on the holdings and spending boards only your own amount is shown exactly by default; admins can make other players' amounts public.
 [*] [b]Survival board[/b]: the longest single life this season, lives not added together; finished seasons can be browsed.
 [/list]
 === 🧰 Market radio
@@ -323,6 +325,9 @@ A server option.
 === ⚙️ Server settings and buy orders
 [list]
 [*] [b]Live changes[/b]: rewards, admin limits, coins and deposits, system shop, market, auctions, market radio, player transfers, seasons and more are changed live under Economy Administration - Settings, and every change is audited.
+[*] [b]Per-claim check-in amounts[/b]: amounts separated by semicolons, for example 30;20 pays 30 for the first claim and 20 for every later one; the last number keeps applying. Empty means every claim pays "Daily check-in amount", and that amount at 0 still turns the check-in off. The settings page does not take an empty value; press "Reset" to go back to the sandbox file's value.
+[*] [b]A wrong list[/b]: if any item of the list in the sandbox file breaks the rules (over 1,000,000, 0, a fraction, an empty item or more than 24 items), the daily check-in is off as a whole and the server log gets one line, never part of the list; days it is off never break anyone's login streak.
+[*] [b]Leaderboard switches[/b]: "Public leaderboards" is the master switch for every board; "Public holdings leaderboard" turns off the holdings board only, while the survival and monthly spending boards stay; "Leaderboard shows other players' amounts" applies to both the holdings and spending boards.
 [/list]
 [h3]Buy orders[/h3]
 [list]
