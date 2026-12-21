@@ -1314,6 +1314,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: review switch restored f
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 10   -- +10: per-claim check-in amounts, the next claim after the day's last, the balance cap, sandbox lists refused whole and a bad list's day witnessing nothing (scenario CS)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 19   -- +19: the monthly spending board, the holdings board's own switch, refunds, merged accounts, broken, backward and impossible months (scenario SP)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: an older options snapshot never replaces a newer one (RC-14)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a deposit order sent again after it was settled (scenario 34)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -5334,6 +5335,27 @@ files[INBOX .. "p3.json"] = nil
 nowMs = nowMs + Ex.PRUNE_EVERY_MS
 tick()
 check(Ex.stats().tombstones == before - 2 and Ex.order("p1") == nil and Ex.order("p2") ~= nil, "tombstones without a file are pruned on the minute scan")
+-- an order sent again after its tombstone went with the file: the money moved once, so only the answer is repeated
+do
+    local p1 = { orderId = "p1", username = "zed", currency = "cat", points = 200, amount = 100, rateSnapshot = 2, rateVersion = 1 }
+    local function again()
+        for path in pairs(files) do if string.match(path, "/events%-%d+%.json$") then files[path] = nil end end
+        sentCommands = {}
+        order(p1)
+        tick()
+        local ev, tomb = events("exchange.deposited"), Ex.order("p1")
+        files[INBOX .. "p1.json"] = nil
+        nowMs = nowMs + Ex.PRUNE_EVERY_MS
+        tick()
+        return tomb and tomb.status == "deposited" and #ev == 1 and ev[1].orderId == "p1" and ev[1].txId == tomb.txId and ev[1].amount == 100
+            and #events("exchange.failed") == 0 and lastSent("exchange.notice") == nil and bal("zed") == 250 and Ex.order("p1") == nil
+    end
+    local today = Ex.stats().depositedToday.cat
+    check(again() and Ex.stats().depositedToday.cat == today, "an order sent again is answered deposited: not credited, not counted against the day, the player not told twice")
+    Cfg.setEnabled("cat", false, "boss", "r")
+    check(again(), "and never refused for a rule that changed since: the caller would refund a paid order")
+    Cfg.setEnabled("cat", true, "boss", "r")
+end
 -- a failed directory listing is not an empty inbox: nothing is pruned, nothing replayed
 do
     local real = listFilesInZomboidLuaDirectory

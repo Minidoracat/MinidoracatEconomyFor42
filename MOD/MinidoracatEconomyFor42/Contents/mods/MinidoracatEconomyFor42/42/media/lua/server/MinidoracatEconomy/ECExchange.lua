@@ -222,6 +222,22 @@ function Ex.process(order, orderId)
     -- the order names a login; its caps, its money and its notice are that login's account
     local account = S.Identity.account(username)
     if not account then return "deferred", "not_ready" end
+    local requestId = source .. ":" .. orderId
+    local function settled(res)
+        tombstone(orderId, { status = "deposited", txId = res.txId, username = username, account = account, currency = currency, amount = order.amount, source = source })
+        X.emit("exchange.deposited", {
+            orderId = orderId, username = username, account = account, currency = currency, points = order.points, amount = order.amount,
+            rateSnapshot = order.rateSnapshot, rateVersion = order.rateVersion, txId = res.txId, creditSeq = res.seq, source = source,
+        })
+        return "deposited"
+    end
+    -- Sent again after its tombstone was pruned: the money already moved, so today's rules must not
+    -- refuse it, and neither the day's total nor the player hears of it twice.
+    local prior = L.priorResult(requestId)
+    if prior and prior.ok then
+        EC.log("deposit " .. orderId .. " [" .. source .. "]: already credited as " .. tostring(prior.txId))
+        return settled(prior)
+    end
     local cur = Cfg.currency(currency)
     local ex = cur and cur.exchange
     if type(ex) ~= "table" then return fail("not_exchangeable") end
@@ -243,7 +259,7 @@ function Ex.process(order, orderId)
     if usedAccount + order.amount > ex.perAccountDaily then return fail("daily_cap", { scope = "account", cap = ex.perAccountDaily, used = usedAccount }) end
     if usedServer + order.amount > ex.serverDaily then return fail("daily_cap", { scope = "server", cap = ex.serverDaily, used = usedServer }) end
     local res = L.credit(account, currency, order.amount, EC.externalAccount(source, currency), {
-        kind = "exchange_deposit", requestId = source .. ":" .. orderId, reasonCode = "exchange_deposit",
+        kind = "exchange_deposit", requestId = requestId, reasonCode = "exchange_deposit",
         payload = { orderId = orderId, points = order.points, rateSnapshot = order.rateSnapshot, rateVersion = order.rateVersion, sourceMod = source },
     })
     if not res.ok then return fail(res.error) end
@@ -251,11 +267,7 @@ function Ex.process(order, orderId)
     if type(row.total) ~= "table" then row.total = {} end
     row.total[currency] = (row.total[currency] or 0) + order.amount
     row.accounts[account .. "\1" .. currency] = usedAccount + order.amount
-    tombstone(orderId, { status = "deposited", txId = res.txId, username = username, account = account, currency = currency, amount = order.amount, source = source })
-    X.emit("exchange.deposited", {
-        orderId = orderId, username = username, account = account, currency = currency, points = order.points, amount = order.amount,
-        rateSnapshot = order.rateSnapshot, rateVersion = order.rateVersion, txId = res.txId, creditSeq = res.seq, source = source,
-    })
+    settled(res)
     local sourceName = noteSource(source, order.sourceName)
     EC.log("deposit " .. orderId .. " [" .. source .. "]: " .. account .. " +" .. tostring(order.amount) .. " " .. currency)
     -- the player hears about it when online; offline, the statement shows the receipt at the next login
