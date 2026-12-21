@@ -193,7 +193,7 @@ local function onFillMenu(playerNum, context, worldobjects, test)
     -- Both kinds are the same economy terminal; the trade station adds the market radio. Every
     -- manager option says what it does on hover: an admin once picked "ATM" for a station that was
     -- meant to carry the radio, and "remove registration" and "demolish" read alike.
-    if EC.canManageTerminals(getSpecificPlayer(playerNum)) then
+    if not C.offReason and EC.canManageTerminals(getSpecificPlayer(playerNum)) then
         local tile = hasTerminalTile(square, worldobjects)
         if terminal then
             withTip(context:addOption(tr("Terminal_Unregister"), nil, function()

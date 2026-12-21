@@ -280,7 +280,7 @@ local function listInbox()
         for i = 0, list:size() - 1 do
             local name = tostring(list:get(i))
             if name == PROBE then visible = true
-            elseif string.match(name, "^[A-Za-z0-9_%-]+%.json$") then names[#names + 1] = name end
+            elseif string.match(name, "^[A-Za-z0-9_%-]+%.json$") and EC.Storage.here(Ex.DIR .. "/" .. name) then names[#names + 1] = name end
         end
     end)
     if not walked then return nil end

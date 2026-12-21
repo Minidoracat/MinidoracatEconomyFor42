@@ -89,6 +89,7 @@ Panel.drawHeader = Layout.drawHeader
 Panel.drawLocation = Layout.drawLocation
 Panel.drawRewardsHint = Layout.drawRewardsHint
 Panel.drawWallet = Layout.drawWallet
+Panel.drawOff = Layout.drawOff
 Panel.drawRewards = Layout.drawRewards
 Panel.drawShop = Layout.drawShop
 Panel.drawMail = Layout.drawMail
@@ -932,6 +933,7 @@ function Panel:onTab(button)
 end
 
 function Panel:setTab(tab)
+    if C.offReason then tab = "Off" end        -- the one page there is: why (Layout.drawOff)
     if tab ~= self.tab then
         closeCalendar(self)   -- this window's calendar only; another window keeps its own
         self:closeCombos()
@@ -2329,6 +2331,7 @@ end
 -- CopyAll. Pressing the row again closes it, the way every other note chip in this mod behaves;
 -- with no account to name there is nothing to open and nothing is opened.
 function Panel:identityText()
+    if C.offReason then return C.offText() end
     if C.identityUnverified then
         return getText(T .. "Player_IdentityUnverifiedDetail", C.login() or "-")
     end
@@ -4457,6 +4460,7 @@ end
 -- Shown whether or not the server lets the window be read remotely. Read by layout() (it labels
 -- the row's one button) and by prerender (it paints the row), so the two never disagree.
 function Panel:statusBand()
+    if C.offReason then return "off", "errorText" end
     if C.wallet and C.wallet.frozen then return "frozen", "errorText" end
     if C.nearTerminal() then return "at", "positive" end
     if C.Navigate.active() then return "nav", "accent" end
@@ -4729,6 +4733,8 @@ function Panel:prerender()
     elseif self.tab == "Leaderboard" then
         self.leaderboard:sync()
         self.leaderboard:draw(self)
+    elseif self.tab == "Off" then
+        self:drawOff()
     end
     Detail.paintSlot(self.detailPane)
     self:drawFooter()
@@ -4923,7 +4929,7 @@ local function openFor()
     local win = P.instance()
     if not win then return nil end
     if win:getIsVisible() then win:bringToTop() else win:setVisible(true) end
-    return win
+    return not C.offReason and win or nil      -- the page that opened says why nothing can be traded
 end
 
 function P.takeItems(target, items)

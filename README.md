@@ -202,15 +202,56 @@
 
 | 遊戲版本 | 伺服器經濟資料根目錄（相對於 `{cachedir}`） | 客戶端自訂貨幣圖示快取 | companion `ECONOMY_DIR` |
 |---|---|---|---|
-| Build 42.22.2 及以前（舊資料，本版不再使用） | `{cachedir}/Lua/MinidoracatEconomy/` | `{cachedir}/Lua/MinidoracatEconomy/cache/` | 不支援；只作搬移來源 |
-| Build 42.23.0 起（本版需求） | `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/` | `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/cache/` | 留空即新根；若填寫只能是新根的絕對路徑 |
+| Build 42.22.2 及以前（舊資料夾） | `{cachedir}/Lua/MinidoracatEconomy/` | `{cachedir}/Lua/MinidoracatEconomy/cache/` | 不支援；只作搬移來源 |
+| Build 42.23.0 起（新資料夾，本版需求） | `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/` | `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/cache/` | 留空即新根；若填寫只能是新根的絕對路徑 |
+
+`{cachedir}` 是伺服器的 `Zomboid` 資料夾。
 
 - **在哪裡查伺服器實際路徑**：管理台「系統」頁的「資料路徑」會顯示目前伺服器實際生效的**根目錄**，以及事件檔、收據目錄、稽核檔、心跳檔與圖示資料夾（並非每一個子檔都會單獨列出；`identity/`、`recovery/ledger/`、`catalog.json`、`buyback-seed.txt`、`whitelist.json`、`wanted-memos.json`、`entitlements-journal.json`、`durable.json`、`epochs.json`、`inbox/` 皆位於同一根目錄下）。
 - **目前出站通道是 `events-YYYYMMDD.json`**：經濟事件直接逐行寫在根目錄下的 `events-YYYYMMDD.json`（NDJSON），沒有早期設計稿裡提到的獨立 `outbox/` 目錄；外部存入訂單仍寫在 `inbox/<orderId>.json`。
-- **不自動搬檔、不自動刪檔，沒有自動搬遷命令**：MOD 與 companion 都不會把舊根資料自動搬到新根，也不會自動刪除舊樹或合併兩根內容；備份、搬移與還原一律使用主機既有工具離線完成。兩根都已有檔時，另有離線唯讀的合併工具（見下方「已在 42.23 跑過舊版」）。
-- **啟動防呆（舊根還在或不明就停止）**：MOD 與 companion 啟動前都會檢查舊根 `{cachedir}/Lua/MinidoracatEconomy` 與切換記號 `{cachedir}/MinidoracatEconomy.switch` 都不存在。只要舊根還在、狀態不明或切換記號存在，雙端都會**拒絕啟動／停止寫入**，防止新舊分叉或遮蔽既有歷史。
 
-### 42.22 → 42.23 具體切換步驟
+### 從 42.22 升級：一般服主不用動手
+
+更新遊戲和 MOD 之後照常開服即可。MOD 發現只有舊資料夾有經濟資料時，會先把它們複製到新資料夾，每個檔案的大小都對得上才啟用經濟系統，之後每次開服都不再搬。
+
+- **舊資料夾從頭到尾不會被改動或刪除**。搬完可以留著不管，請不要只刪裡面的個別檔案；要清掉就停服後整個移到備份位置。
+- **搬移期間伺服器會多等一會兒**：大約每 1,000 個檔案 6 秒，正在等的時候主控台會每 500 個檔案印一行 `migration 500/…`。中途斷電或被關掉，下次開服會自動重來。
+- **升級前先停服備份**世界存檔和 `Zomboid/Lua/MinidoracatEconomy`，兩者要是同一個時間點的。之後的備份改成世界存檔配新資料夾，還原時也要一起還原。
+- **停機不要超過 24 小時**：距離上次運作超過 24 小時，所有進行中的拍賣都會取消並退還。
+- **日後想裝外部存入服務（companion）**：先停服，把舊資料夾整個移到備份位置；companion 看到舊資料夾就不會啟動。
+
+以下情況不會自動搬，經濟系統會停用，等服主處理：用過 companion、兩個資料夾都有經濟資料，或是舊資料屬於另一個世界。原因和處理方式見下一節。
+
+### 經濟系統未啟用時
+
+停用期間玩家打開經濟面板會看到「經濟系統未啟用」和原因，兩個資料夾都不會被寫入；其他遊戲功能照常。伺服器主控台會印出 `Economy is OFF (代碼)` 和下一步。處理完一定要重新開服。
+
+| 代碼 | 原因 | 怎麼處理 |
+|---|---|---|
+| `switch` | `Zomboid` 資料夾裡有暫停記號 `MinidoracatEconomy.switch` | 資料整理好之後刪除它，再開服 |
+| `both` | 新舊兩個資料夾都有經濟紀錄，MOD 不會自己挑一份 | 照下方「兩個資料夾都有檔」合併，兩邊都不要刪 |
+| `companion` | 舊資料夾裡有 companion 留下的檔案或訂單 | 照下方「用過 companion 的伺服器：手動搬移」 |
+| `fresh` | 這個世界從來沒有經濟紀錄，舊資料夾裡卻有另一個世界的 | 停服，把舊資料夾整個移到備份位置再開服。想沿用商品表、白名單或自訂圖示，再把備份裡的 `catalog.json`、`whitelist.json`、`icons/` 複製到新資料夾 |
+| `files` | 資料夾裡的啟動紀錄（`epochs.json`）沒有這個世界上次的開服，或搬移完成的記號（`migration.json`）不見、損壞 | 見下方「資料夾和世界對不上」 |
+| `unfinished` | 上次搬到一半，舊資料夾卻不見了 | 停服，把舊資料夾放回原位再開服，會自動重搬 |
+| `migration` | 複製失敗；舊資料夾沒有被改動 | 看主控台 `migration stopped:` 後面的檔名和原因，處理後再開服。常見原因見下方 |
+| `unknown` | 經濟資料讀不到或寫不進去 | 看主控台前幾行，檢查磁碟空間與資料夾權限；`epochs.json.pending.json` 不是空檔時照「檔案覆寫保護」處理 |
+
+**`migration` 常見原因**
+
+- `... is already in the new folder`：新資料夾裡先有了同名檔案。停服，把新資料夾整個移到備份位置再開服；裡面若有要保留的設定，搬完再放回去。
+- `... is a name this game version cannot open`：有玩家的帳號名稱是 Windows 保留名（`CON`、`AUX`、`NUL`、`COM1` 之類），新版遊戲讀不到那個資料夾。停服備份後改用手動搬：確認新資料夾不存在，把舊資料夾整個移到新資料夾的位置，再把 `receipts/`、`market/`、`recovery/` 裡那個名稱前面加上 `acct.`（例如 `CON` 改成 `acct.CON`），然後開服。
+- 其他檔名：通常是磁碟滿了、檔案被別的程式鎖住或沒有權限。
+
+**資料夾和世界對不上（`files`）**
+
+- 經濟資料夾比世界存檔舊，或換成了別的世界存檔：停服，用同一個時間點的備份把兩者一起還原。
+- 升級後又退回 42.22 玩過一陣子，現在再次升級：最新紀錄在舊資料夾。停服，把新資料夾整個移到備份位置再開服，會重新搬一次。
+- 沒有可用的備份，只能接受紀錄遺失：玩家餘額、上架物品和信箱在世界存檔裡，不受影響，但交易明細、收據和對帳紀錄會從這時候重新開始。停服，把舊資料夾和新資料夾都移到備份位置，再建立新資料夾，在裡面放一個 `epochs.json`，內容只有一行 `{"epoch":"數字","loadedSeq":0}`，數字用主控台 `does not know this world's last start` 後面那一串，然後開服。
+
+### 用過 companion 的伺服器：手動搬移
+
+只有舊資料夾裡有 companion 檔案的伺服器需要這一節。companion 還在寫舊資料夾時自動搬會漏單，所以要先停掉它、整樹搬好再開服。MOD 與 companion 啟動前都會檢查切換記號，companion 另外要求舊資料夾已經不在。
 
 1. **先阻擋自動重啟**：停用或暫停遊戲伺服器的自動更新／重啟排程、companion 守護排程與日報排程，避免切換途中程序被背景自動拉起。
 2. **停止外部收單與雙端程序**：先停止所有外部積分存入來源（Watchcord 或其他下單服務停止呼叫 `POST /orders`），等待在途訂單結案或記下當下狀態；再正常關閉遊戲伺服器（先存檔再 `quit`）並停止 companion，確認兩個程序都已完全結束。
@@ -223,7 +264,7 @@
    - 檢查交換目錄內的事件、收據、市場、稽核和復原日誌。非空 NDJSON 檔須為完整 UTF-8、每行都是完整 JSON 且末尾有換行。遇到半行、無換行或非空保護檔，先核清再搬，勿直接續寫。
    - 列出舊根 `inbox/`、`receipts/`、`market/`、`recovery/` 下的檔名，比對 Windows 保留名（`CON`、`PRN`、`AUX`、`NUL`、`COM1`–`COM9`、`LPT1`–`LPT9`，不分大小寫）。保留名訂單須在搬移前核清，不能直接改單號。若有保留名帳號目錄，先記下舊名與雜湊；移至新根後只在 `receipts/`、`market/`、`recovery/` 下將該段改成 `acct.` 加原名（如 `CON` → `acct.CON`），保留原大小寫。目標已存在就停止，不能合併。第 7 步設好 `.env` 後，仍保留切換記號時在 `companion/` 執行 `node --env-file=.env src/index.ts --check-storage-names`（只掃新根檔名，不啟動服務），未通過勿解鎖。還原舊版用原名冷備份。
 5. **外移並保留 companion 私有 state**：將原本放在交換目錄內（例如 `Lua/MinidoracatEconomy/companion-state/`）的私有 state 完整移至經濟資料根目錄**之外**的獨立私有目錄，並在 `companion/.env` 設 `COMPANION_STATE_DIR` 指向該目錄。**務必保留既有舊內容**（checkpoint、`orders.json`、hash、身分匯出世代），不可清空重來，否則會遺失訂單去重索引、導致事件重播或匯出世代異常。
-6. **確認目標完全不存在後同卷 rename**（新根已經存在、裡面有檔，代表已在 42.23 跑過舊版，改走下方「已在 42.23 跑過舊版」，不要執行這一步）：確認 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy` **完全不存在**（切勿預先建立空資料夾），確保父層 `{cachedir}/mod_storage/minidoracateconomyfor42` 存在且權限正確，以同卷 `mv`（rename）將舊 `{cachedir}/Lua/MinidoracatEconomy` 整樹一次移至 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy`。
+6. **確認目標完全不存在後同卷 rename**（新根已經存在、裡面有檔，代表已在 42.23 跑過舊版，改走下方「兩個資料夾都有檔」，不要執行這一步）：確認 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy` **完全不存在**（切勿預先建立空資料夾），確保父層 `{cachedir}/mod_storage/minidoracateconomyfor42` 存在且權限正確，以同卷 `mv`（rename）將舊 `{cachedir}/Lua/MinidoracatEconomy` 整樹一次移至 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy`。
 7. **更新 companion 與日報設定**：
    - 更新 companion 程式到本版（舊版 companion 只會讀舊根）。`companion/.env` 的 `ECONOMY_DIR` 留空即新根；若填寫只能是新根的絕對路徑（例：`/path/to/Zomboid/mod_storage/minidoracateconomyfor42/MinidoracatEconomy`）。
    - 確認 `COMPANION_STATE_DIR` 指向第 5 步的獨立私有目錄。
@@ -231,7 +272,7 @@
 8. **核對完成才清除切換記號**：比對新根的逐檔雜湊與冷備份一致（扣除外移的私有 state），確認舊根 `{cachedir}/Lua/MinidoracatEconomy` 已完全不存在、沒有非空的 `.pending.json` 檔且 `.env` 路徑無誤。**切換記號 `{cachedir}/MinidoracatEconomy.switch` 只在以上核對全部驗證完成、準備啟動雙端前才移除**；只要仍有兩根並存或狀態不明，就保留記號並維持停機排查。
 9. **啟動並驗收**：切換為對應版本的遊戲伺服器、MOD 與 companion 後啟動雙端，逐項走完下方「確認清單」，全部通過後才恢復自動重啟守護、日報排程與外部積分收單。
 
-### 已在 42.23 跑過舊版（兩個根目錄都有檔）
+### 兩個資料夾都有檔（已在 42.23 跑過舊版）
 
 遊戲先升到 42.23、MOD 還是 42.22.2 系列（含 42.22.2-0.34.1）時，伺服器讀得到舊根，新寫入卻落在新根，兩邊的同名檔各缺一段（新根的檔會遮住舊根的同名檔）。這時本版會停用經濟系統、companion 拒絕啟動，兩根都不會被改動。合併前盡量不要再開服，也不要手改或刪除任何一根。
 
@@ -262,13 +303,14 @@
 - [ ] 核對「歷史帳號」的共用與保留狀態、管理稽核和原帳戶餘額。
 - [ ] 商店目錄（`catalog.json`）、上架白名單（`whitelist.json`）、求購還價留言（`wanted-memos.json`）、權益日誌（`entitlements-journal.json`）與自訂貨幣圖示皆能正常讀取與顯示。
 - [ ] companion 簽章 `/health` 回 200，無事件重播、無舊訂單重複入帳或 `inbox/` 滯留。
-- [ ] 舊根 `{cachedir}/Lua/MinidoracatEconomy` 與 `{cachedir}/MinidoracatEconomy.switch` 皆不存在，且 `COMPANION_STATE_DIR` 位於經濟交換目錄之外的獨立私有路徑。
+- [ ] `{cachedir}/MinidoracatEconomy.switch` 不存在。手動搬移或有 companion 的伺服器：舊根 `{cachedir}/Lua/MinidoracatEconomy` 也不存在，且 `COMPANION_STATE_DIR` 位於經濟交換目錄之外的獨立私有路徑。
 - [ ] 舊日報目錄中的 `pending` 日期已妥善記錄或核對，新 `REPORT_OUTPUT_DIR` 可正常產生日報。
 
 ### 回滾（嚴禁直接刪新樹）
 
 - **絕不可直接刪除新樹或刪除新根內的單一檔案**：在 42.23 上刪新檔會造成舊根回讀或永久失去新產生的紀錄；回滾前必須先留存完整快照。
 - **停機與加鎖**：先阻擋自動重啟、停止外部積分收單、正常關服與停止 companion，建立 `{cachedir}/MinidoracatEconomy.switch`，並冷備份當下新根、世界存檔與私有 state。
+- **自動搬移的伺服器**：舊資料夾還是升級前的樣子。退回 42.22.2 時，把遊戲和 MOD 換回上一版，並還原升級前的世界存檔；新資料夾整個移到備份位置。升級後的交易不會跟著回去。
 - **尚未產生新資料的切點回滾**：本版 MOD 與 companion 都不能指回舊根。要退回切換前，必須把遊戲伺服器、MOD 與 companion 一起換回上一版（遊戲回 42.22.2；遊戲留在 42.23 時舊版 MOD 會再次分根），再由同一切點的冷備份完整還原世界存檔、舊根 `{cachedir}/Lua/MinidoracatEconomy` 與同切點的私有 state（checkpoint、`orders.json`、hash、匯出世代），將 `companion/.env` 改回舊版設定；核對雜湊與新根不存在後，才清除 `MinidoracatEconomy.switch` 並重啟。遊戲必須留在 42.23 時，還原冷備份後維持停機，重新走本版的切換步驟，直到新根是唯一的根。
 - **已產生新交易後的回滾**：不可混搭不同切點的世界存檔、經濟資料樹與私有 state。若退回切換前的冷備份，所有切換期間已受理的外部存入訂單、管理操作與餘額變動，必須逐筆與外部系統（例如 Watchcord）**手動核對**，不得重送既有 `orderId` 以防重複入帳。
 

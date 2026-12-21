@@ -27,7 +27,10 @@ require "MinidoracatEconomy/ECReadGate"
 C.session = nil          -- hello.ack payload from the current server process
 C.unclaimed = 0          -- pending mailbox items; every reply that knows the number refreshes it
 
+C.offReason = nil        -- why the server runs no economy this session (a key of IGUI_..._Off_*)
+
 local function send(command, args)
+    if C.offReason then return end
     sendClientCommand(getPlayer(), EC.COMMAND_MODULE, command, args or {})
 end
 
@@ -1483,7 +1486,25 @@ local function clearAccount()
     checkinRequestId = nil
 end
 
+-- While nothing answers: the login is refused, or (args.off) the server runs no economy at all.
+function C.unansweredTitle()
+    return getText(C.offReason and "IGUI_MinidoracatEconomy_Off" or "IGUI_MinidoracatEconomy_Player_IdentityUnverified")
+end
+
+function C.offText()
+    return getTextOrNull("IGUI_MinidoracatEconomy_Off_" .. tostring(C.offReason)) or getText("IGUI_MinidoracatEconomy_Off_unknown")
+end
+
 handlers["identity.unverified"] = function(args)
+    if args.off then
+        -- It stays off until the server restarts, so for the rest of this session. A login that was
+        -- already refused tells its listeners again: the page has another reason to give.
+        C.offReason, C.identityUnverified = args.off, nil
+        clearAccount()
+        setIdentity(true)
+        C.toast(C.unansweredTitle())
+        return
+    end
     -- The server pushes reward states to verified seats only, so a notice numbered below the state
     -- shown is older than a verification that followed it: nothing in it holds any more.
     local seq = tonumber(args.seq)
@@ -1511,7 +1532,7 @@ end
 handlers["identity.verified"] = function() send("hello") end
 
 local function onServerCommand(module, command, args)
-    if module ~= EC.COMMAND_MODULE then return end
+    if module ~= EC.COMMAND_MODULE or C.offReason then return end
     -- Rewards have their own sequence fence. Only hello can reopen the account.
     if C.identityUnverified and command ~= "hello.ack" and command ~= "rewards.state"
         and command ~= "identity.unverified" and command ~= "identity.verified" then return end
@@ -1542,7 +1563,7 @@ end
 local function onGameStart()
     if not isClient() then return end
     sent, checkinRequestId, rewardsSeq = false, nil, 0
-    C.identityUnverified = false
+    C.identityUnverified, C.offReason = false, nil
     clearAccount()
     C.terminals = {}
     C.mapAtms = {}

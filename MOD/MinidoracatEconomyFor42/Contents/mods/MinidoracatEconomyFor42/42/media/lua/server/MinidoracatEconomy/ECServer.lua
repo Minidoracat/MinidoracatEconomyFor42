@@ -23,12 +23,45 @@ local S = EC.Server
 
 -- media/lua/server files are also loaded by MP clients; only the dedicated server is authority.
 S.AUTHORITY = isServer()
+
+-- S.off: why Economy does not run (nil while it does), and what the server owner does about it. The
+-- client words the same keys (IGUI_MinidoracatEconomy_Off_*).
+local OFF_HELP = {
+    switch = "MinidoracatEconomy.switch is in the server's Zomboid folder. Finish the file work, delete that marker, then restart",
+    both = "Lua/MinidoracatEconomy and mod_storage/minidoracateconomyfor42 both hold Economy records. Stop the server and merge them (README, 42.23 storage section); delete neither",
+    companion = "the deposit companion has used Lua/MinidoracatEconomy, so it is not copied automatically. Stop the server and move it by hand (README, 42.23 storage section)",
+    fresh = "this world has never run Economy, but Lua/MinidoracatEconomy holds the records of another one. Stop the server, move that whole folder to a backup, then restart",
+    files = "the Economy folder does not match this world's save. Stop the server and restore both from backups taken at the same time",
+    unfinished = "the copy to mod_storage was cut short and Lua/MinidoracatEconomy is gone. Put that folder back and restart; the copy starts over",
+    migration = "the 42.22 files could not be copied; Lua/MinidoracatEconomy was not changed. Fix the file named above, or disk space and permissions, then restart",
+    unknown = "Economy's files cannot be read or written. Check disk space and folder permissions, then restart",
+}
+
+local function turnOff(reason)
+    S.off = OFF_HELP[reason] and reason or "unknown"
+    EC.log("Economy is OFF (" .. S.off .. "): " .. OFF_HELP[S.off])
+end
+
+-- While Economy is off nobody else answers: say why, or every page waits for its timeout.
+local toldAt = {}
+function S.tellOff(player)
+    if not S.off or not player then return end
+    local id, now = player:getOnlineID(), EC.now()
+    local last = toldAt[id]
+    if last and now >= last and now - last < 2000 then return end
+    toldAt[id] = now
+    sendServerCommand(player, EC.COMMAND_MODULE, "identity.unverified", { off = S.off })
+end
+
 if S.AUTHORITY then
     require "MinidoracatEconomy/ECStorage"
-    local ok, ready = pcall(EC.Storage.ready)
-    if not ok or not ready then
+    local ok, state = pcall(EC.Storage.state)
+    if not ok or state ~= "ready" and state ~= "old" then
         S.AUTHORITY = false
-        EC.log("Economy disabled: check storage roots and MinidoracatEconomy.switch before restarting; if both Lua/MinidoracatEconomy and mod_storage hold files, merge them offline first (companion merge-roots, see the README 42.23 storage section)")
+        turnOff(ok and state or "unknown")
+        Events.OnClientCommand.Add(function(module, command, player)
+            if module == EC.COMMAND_MODULE then S.tellOff(player) end
+        end)
     end
 end
 if not S.AUTHORITY then
@@ -42,11 +75,15 @@ local lastCommandAt = {}                -- [username][command] = ms
 
 -- A running server must not resume a different tree when the marker disappears.
 function S.storageActive()
-    if not S.AUTHORITY then return false end
-    local ok, ready = pcall(EC.Storage.ready)
-    if ok and ready then return true end
+    if not S.AUTHORITY or S.off then return false end
+    local ok, state = pcall(EC.Storage.state)
+    -- "old" before the world is up: other mods may register, S.initModData copies the tree next.
+    if ok and (state == "ready" or state == "old" and not md) then return true end
     S.AUTHORITY = false
-    EC.log("Economy stopped: storage changed; check both roots and restart")
+    turnOff(ok and state or "unknown")
+    -- an open panel hears it now, not at its next click
+    local seats = S.seats()
+    for i = 0, (seats and seats:size() or 0) - 1 do S.tellOff(seats:get(i)) end
     return false
 end
 
@@ -312,12 +349,48 @@ end
 -- Returns the root table; creates the meta block on first run. `seq` survives restarts (it is
 -- part of the saved table); `loadedSeq` is the rollback point of this process; `epoch` is new
 -- for every start so ids from a rolled-back branch never collide (spec 19.7 rule four).
+-- nil when Economy must stay off; S.off then says why.
 function S.initModData()
-    md = nil
-    if not S.AUTHORITY or not EC.Storage.ready() then return nil end
-    local fileLines = readEpochLines()
-    if not fileLines then return nil end
+    md, S.off = nil, nil
+    if not S.AUTHORITY then return nil end
     local root = ModData.getOrCreate(EC.MODDATA_KEY)
+    local fileLines
+    -- Every start writes its epoch to the file before the world may keep it. A world whose last start
+    -- the file does not know belongs to other files: the folder was lost, swapped, or 42.22 ran again.
+    -- `moving`: the 42.22 tree is about to be copied for this world. Returns nil or why not.
+    local function mismatch(moving)
+        fileLines = readEpochLines()
+        if not fileLines then
+            EC.log(S.EPOCHS_FILE .. " is unreadable or incomplete; look at " .. S.EPOCHS_FILE .. ".pending.json too")
+            return "unknown"
+        end
+        local seen = type(root.meta) == "table" and root.meta.epoch
+        -- A world Economy has never been saved in takes no history another world left behind.
+        if not tonumber(seen) then return moving and #fileLines > 0 and "fresh" or nil end
+        local oldest
+        for _, h in ipairs(fileLines) do
+            if h.epoch == seen then return nil end
+            local n = tonumber(h.epoch)
+            if n and (not oldest or n < oldest) then oldest = n end
+        end
+        -- a trimmed file has forgotten its first starts
+        local trimmed = fileLines[1] and (fileLines[1].n or 1) > 1
+        if trimmed and oldest and tonumber(seen) < oldest then return nil end
+        EC.log(S.EPOCHS_FILE .. " does not know this world's last start " .. seen)
+        return "files"
+    end
+    local ok, state = pcall(EC.Storage.state)
+    local why = not ok and "unknown" or state ~= "ready" and state ~= "old" and state or nil
+    if state == "old" then
+        local ran, done = pcall(EC.Storage.migrate, root, function()
+            why = mismatch(true)
+            return why == nil
+        end)
+        if not ran then EC.log("migration failed: " .. tostring(done)) end
+        if not ran or not done then why = why or "migration" end
+    end
+    why = why or mismatch(false)
+    if why then turnOff(why); return nil end
     -- A new process has confirmed nothing yet, and neither has a harness restart.
     durableSeq, durableAt, durableState, durablePolledAt, durableConfirmed = nil, nil, "idle", 0, false
     local prevMeta = type(root.meta) == "table" and root.meta or {}
@@ -364,7 +437,11 @@ function S.initModData()
     end
     local epoch = tostring(EC.now())
     local mine = { epoch = epoch, loadedSeq = prevSeq, n = lastN + 1, flagged = #flagged > 0 and flagged or nil }
-    if not writeEpochLines(fileLines, mine) then return nil end
+    if not writeEpochLines(fileLines, mine) then
+        EC.log(S.EPOCHS_FILE .. " cannot be written")
+        turnOff("unknown")
+        return nil
+    end
     S.startIndex = mine.n
     md = root
     md.schemaVersion = md.schemaVersion or EC.SCHEMA_VERSION
@@ -1134,7 +1211,8 @@ function S.refreshIdentity(player, account)
 end
 
 function S.dispatch(module, command, player, args)
-    if module ~= EC.COMMAND_MODULE or not S.storageActive() then return end
+    if module ~= EC.COMMAND_MODULE then return end
+    if not S.storageActive() then S.tellOff(player); return end
     if not md then
         EC.log("command " .. tostring(command) .. " before ModData init, ignored")
         return
@@ -1175,10 +1253,7 @@ function S.onInit(fn)
 end
 
 function S.onServerStarted()
-    if not S.initModData() then
-        EC.log("Economy not started: check storage roots, epochs.json and pending writes")
-        return
-    end
+    if not S.initModData() then return end
     lastCommandAt = {}
     for _, fn in ipairs(initializers) do
         local ok, err = pcall(fn, md)

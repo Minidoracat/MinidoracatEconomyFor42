@@ -539,13 +539,44 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [*] [b]Read-only[/b]: it calls no AI and changes no accounts.
 [*] [b]Access[/b]: the report contains player accounts and admin reasons, so restrict access to the file.
 [/list]
-[h3]42.23 storage switch[/h3]
+=== ⚙️ Moving to 42.23 and "Economy is off"
+[h3]Upgrading from 42.22[/h3]
 [list]
-[*] [b]Roots[/b]: needs 42.23.0; data lives in mod_storage/minidoracateconomyfor42/MinidoracatEconomy (System: Root folder). Move the 42.22 folder Lua/MinidoracatEconomy offline yourself.
-[*] [b]Cutover[/b]: block restarts, stop deposits and both apps, create MinidoracatEconomy.switch, cold-backup with hashes, move private state out, rename old tree to the new root, update .env, verify, clear .switch.
-[*] [b]Both used[/b]: old version ran on 42.23? Merge offline (npm run merge-roots), move in only on exit 0, reopen within 24 h or auctions refund.
-[*] [b]Safety[/b]: both sides refuse to start while the old folder or .switch exists; never delete the new tree to roll back; check non-empty .pending.json files. Full steps: GitHub README.md.
+[*] [b]Most owners do nothing[/b]: this mod needs Build 42.23.0. On the first start after the update the server copies the economy files from the old folder, Zomboid/Lua/MinidoracatEconomy, to the new one, Zomboid/mod_storage/minidoracateconomyfor42/MinidoracatEconomy, checks them and only then turns the economy on.
+[*] [b]The old folder is never changed or deleted[/b]: you can leave it there. To clear it, stop the server and move the whole folder to a backup; do not delete single files in it.
+[*] [b]That start takes a little longer[/b]: about 6 seconds per 1,000 files. If it is cut short, the next start does it again by itself.
+[*] [b]Back up first[/b]: stop the server and back up the world save together with the old folder. From then on, back up and restore the world save together with the new folder.
+[*] [b]Stay under 24 hours of downtime[/b]: after more than that, all running auctions are cancelled and refunded.
+[*] [b]companion[/b]: before adding it later, stop the server and move the old folder to a backup; it does not start while that folder exists.
 [/list]
+[h3]Players see "Economy is off"[/h3]
+The window says why, and the server console prints Economy is OFF with the next step. Neither folder is written while it is off. Restart the server after fixing it.
+[list]
+[*] [b]Pause marker[/b]: when the files are ready, delete MinidoracatEconomy.switch from the Zomboid folder.
+[*] [b]Old records of another world[/b]: a new world does not take over an old world's records. Stop the server and move the whole old folder to a backup. To keep your shop catalog, whitelist or icons, copy catalog.json, whitelist.json and icons from that backup to the new folder.
+[*] [b]Folder and world do not match[/b]: stop the server and restore the world save and the economy folder from backups taken at the same time. If you went back to 42.22 for a while and are upgrading again, move the new folder to a backup instead; the copy is made again.
+[*] [b]Half copied, old folder gone[/b]: put the old folder back; the copy starts over by itself.
+[*] [b]Copying, reading or writing failed[/b]: look for the file named in the console, then check disk space and folder permissions.
+[/list]
+[h3]Both folders hold files[/h3]
+If the server ran on 42.23 before this mod was updated, each folder holds part of the history. The mod does not pick one: [b]delete neither[/b]. Merge them offline with the companion folder from the GitHub source (Node.js 24 or later):
+[olist]
+[*] Block automatic restarts, stop outside deposits, the server and companion, and create an empty file MinidoracatEconomy.switch in the Zomboid folder.
+[*] Back up the world save, both folders and the companion state folder if you have one.
+[*] In the companion folder run npm install, set ZOMBOID_DIR to the Zomboid folder, then run npm run merge-roots -- --out OUT. OUT is a folder that does not exist yet, outside Lua and mod_storage. If you ran companion, add --state and its state folder.
+[*] On exit code 0, move both folders to a backup and move OUT/MinidoracatEconomy to the new folder's place. On any other code move nothing and read the message or the report.
+[*] Delete MinidoracatEconomy.switch and start the server.
+[/olist]
+[h3]Servers that used companion: move by hand[/h3]
+With companion files in the old folder nothing is copied automatically, so that no deposit order is missed.
+[olist]
+[*] Block automatic restarts, stop outside deposits, the server and companion, and create an empty file MinidoracatEconomy.switch in the Zomboid folder.
+[*] Back up the world save, the old folder and the companion state folder.
+[*] Move the companion state folder (checkpoint, orders.json) out of the economy folder, keep its content, and point COMPANION_STATE_DIR in the companion settings to it.
+[*] Make sure the new folder does not exist, then move the whole old folder to its place.
+[*] Update companion and leave ECONOMY_DIR empty.
+[*] Delete MinidoracatEconomy.switch, start both, and check System in Admin.
+[/olist]
 === ⚙️ External point deposits
 [list]
 [*] [b]Not subscribe-and-go[/b]: the game and companion provide the interface and order flow, but you need your own external points system, linking to Steam accounts, and your own bridge deployed.
@@ -661,6 +692,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [/list]
 [h3]Server owners: players say the Economy Center won't open?[/h3]
 [list]
+[*] It says "Economy is off": see "Moving to 42.23".
 [*] Make sure UI Library is up to date (API rev 11 or later).
 [*] Server and clients must be on the same version and fully restarted.
 [/list]
@@ -680,7 +712,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [/list]
 [h3]Server owners: is there a backup feature?[/h3]
 [list]
-[*] No. Use your host's backup tools; economy data is saved with the world save.
+[*] No. Stop the server and use your host's backup tools to back up the world save and the economy folder together, and restore them together.
 [/list]
 [h3]Server owners: can I remove this mod from a world that has used it?[/h3]
 [list]

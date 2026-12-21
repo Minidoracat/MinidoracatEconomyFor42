@@ -139,7 +139,7 @@ function X.queuedLines()
 end
 
 local function openWriter(path)
-    local w = EC.Storage.ready() and getFileWriter(path, true, true)
+    local w = EC.Storage.ready() and EC.Storage.adopt(path) and getFileWriter(path, true, true)
     if not w and not writerWarned[path] then
         writerWarned[path] = true
         EC.log("getFileWriter failed for " .. path)

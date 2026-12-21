@@ -176,6 +176,7 @@ function P.canManage()
 end
 
 function P.canRead()
+    if C.offReason then return false end
     if P.canWrite() or P.canManage() then return true end
     local level = accessLevel()
     if level == "" then return false end

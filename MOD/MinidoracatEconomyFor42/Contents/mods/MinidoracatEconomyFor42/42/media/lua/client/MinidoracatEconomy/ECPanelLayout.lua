@@ -113,7 +113,7 @@ local function headCapH() return math.max(CHIP_H, COIN_HEAD + 6, fontH.small + 8
 -- Returns the width of the bare capsules (coin + available) and what the names and the reserved
 -- parts would add.
 local function measureCaps(self)
-    local ids = self:currencies()
+    local ids = C.offReason and {} or self:currencies()
     local caps = self.headCaps or {}
     for i = #caps, #ids + 1, -1 do caps[i] = nil end
     local bare, names, reserves = 0, 0, 0
@@ -839,7 +839,7 @@ function L.layout(self)
     local account, login = self:username(), C.login()
     self.identityName = account
     local unverified = C.identityUnverified == true
-    local idLabel = unverified and getText(T .. "Player_IdentityUnverified")
+    local idLabel = unverified and C.unansweredTitle()
         or (type(account) == "string" and login ~= nil and login ~= account)
             and getText(T .. "Player_IdentityMerged", account, login)
         or (type(account) == "string") and getText(T .. "Player_Identity", account)
@@ -1094,7 +1094,9 @@ end
 function L.drawLocation(self, band, token)
     local g = self.g
     local label, body
-    if band == "frozen" then
+    if band == "off" then
+        label = C.unansweredTitle()
+    elseif band == "frozen" then
         label = getText(T .. "Band_Frozen")
     elseif band == "at" then
         label, body = getText(T .. "Loc_At"), getText(T .. "Loc_AtBody")
@@ -1364,6 +1366,14 @@ function L.drawSummary(self)
             y = y + lh
         end
     end
+end
+
+-- Economy is off on this server: the only page, whichever entry was pressed.
+function L.drawOff(self)
+    local g = self.g
+    card(self, g.bodyX, g.contentY, g.bodyW, g.contentH)
+    U.emptyState(self, "off", g.bodyX, g.contentY, g.bodyW, g.contentH, C.unansweredTitle(), C.offText(), 12)
+    U.drawEmptyState(self, "off")
 end
 
 function L.drawWallet(self)

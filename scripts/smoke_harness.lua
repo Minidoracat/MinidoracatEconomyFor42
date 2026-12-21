@@ -39,7 +39,6 @@ function print(...) end          -- 受測碼的 log 走 print；harness 靜音�
 -- docFolder = nil 用來模擬「引擎沒給路徑」，受測碼不得改用相對路徑假裝絕對路徑。
 local docFolder = "C:/fake/Zomboid"
 function getMyDocumentFolder() return docFolder end
-function fileExists(path) return false end
 
 ModData = {
     getOrCreate = function(key)
@@ -164,6 +163,10 @@ function getFileReader(path, createIfNull)
     }
 end
 function cacheFileExists(path) return files[path] ~= nil end
+function fileExists(path)       -- the folder 42.23 writes to holds every file; there is no 42.22 one
+    local root = "C:/fake/Zomboid/mod_storage/minidoracateconomyfor42/"
+    return string.sub(path, 1, #root) == root and files[string.sub(path, #root + 1)] ~= nil
+end
 -- 假目錄列舉：listFilesInZomboidLuaDirectory(dir) 回該目錄直屬檔名（不含子目錄、不遞迴；LuaManager.java:6057-6068）
 function listFilesInZomboidLuaDirectory(dir)
     local names, prefix = {}, dir .. "/"
@@ -1277,11 +1280,11 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 13   -- +13: deposit sources (scenar
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: review of deposit sources (scenario 34 SRC-12: a ledger refusal records no source and renames none; SRC-13: a failed order naming no source is Discord's; SRC-14: the companion's name rule; SRC-15: a deposit without a source id follows Discord's name)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 36   -- +36: a weapon that fits its own parts keeps them through a trade (scenario WP-1..35, and the pending records' size bound in scenario 49 #3: nothing detached, cancel / auction / buy keep one set, decks apart in a lot and in the buyback, canonical by slots and each part's state, rebuilt with exactly the snapshot's parts and their state, preview, journal, missing part script, part state check, parts together overflowing the journal, a part off its slot, excluded / unique / blocked part types, a failed probe, the integration API, the receipt's parts on an older copy taken back and on a receipt from before, a stamped part, a part moved twice, a journal rebuild, a favourite part, a part without a slot name, a moved part fitted on another board (one board left, both left, another account's held and removed by an administrator, not without a record of the transfer), a whole return, a holder's part that does not land, a mod-data key too long, a stamped part refused in the picker; WP-8 an ordinary weapon still detaches)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: prior catalog retained on a short write, pending read-back, refusal after the last save
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 17   -- +17: dual roots, interrupted reads/writes and opens, compaction, two restarts and icon cache (test_storage.lua)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 16   -- +16: dual roots, interrupted reads/writes and opens, compaction, two restarts and icon cache (test_storage.lua)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: damaged memo, missing LF, failed read-back, blocked restarts and live cutover
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: reserved account segments on RC4
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: terminal lookup before the ModData root is bound
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: large PNG cache verification across ticks
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 39   -- +39: the 42.22 folder comes along on the first start, and why Economy is off (scripts/test_migration.lua M and OFF, scenario RC OFF-1..4)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: unknown existence, torn append and undecodable cache
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: inaccessible inbox masquerading as empty
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: pending clear denied and legacy device paths
@@ -1549,10 +1552,6 @@ end
 io.write("scenario 1: server start + hello handshake\n")
 check(EC.v1.principalOf(fakePlayer("alice")) == nil,
     "PO-0: v1.principalOf answers nil before the world data loads")
-do  -- the ATM protection hook asks for a terminal even when the ModData root never got bound
-    local okAt, at = pcall(S.Terminal.at, 1, 1, 0)
-    check(okAt and at == nil, "terminal lookup before the ModData root is bound answers nil instead of throwing")
-end
 fire("OnServerStarted")
 local md = S.modData()
 check(md ~= nil and md.schemaVersion == EC.SCHEMA_VERSION, "ModData root created with schemaVersion")
@@ -2933,6 +2932,7 @@ for i = 1, 60 do
     lines[i] = EC.jsonEncode({ epoch = tostring(1700000000000 + i), loadedSeq = 0, n = (i > 1) and i or nil })
 end
 files["MinidoracatEconomy/epochs.json"] = { lines = lines, opens = 0 }
+S.modData().meta.epoch = tostring(1700000000060)       -- the world's own last start is one of them
 nowMs = nowMs + 1000
 fire("OnServerStarted")
 ef = files["MinidoracatEconomy/epochs.json"]
@@ -24860,6 +24860,34 @@ server("auction.mine", { selling = { {} } })
 check(not historySeen and not C.myAuctions and not C.auction and C.recoveryHeld == 0,
     "revocation drops auctions and history including delayed replies")
 check(wrong and C.identityUnverified, "the refused login never displays the previous wallet")
+do  -- OFF: the server runs no economy this session (args.off); this login was refused just before
+    local shown, changes, tr = 0, 0, getTextOrNull
+    getText = function(key) return key end
+    C.toast = function(msg) if msg == "IGUI_MinidoracatEconomy_Off" then shown = shown + 1 end end
+    C.onIdentity(function() changes = changes + 1 end)
+    server("identity.unverified", { off = "fresh" })
+    check(C.offReason == "fresh" and C.identityUnverified and shown == 1 and changes == 1
+        and C.unansweredTitle() == "IGUI_MinidoracatEconomy_Off", "OFF-1: a page already waiting on a refused login is told the new reason once")
+    getTextOrNull = function(key) return string.find(key, "_Off_fresh$") and key or nil end
+    local known = C.offText()
+    C.offReason = "from_a_newer_server"
+    local unknown = C.offText()
+    C.offReason, getTextOrNull = "fresh", tr
+    check(known == "IGUI_MinidoracatEconomy_Off_fresh" and unknown == "IGUI_MinidoracatEconomy_Off_unknown",
+        "OFF-2: the reason has its own text, one this version does not know reads as unknown")
+    local sentBefore = #out
+    C.requestShop(); C.checkin(); added.OnCreatePlayer(0)
+    server("identity.unverified", { off = "fresh" })
+    server("rewards.state", { canClaim = true, day = "20260906", claimedCount = 0, seq = 900 })
+    server("hello.ack", { login = "late", account = "late", unclaimed = 3 })
+    nowMs = nowMs + C.ReadGate.MIN_MS
+    added.OnTick()
+    check(#out == sentBefore and shown == 1 and changes == 1 and not C.session and not C.rewards and C.unclaimed == 0 and C.offReason,
+        "OFF-3: from then on nothing is asked and nothing late brings a page back")
+    added.OnGameStart()
+    added.OnTick()
+    check(not C.offReason and not C.identityUnverified and out[#out] == "hello", "OFF-4: the next session asks again")
+end
 require, EC.Client, Events, isClient = saved.require, saved.client, saved.events, saved.isClient
 sendClientCommand, getPlayer, getText = saved.send, saved.getPlayer, saved.getText
 if EC.v1 then EC.v1.Client = saved.v1client end
@@ -26856,6 +26884,21 @@ assert(loadfile("scripts/test_listing_requests.lua"))({
     files = function() return files end, clearFiles = function() files = {} end,
     sent = function() return sentCommands end, clearSent = function() sentCommands = {} end,
     setOnline = function(list) onlinePlayers = list end, store = function() return modDataStore end,
+})
+
+io.write("scenario M: the first start on 42.23 brings the 42.22 folder over, or says why Economy is off\n")
+files = {}
+assert(loadfile("scripts/test_migration.lua"))({
+    check = check, files = files, media = MEDIA, fire = fire, fakePlayer = fakePlayer,
+    now = function() return nowMs end, setNow = function(v) nowMs = v end,
+    sent = function() return sentCommands end, clearSent = function() sentCommands = {} end,
+    setOnline = function(list) onlinePlayers = list end,
+    dict = function(lang)
+        local fh = assert(io.open(MEDIA .. "/shared/Translate/" .. lang .. "/IG_UI.json", "rb"))
+        local text = fh:read("*a")
+        fh:close()
+        return assert(EC.jsonDecode(text))
+    end,
 })
 
 -- Keep last: this fixture replaces the server's file API with client image storage.

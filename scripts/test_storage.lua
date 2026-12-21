@@ -8,11 +8,13 @@ local current = base .. "/mod_storage/minidoracateconomyfor42/MinidoracatEconomy
 local old = { [S.EPOCHS_FILE] = { lines = { '{"epoch":"1","loadedSeq":1}', '{"epoch":"2","loadedSeq":2}' }, opens = 0 } }
 local reader, writer = getFileReader, getFileWriter
 local blocked = false
-function getModStorage() error("not needed to identify the root") end
+function getModStorage()
+    return { list = function() return { size = function() return 0 end } end }
+end
 function fileExists(path)
     if path == base .. "/MinidoracatEconomy.switch" then return blocked end
     if path == legacy then return old ~= nil end
-    return path == current
+    return path == current or string.sub(path, 1, #current) == current and files["MinidoracatEconomy" .. string.sub(path, #current + 1)] ~= nil
 end
 function getFileReader(path, create)
     if old and old[path] and not files[path] then
@@ -21,10 +23,8 @@ function getFileReader(path, create)
     end
     return reader(path, create)
 end
-check(not S.initModData() and not files[S.EPOCHS_FILE] and #old[S.EPOCHS_FILE].lines == 2,
-    "old tree only: no first append masking the two epochs")
 files[S.EPOCHS_FILE] = { lines = { '{"epoch":"3","loadedSeq":9}' }, opens = 0 }
-check(not S.initModData() and files[S.EPOCHS_FILE].opens == 0 and #old[S.EPOCHS_FILE].lines == 2,
+check(not S.initModData() and S.off == "both" and files[S.EPOCHS_FILE].opens == 0 and #old[S.EPOCHS_FILE].lines == 2,
     "two plausible histories: never choose or overwrite either one")
 files[S.EPOCHS_FILE], old = old[S.EPOCHS_FILE], nil
 blocked = true
@@ -160,6 +160,7 @@ check(EC.safeName("con") == "acct.con" and EC.safeName("Lpt9") == "acct.Lpt9"
     "device names have a distinct path without remapping ordinary login names")
 files[S.EPOCHS_FILE .. ".pending.json"] = nil
 files[S.EPOCHS_FILE] = { lines = { a, b }, opens = 0 }
+ModData.get(EC.MODDATA_KEY).meta.epoch = "2"
 local running = assert(S.initModData())
 EC.Export.enqueue("MinidoracatEconomy/audit/test.json", "{}")
 local queue, seq = EC.Export.queuedLines(), running.meta.seq

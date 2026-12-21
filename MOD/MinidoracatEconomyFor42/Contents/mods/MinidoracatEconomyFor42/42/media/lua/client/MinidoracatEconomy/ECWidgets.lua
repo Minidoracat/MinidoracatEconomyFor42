@@ -1067,11 +1067,11 @@ end
 
 -- An empty list says what the place is for and what to do next (design principle "空的時候指
 -- 路"). U.emptyState measures one named slot of an element (title, body wrapped to at most four
--- lines, kept per body and width so the per-frame draw allocates nothing) and returns the y where
--- the caller places its one action button, centred on the same column; U.drawEmptyState paints
+-- lines or the count in `...`, kept per body and width so the per-frame draw allocates nothing) and
+-- returns the y where the caller places its one action button, centred on the same column; U.drawEmptyState paints
 -- what the last measurement of that slot holds. The button stays a real Button the caller owns,
 -- so keyboard and controller reach it like any other control.
-function U.emptyState(el, slot, x, y, w, h, title, body)
+function U.emptyState(el, slot, x, y, w, h, title, body, ...)
     local states = el.ecEmptyStates
     if states == nil then states = {}; el.ecEmptyStates = states end
     local s = states[slot]
@@ -1079,7 +1079,7 @@ function U.emptyState(el, slot, x, y, w, h, title, body)
     local cw = math.max(60, math.min(w - PAD * 4, 520))
     if s.body ~= body or s.cw ~= cw then
         s.body, s.cw = body, cw
-        s.lines = (type(body) == "string" and body ~= "") and U.wrapText(body, cw, 4) or {}
+        s.lines = (type(body) == "string" and body ~= "") and U.wrapText(body, cw, ... or 4) or {}
     end
     s.title = title or ""
     s.lh = fontH.small + 2

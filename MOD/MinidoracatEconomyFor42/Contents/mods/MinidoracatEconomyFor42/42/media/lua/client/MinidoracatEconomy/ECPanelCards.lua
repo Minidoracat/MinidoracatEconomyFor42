@@ -476,7 +476,7 @@ function K.identity(panel, body)
     local c = { sourceIcon = "users", iconKey = "users", name = account or login or "-" }
     if C.identityUnverified then
         c.name = login or c.name
-        c.chips = { { value = tr("Player_IdentityUnverified"), token = "warn", dot = true } }
+        c.chips = { { value = C.unansweredTitle(), token = "warn", dot = true } }
         c.text = body
     elseif account ~= nil and login ~= nil and account ~= login then
         c.sub = tr("Card_LoginAs", login)

@@ -539,12 +539,34 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3801482125
 [*] [b]不改帳[/b]：它不呼叫 AI、不改動帳目。
 [*] [b]存取權限[/b]：報告含玩家帳號與管理操作原因，請限制檔案存取權限。
 [/list]
-[h3]42.23 儲存路徑切換[/h3]
+=== ⚙️ 升級到 42.23 與經濟系統未啟用
+[h3]從 42.22 升級[/h3]
 [list]
-[*] [b]新舊根目錄[/b]：本版需要 42.23.0，資料在 mod_storage/minidoracateconomyfor42/MinidoracatEconomy（實際路徑見「系統」頁「根目錄」）；42.22 的舊目錄 Lua/MinidoracatEconomy 要離線搬過來。沒有自動搬遷命令。
-[*] [b]離線切換[/b]：先阻擋自動重啟、停外部收單並關雙端，建立 MinidoracatEconomy.switch；同切點冷備份並算雜湊、外移並保留私有 state、將舊樹同卷 rename 至不存在的新根、更新 .env；全部驗完才清 .switch 並重啟。
-[*] [b]兩個目錄都有檔[/b]：已在 42.23 跑過舊版就用本版 companion 的 npm run merge-roots 離線合併，結束碼 0 才搬入；停服 24 小時內要開服，否則拍賣會取消退還。
-[*] [b]防呆與回滾[/b]：舊目錄還在、狀態不明或 .switch 存在時雙端拒啟；回滾嚴禁直刪新樹，覆寫中斷留下非空 .pending.json（例 catalog.json.pending.json）須先核對。完整步驟、確認清單與回滾見 GitHub README.md。
+[*] [b]一般服主不用動手[/b]：本 MOD 需要 Build 42.23.0。更新後第一次開服，伺服器會把舊資料夾 Zomboid/Lua/MinidoracatEconomy 的經濟資料複製到新資料夾 Zomboid/mod_storage/minidoracateconomyfor42/MinidoracatEconomy，核對過才啟用經濟系統。
+[*] [b]舊資料夾不會被改動或刪除[/b]：搬完可以留著不管；要清掉就停服後整個移到備份位置，不要只刪裡面的檔案。
+[*] [b]會多等一會兒[/b]：大約每 1,000 個檔案 6 秒。中途斷電或被關掉，下次開服會自動重來。
+[*] [b]先備份[/b]：升級前停服，同時備份世界存檔和舊資料夾；之後改成世界存檔配新資料夾，還原時也要一起還原。
+[*] [b]停機不要超過 24 小時[/b]：超過的話，進行中的拍賣都會取消並退還。
+[*] [b]companion[/b]：日後要加裝時，先停服把舊資料夾整個移到備份位置，它看到舊資料夾就不會啟動。
+[/list]
+[h3]玩家看到「經濟系統未啟用」[/h3]
+面板會寫出原因，伺服器主控台也會印出 Economy is OFF 和下一步。停用時兩個資料夾都不會被寫入。處理完要重新開服。
+[list]
+[*] [b]有暫停記號[/b]：資料整理好之後，刪除 Zomboid 資料夾裡的 MinidoracatEconomy.switch。
+[*] [b]另一個世界的舊資料[/b]：全新世界不會接手舊世界的紀錄。停服，把舊資料夾整個移到備份位置。想沿用商品表、白名單或圖示，再把備份裡的 catalog.json、whitelist.json、icons 複製到新資料夾。
+[*] [b]資料夾和世界對不上[/b]：停服，用同一個時間點的備份一起還原世界存檔和經濟資料夾。退回 42.22 玩過再升級的，改成把新資料夾整個移到備份位置，會重新搬一次。
+[*] [b]搬到一半、舊資料夾不見了[/b]：把舊資料夾放回原位，會自動重搬。
+[*] [b]搬移失敗或讀寫失敗[/b]：看主控台卡住的檔名，檢查磁碟空間和資料夾權限。
+[/list]
+[h3]兩個資料夾都有檔[/h3]
+[list]
+[*] 遊戲升到 42.23、但 MOD 還沒更新時開過服，新舊兩邊會各有一段紀錄。系統不會自己挑一份，[b]兩邊都不要刪[/b]。
+[*] 停服並備份，用原始碼附帶的 companion 執行 npm run merge-roots 離線合併，結束碼 0 才搬入合併結果。完整步驟見 GitHub README.md 的「兩個資料夾都有檔」。
+[/list]
+[h3]用過 companion 的伺服器：手動搬移[/h3]
+[list]
+[*] 舊資料夾裡有 companion 的檔案時不會自動搬，避免漏掉存入訂單。
+[*] 先阻擋自動重啟、停外部收單並關雙端，建立 MinidoracatEconomy.switch；同一時間點冷備份、把 companion 私有 state 移到外面、把舊資料夾整個移到新位置、更新 companion 設定；全部核對完才刪除 MinidoracatEconomy.switch 並重啟。完整步驟、確認清單與回滾見 GitHub README.md。
 [/list]
 === ⚙️ 外部積分存入
 [list]
@@ -661,6 +683,7 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3801482125
 [/list]
 [h3]服主：玩家說經濟中心打不開？[/h3]
 [list]
+[*] 寫著「經濟系統未啟用」：見「升級到 42.23 與經濟系統未啟用」。
 [*] 確認 UI Library 為最新版（API rev 11 以上）。
 [*] 伺服器與客戶端同版並完整重啟。
 [/list]
@@ -680,7 +703,7 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3801482125
 [/list]
 [h3]服主：有沒有備份功能？[/h3]
 [list]
-[*] 沒有。請用主機既有的備份工具；經濟資料隨世界存檔保存。
+[*] 沒有。請停服後用主機既有的備份工具，把世界存檔和經濟資料夾一起備份，還原時也一起還原。
 [/list]
 [h3]服主：可以從開過的存檔移除本 MOD 嗎？[/h3]
 [list]

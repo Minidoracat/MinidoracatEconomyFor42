@@ -17,14 +17,20 @@ local EC = MinidoracatEconomy
 if EC.AtmProtection then return end
 local P = {}
 
--- Is this vanilla console's square a registered terminal? The server asks its own registry
--- (ECTerminal); a client asks the list the server pushed to it (ECClient).
+-- Is this vanilla console's square a registered terminal? The server reads the saved registry
+-- itself (ECTerminal's table), which is there even while Economy is off; a client asks the list
+-- the server pushed to it (ECClient).
 local function registered(object)
     local sq = object:getSquare()
     if not sq then return false end
     local x, y, z = sq:getX(), sq:getY(), sq:getZ()
-    local S = EC.Server
-    if S and S.AUTHORITY then return S.Terminal ~= nil and S.Terminal.at(x, y, z) ~= nil end
+    if isServer() then
+        local root = ModData.get(EC.MODDATA_KEY)
+        for _, t in pairs(root and root.terminals or {}) do
+            if t.x == x and t.y == y and t.z == z then return true end
+        end
+        return false
+    end
     local C = EC.Client
     return C ~= nil and C.terminalAt ~= nil and C.terminalAt(x, y, z) ~= nil
 end

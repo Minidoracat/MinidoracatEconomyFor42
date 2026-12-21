@@ -1,14 +1,238 @@
--- A cutover is one offline directory move. Never merge two views of the same history in Lua.
+-- Where Economy's files live. 42.23 reads a missing file from the 42.22 tree but writes only to the
+-- new one, so a history left behind would be cut in two at its first append. The first start on 42.23
+-- therefore copies the old tree over (F.migrate); two trees that both hold a history are never merged.
 require "MinidoracatEconomy/ECCore"
 local EC = MinidoracatEconomy
 local F = {}
 EC.Storage = F
 
-function F.ready()
+-- The 42.22 tree stays where it is and is never written or deleted. Economy only starts on a complete
+-- copy: DONE is written last, and the engine then finds the new copy of each name first.
+local OLD, NEW = "/Lua/", "/mod_storage/minidoracateconomyfor42/"
+local NAME = "MinidoracatEconomy"
+local EPOCHS = NAME .. "/epochs.json"
+local PLAN = NAME .. "/migration-plan.json"     -- every path about to be copied; gone once DONE stands
+local DONE = NAME .. "/migration.json"          -- {"v":1,"state":"done","at":ms,"files":n,"bytes":n}
+local LATE = NAME .. "/migration-late.json"     -- the one file F.adopt is copying right now
+local mark                              -- none / copying / done / bad, read once per process
+local moved = false                     -- it said "done" and nothing spoke against it
+local stuck = false                     -- LATE could not be cleared: see F.adopt
+
+local function at(root, path)
     local base = getMyDocumentFolder()
-    if type(base) ~= "string" or base == "" then return false end
-    return fileExists(base .. "/MinidoracatEconomy.switch") == false and fileExists(base .. "/Lua/MinidoracatEconomy") == false
+    if type(base) ~= "string" or base == "" then return nil end
+    local ok, there = pcall(fileExists, base .. root .. path)
+    if ok then return there end
 end
+
+local function drop(path)
+    return at(NEW, path) == false or getModStorage():delete(path) and at(NEW, path) == false
+end
+
+-- A late copy that was cut short is taken back; its rows are still whole in the old tree.
+local function undoLate()
+    local there = at(NEW, LATE)
+    if there ~= true then return there == false end
+    local rows = F.read(LATE, 2)
+    -- without its "end" the note itself was cut short, before the copy began
+    if not rows or rows[2] == "end" and (at(OLD, rows[1]) ~= true or not drop(rows[1])) then return false end
+    return drop(LATE)
+end
+
+local function marker()
+    if at(NEW, DONE) == true then
+        local rows = F.read(DONE, 1)
+        local row = rows and rows[1] and EC.jsonDecode(rows[1])
+        -- The plan must go before Economy runs: beside a lost DONE it would have the copy made again.
+        if type(row) == "table" and row.v == 1 and row.state == "done" and drop(PLAN) and undoLate() then return "done" end
+    end
+    local plan, done = at(NEW, PLAN), at(NEW, DONE)
+    if plan == true then return "copying" end   -- Economy never ran here, whatever DONE looks like
+    return plan == false and done == false and "none" or "bad"
+end
+
+local function filesIn(dir, out)
+    local list = getModStorage():list(dir)
+    for i = 0, list:size() - 1 do out[#out + 1] = dir .. "/" .. list:get(i) end
+    return out
+end
+
+-- An old companion keeps writing orders to the 42.22 tree and never reads the new one.
+local function companion()
+    for _, trace in ipairs({ "/durable.json", "/identity/whitelist.json", "/companion-state" }) do
+        if at(OLD, NAME .. trace) ~= false then return true end
+    end
+    for _, path in ipairs(filesIn(NAME .. "/inbox", {})) do
+        if at(OLD, path) ~= false then return true end
+    end
+    return false
+end
+
+-- "ready", "old" (only the 42.22 tree holds data: F.migrate may run) or why Economy stays off
+-- (the reasons are the keys of OFF_HELP in ECServer and of the client's IGUI_..._Off_* texts).
+function F.state()
+    local base = getMyDocumentFolder()
+    if stuck or type(base) ~= "string" or base == "" then return "unknown" end
+    if fileExists(base .. "/MinidoracatEconomy.switch") ~= false then return "switch" end
+    local old = at(OLD, NAME)
+    if old == nil then return "unknown" end
+    if moved then
+        local there = at(NEW, DONE)
+        if there == false then EC.log("migration.json is gone from the new folder") end
+        return there and "ready" or there == nil and "unknown" or "files"
+    end
+    mark = mark or marker()
+    if mark == "bad" then
+        EC.log("migration.json is damaged or cannot be cleaned up after")
+        return "files"
+    end
+    -- An unfinished copy is only ever finished from its source.
+    if old == false and mark == "copying" then return "unfinished" end
+    if old == true and companion() then return "companion" end
+    if mark == "done" then moved = true; return "ready" end
+    if old == false then return "ready" end
+    if mark == "none" and at(NEW, EPOCHS) ~= false then return "both" end
+    return "old"
+end
+
+function F.ready()
+    return F.state() == "ready"
+end
+
+-- One native byte copy. The input is opened while only the old file has this name.
+local function copy(path)
+    if at(NEW, path) ~= false then return nil, "already in the new root" end
+    local input, output
+    local ok, size = pcall(function()
+        input = getFileInput(path)
+        local n = input:available()
+        output = getFileOutput(path)
+        if input:transferTo(output) ~= n then error("short copy") end
+        return n
+    end)
+    if input then pcall(function() input:close() end) end
+    if output and not pcall(function() output:close() end) then ok = false end
+    if not ok then
+        pcall(function() getModStorage():delete(path) end)     -- a stump would hide the old file
+        return nil, size
+    end
+    local check
+    local read, got = pcall(function() check = getFileInput(path); return check:available() end)
+    if check then pcall(function() check:close() end) end
+    if read and got == size and at(NEW, path) == true then return size end
+end
+
+-- Every path once, or nil and why the tree cannot be carried over by name. list() names files only,
+-- so account folders are looked up by every name the world and the identity journal still hold.
+local function known(root)
+    local all, names = {}, {}
+    for _, dir in ipairs({ "", "/audit", "/identity", "/icons", "/recovery/ledger" }) do
+        filesIn(NAME .. dir, all)
+    end
+    for _, key in ipairs({ "firstSeen", "wallets", "claims", "receipts", "frozen" }) do
+        for name in pairs(type(root[key]) == "table" and root[key] or {}) do names[name] = true end
+    end
+    local merged = type(root.identity) == "table" and root.identity.merged
+    for alias, rec in pairs(type(merged) == "table" and merged or {}) do
+        names[alias] = true
+        if type(rec) == "table" and rec.into then names[rec.into] = true end
+    end
+    local rows = F.read(NAME .. "/identity/bindings.json", 1000000)
+    if not rows then return nil, "identity/bindings.json is unreadable" end
+    for _, line in ipairs(rows) do
+        local row = EC.jsonDecode(line)
+        if type(row) == "table" and type(row.name) == "string" then names[row.name] = true end
+    end
+    for name in pairs(names) do
+        local safe = EC.safeName(name)
+        for _, dir in ipairs({ "/receipts/", "/market/", "/recovery/" }) do
+            local was = string.match(safe, "^acct%.(.+)$")      -- 42.22 used the bare reserved name; 42.23 cannot open it
+            if was and at(OLD, NAME .. dir .. was) ~= false then return nil, NAME .. dir .. was .. " is a name this game version cannot open; see the README" end
+            filesIn(NAME .. dir .. safe, all)
+        end
+    end
+    local out, seen = {}, {}
+    for _, path in ipairs(all) do
+        -- Economy writes nothing else, and one name the storage refuses (.bat, .lnk) would stop the copy
+        local ours = string.match(path, "%.json$") or string.match(path, "%.txt$") or string.match(path, "%.png$")
+        if not ours then EC.log("migration leaves " .. path .. " in the old folder")
+        elseif not seen[path] and path ~= DONE and path ~= PLAN then seen[path] = true; out[#out + 1] = path end
+    end
+    return out
+end
+
+local function put(path, lines)
+    local ok = pcall(function()
+        local w = getFileWriter(path, true, false)
+        for _, line in ipairs(lines) do w:writeln(line) end
+        w:close()
+    end)
+    local rows = ok and F.read(path, #lines)
+    if not rows or #rows ~= #lines then return false end
+    for i, line in ipairs(lines) do if rows[i] ~= line then return false end end
+    return true
+end
+
+-- Runs before anything of Economy reads or writes; true once DONE stands. `current()`: do the old
+-- files belong to this world? Asked before the first write.
+function F.migrate(root, current)
+    if F.state() ~= "old" then return false end
+    local t0 = EC.now()
+    local function stop(text) EC.log("migration stopped: " .. text); return false end
+    -- What an interrupted start left behind goes first: a half name list would find too few files.
+    local before = mark == "copying" and F.read(PLAN, 1000000) or {}
+    if mark == "copying" and #before == 0 and at(NEW, PLAN) ~= true then return stop("the plan is unreadable") end
+    if before[#before] == "end" then
+        for i = 1, #before - 1 do
+            if at(OLD, before[i]) ~= true or not drop(before[i]) then return stop("cannot start over: " .. before[i]) end
+        end
+    end
+    local paths, why = known(root)
+    if not paths then return stop(tostring(why)) end
+    for _, path in ipairs(paths) do
+        if at(NEW, path) ~= false then return stop(path .. " is already in the new folder; move the new folder to a backup first") end
+    end
+    if not current() then return false end
+    paths[#paths + 1] = "end"
+    if not put(PLAN, paths) then return stop("the plan cannot be written") end
+    paths[#paths] = nil
+    local resumed
+    resumed, mark = mark == "copying", "copying"
+    local count, bytes, t1 = 0, 0, EC.now()
+    for _, path in ipairs(paths) do
+        if at(NEW, path) == false then      -- where case is ignored two names can be one folder: copied already
+            local size, err = copy(path)
+            if not size then return stop(path .. ": " .. tostring(err)) end
+            count, bytes = count + 1, bytes + size
+            if count % 500 == 0 then EC.log("migration " .. count .. "/" .. #paths) end
+        end
+    end
+    if not put(DONE, { EC.jsonEncode({ v = 1, state = "done", at = EC.now(), files = count, bytes = bytes }) }) then return stop("cannot write " .. DONE) end
+    mark = nil          -- read back as the next start would
+    EC.log("migration done files=" .. count .. " bytes=" .. bytes .. " ms=" .. (EC.now() - t0) .. " copy=" .. (EC.now() - t1)
+        .. " resumed=" .. tostring(resumed))
+    return F.state() == "ready"
+end
+
+-- Before an append: a file no list knew brings its old rows over first, or they would be hidden.
+-- LATE names it while the copy runs, so a start after a crash takes the stump back (undoLate).
+function F.adopt(path)
+    if not moved then return true end
+    local new = at(NEW, path)
+    if new ~= false then return new == true end
+    local old = at(OLD, path)
+    if old ~= true then return old == false end
+    EC.log("late copy of " .. path)
+    if not put(LATE, { path, "end" }) then return false end
+    local size = copy(path)
+    -- A stump hides old rows, and a note left standing would take back rows appended since: stop
+    -- here and leave both to the next start.
+    if size == nil and at(NEW, path) ~= false or not drop(LATE) then stuck = true end
+    return size ~= nil and not stuck
+end
+
+-- The 42.22 tree must never hand out work again: true only for a file of the new root.
+function F.here(path) return at(NEW, path) == true end
 
 -- A Java read failure returns no values even inside a successful pcall. EOF returns one nil.
 function F.line(...)
@@ -16,13 +240,18 @@ function F.line(...)
     return (...)
 end
 
+-- After the move a file missing from the new root is missing: the engine would answer with the 42.22 one.
+local function gone(path) return moved and at(NEW, path) == false end
+
 function F.exists(path)
+    if gone(path) then return false end
     local ok, exists = pcall(cacheFileExists, path)
     if ok then return exists end
 end
 
 -- nil means unknown; only a confirmed missing file counts as an empty history.
 function F.read(path, limit)
+    if gone(path) then return {} end
     local ok, reader = pcall(getFileReader, path, false)
     if not ok then return nil end
     if not reader then

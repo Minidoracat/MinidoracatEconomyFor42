@@ -9,7 +9,7 @@
 
 > **現況指引（Build 42.23+ 與現行實作，2026-12 補充）**：
 > 本文件主體保留 2026-08-31～09-08 規劃分析與早期階段（Build 42.20.4 基線）紀錄，歷史章節不覆寫。現行實作與維運請以 [`../README.md`](../README.md)、[`deposit-orders-api.md`](deposit-orders-api.md) 與 [`entitlements-api.md`](entitlements-api.md) 為準：
-> - **儲存根目錄**：Build 42.22.2 及以前為 `{cachedir}/Lua/MinidoracatEconomy/`；Build 42.23+ 為 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/`（管理台「系統」頁顯示實際生效根目錄，客戶端圖示快取同步改至 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/cache/`）。雙端不自動搬檔或刪檔，啟動會確認反向根與 `{cachedir}/MinidoracatEconomy.switch` 皆不存在。
+> - **儲存根目錄**：Build 42.22.2 及以前為 `{cachedir}/Lua/MinidoracatEconomy/`；Build 42.23+ 為 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/`（管理台「系統」頁顯示實際生效根目錄，客戶端圖示快取同步改至 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/cache/`）。MOD 第一次在 42.23 開服時把舊根複製到新根（不刪舊根）；companion 仍要求舊根與 `{cachedir}/MinidoracatEconomy.switch` 皆不存在。
 > - **出站事件檔**：現行事件直接寫在經濟資料根目錄下的 `events-YYYYMMDD.json`（NDJSON），沒有獨立的 `outbox/` 目錄；早期章節中的「outbox」均指 `events-YYYYMMDD.json`。
 > - **檔案保護與零長合法**：非空 `.pending.json` 表示須核對，可能是原始行，也可能是追加位元組邊界與新行。`entitlements-journal.json` 與 `wanted-memos.json` 結清後可以是空檔。失敗存入訂單也要等存檔確認。切換前跑 `--check-storage-names`，RC4 保留名帳號目錄加 `acct.`，訂單不得改號重送。詳見 [README](../README.md)。
 > - **離線切換、確認清單與回滾**：見 [`../README.md`](../README.md)「資料目錄、檔案保全與 42.23 儲存路徑切換」。

@@ -352,7 +352,7 @@ local function pumpEntry(id, e, now)
         end
         return
     end
-    if e.attempts >= IC.MAX_ATTEMPTS or now < e.nextAt then return end
+    if C.offReason or e.attempts >= IC.MAX_ATTEMPTS or now < e.nextAt then return end
     if state.downloads >= IC.MAX_DOWNLOADS_PER_SESSION then return end
     request(id, e, now)
 end

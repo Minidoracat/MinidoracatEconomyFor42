@@ -8,7 +8,7 @@
 
 > **現況指引（Build 42.23+ 與現行實作，2026-12 補充）**：
 > 以下正文保留 2026-09-02 針對 Build 42.20.4（反編譯快照 `42.20.4-20260826`）的歷史引擎查證與初期架構紀錄，行號與早期術語不覆寫。現行行為請以本段與 [`../README.md`](../README.md) 為準：
-> - **新舊版本儲存根目錄**：Build 42.22.2 及以前為 `{cachedir}/Lua/MinidoracatEconomy/`；Build 42.23+（RC4 起）引擎依小寫 Mod ID 分流，MOD 改寫至 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/`（管理台「系統」頁顯示實際生效根目錄）。雙端不自動搬檔或刪檔，啟動前確認反向根與切換記號 `{cachedir}/MinidoracatEconomy.switch` 皆不存在；完整離線切換、確認清單與回滾見 [`../README.md`](../README.md)「資料目錄、檔案保全與 42.23 儲存路徑切換」。
+> - **新舊版本儲存根目錄**：Build 42.22.2 及以前為 `{cachedir}/Lua/MinidoracatEconomy/`；Build 42.23+（RC4 起）引擎依小寫 Mod ID 分流，MOD 改寫至 `{cachedir}/mod_storage/minidoracateconomyfor42/MinidoracatEconomy/`（管理台「系統」頁顯示實際生效根目錄）。MOD 第一次在 42.23 開服時把舊根複製到新根（不刪舊根），用過 companion、兩根都有紀錄或舊資料不屬於這個世界時停用並說明原因；companion 仍要求舊根與切換記號 `{cachedir}/MinidoracatEconomy.switch` 皆不存在。自動搬移、停用原因、手動搬移與回滾見 [`../README.md`](../README.md)「資料目錄、檔案保全與 42.23 儲存路徑切換」。
 > - **companion 設定與 state 分離**：Build 42.23+ 須明確指定 `ECONOMY_DIR` 為新根絕對路徑、`COMPANION_STATE_DIR` 為經濟資料根目錄之外的獨立私有目錄（保留既有 checkpoint、`orders.json`、hash 與身分匯出世代），日報切換時另開 `REPORT_OUTPUT_DIR` 並保留舊報表處理 pending。
 > - **目前出站檔為 `events-YYYYMMDD.json`（非舊 `outbox/` 設計）**：實際實作中所有出站事件檔直接位於經濟資料根目錄下（`events-YYYYMMDD.json`，內容為 NDJSON），沒有獨立的 `outbox/` 目錄；正文與架構圖中的「outbox」一詞僅沿用初期草案稱呼，實指 `events-YYYYMMDD.json`。
 > - **檔案保護與訂單安全**：`epochs.json`、`identity/bindings.json`、`catalog.json`、`buyback-seed.txt`、`whitelist.json`、`wanted-memos.json` 與 `entitlements-journal.json` 寫入中斷，遇非空 `.pending.json` 先核對原始行或追加位元組邊界，不能當成完整備份直接覆蓋。權益和留言結清後可為空檔。失敗存入訂單也要等存檔確認。切換前跑 `--check-storage-names`；RC4 保留名帳號目錄加 `acct.`，訂單不得改號重送。操作見 [README](../README.md)，外部對接見 [存入訂單 API](deposit-orders-api.md)。
