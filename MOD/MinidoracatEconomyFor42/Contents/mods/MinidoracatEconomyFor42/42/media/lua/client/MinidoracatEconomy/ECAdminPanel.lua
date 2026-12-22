@@ -5571,7 +5571,7 @@ function Admin:submitDialog(dlg)
         if not send("admin.sources", payload) then
             return self:dialogError(dlg, tr("Admin_Throttled"))
         end
-        self.pendingSource = { requestId = payload.requestId, modId = dlg.modId }
+        self.pendingSource = { requestId = payload.requestId, modId = dlg.modId, dialog = dlg }
     elseif dlg.mode == "delist" then
         if dlg.listingId == nil then
             return self:dialogError(dlg, errorText("invalid_args"))
@@ -6164,13 +6164,13 @@ function Admin:onReply(kind, args)
         local req = self.pendingSource
         if req and req.requestId == args.requestId then
             self.pendingSource = nil
+            local dlg = self.dialog == req.dialog and req.dialog or nil     -- not one opened since
             if args.ok then
                 self.srcSelected = req.modId
                 self.message = { text = tr("Admin_Src_Saved") }
-                self:closeDialog()
+                if dlg then self:closeDialog() end
             else
-                local dlg = self.dialog
-                if args.error == "source_changed" and dlg and dlg.mode == "sourceCaps" and dlg.modId == req.modId then
+                if args.error == "source_changed" and dlg and dlg.mode == "sourceCaps" then
                     for _, src in ipairs(self.sources or EMPTY_ROW) do
                         if src.modId == dlg.modId then fillSourceCaps(dlg, src) end
                     end

@@ -195,11 +195,11 @@ end
 
 G.CAPS_FILE = X.ROOT .. "/source-caps.json"
 G.CAPS_ACTOR = "source-caps.json"    -- who the audit names when a cap came from the file
--- Rows one file may name. It is written back one per line with the known sources it leaves out.
-G.CAPS_ROWS_MAX = 1000
+G.CAPS_ROWS_MAX = 1000              -- rows in one file, read or written (one per line)
 local CAPS_LINES_MAX = 2000
 -- rows: modId -> cap of the last file taken in; seen: the last text taken in or refused; error
 local caps = { rows = {} }
+local unsure                        -- { text, actor, reason }: a panel save nobody could confirm
 
 -- text, lines; nil, {} when there is no file; nil when it cannot be read or a write is unconfirmed.
 local function readCaps()
@@ -261,7 +261,7 @@ end
 
 -- Writes every known source's cap plus the rows still waiting; modId gets `cap`. Refused while the
 -- file holds something the server has not taken in: that text would be lost.
-local function saveCaps(modId, cap)
+local function saveCaps(modId, cap, actor, reason)
     local text, lines = readCaps()
     if not lines or text and (caps.error or text ~= caps.seen) then return false, "source_caps_stale" end
     local rows, ids = {}, {}
@@ -269,6 +269,10 @@ local function saveCaps(modId, cap)
     for id, cfg in pairs(md.config.sources) do rows[id] = cfg.dailyMintCap or 0 end
     if modId then rows[modId] = cap end
     for id in pairs(rows) do ids[#ids + 1] = id end
+    if #ids > G.CAPS_ROWS_MAX then      -- the next start would refuse it
+        EC.log("source-caps.json not written: more than " .. G.CAPS_ROWS_MAX .. " sources with the ones it leaves out")
+        return false, "file_write_failed"
+    end
     EC.sortSafe(ids, function(a, b) return a < b end)
     local out = { "{", '  "dailyMintCap": {' }
     for i, id in ipairs(ids) do
@@ -277,10 +281,15 @@ local function saveCaps(modId, cap)
     out[#out + 1] = "  }"
     out[#out + 1] = "}"
     text = table.concat(out, "\n")
-    -- a commit can fail with the new text in place, its last look alone gone wrong: look once more,
-    -- or a cap refused here would come into force as if the host had written it
-    if not EC.Storage.commit(G.CAPS_FILE, out, CAPS_LINES_MAX, false, lines) and readCaps() ~= text then
-        return false, "file_write_failed"
+    -- a commit can fail with the new text in place, its last look alone gone wrong: look once more.
+    -- Still unreadable: takeCaps names this administrator, not the file, if the text turns up later.
+    if not EC.Storage.commit(G.CAPS_FILE, out, CAPS_LINES_MAX, false, lines) then
+        local now, seen = readCaps()
+        if not seen then
+            unsure = { text = text, actor = actor, reason = reason }
+            return false, "source_caps_unsure"
+        end
+        if now ~= text then return false, "file_write_failed" end
     end
     caps = { rows = rows, seen = text }
     return true
@@ -292,7 +301,8 @@ local function changeSource(modId, values, actor, reason, fromFile)
     if not md or not validModId(modId) or type(values) ~= "table" then return false, "invalid_args" end
     local cfg = configRow(modId, false)
     if not cfg then return false, "unknown_source" end
-    if values.mintWas ~= nil and (values.mintWas ~= (cfg.dailyMintCap or 0) or values.burnWas ~= (cfg.dailyBurnCap or false)) then
+    if values.mintWas ~= nil and values.mintWas ~= (cfg.dailyMintCap or 0)
+        or values.burnWas ~= nil and values.burnWas ~= (cfg.dailyBurnCap or false) then
         return false, "source_changed"
     end
     local changes = {}
@@ -319,7 +329,7 @@ local function changeSource(modId, values, actor, reason, fromFile)
         changes[#changes + 1] = { "allowTransfer", cfg.allowTransfer == true, values.allowTransfer }
     end
     if not fromFile and values.dailyMintCap ~= nil and values.dailyMintCap ~= (cfg.dailyMintCap or 0) then
-        local ok, err = saveCaps(modId, values.dailyMintCap)
+        local ok, err = saveCaps(modId, values.dailyMintCap, actor, reason)
         if not ok then return false, err end
     end
     for _, c in ipairs(changes) do
@@ -337,9 +347,11 @@ local function takeCaps(text)
     local rows, failure = parseCaps(text)
     if not rows then return refuseCaps(text, failure) end
     caps = { rows = rows, seen = text }
+    local by = unsure and unsure.text == text and unsure or { actor = G.CAPS_ACTOR }
+    unsure = nil
     local waiting = {}
     for modId, cap in pairs(rows) do
-        if not changeSource(modId, { dailyMintCap = cap }, G.CAPS_ACTOR, nil, true) then waiting[#waiting + 1] = modId end
+        if not changeSource(modId, { dailyMintCap = cap }, by.actor, by.reason, true) then waiting[#waiting + 1] = modId end
     end
     EC.log("source-caps.json taken in" .. (#waiting > 0
         and "; not registered yet: " .. string.sub(table.concat(waiting, ", "), 1, 300) or ""))
@@ -350,7 +362,7 @@ local function loadCaps()
     local text, lines = readCaps()
     if text then
         takeCaps(text)
-    elseif not lines or not saveCaps(nil, nil) then
+    elseif not lines or not saveCaps(nil, nil, G.CAPS_ACTOR, nil) then
         refuseCaps(nil, { code = "unavailable" })
     end
 end
@@ -717,7 +729,8 @@ function G.sources()
 end
 
 -- values = { dailyMintCap?, dailyBurnCap? (false = unlimited), enabled?, allowTransfer? }; each change is
--- audited. A new dailyMintCap is written to source-caps.json first (source_caps_stale / file_write_failed).
+-- audited. A new dailyMintCap is written to source-caps.json first (source_caps_stale / file_write_failed;
+-- source_caps_unsure: it may be in the file and then comes into force with the next look, alone).
 -- mintWas, burnWas (false = unlimited): the caps the caller was looking at; source_changed when they
 -- are no longer the ones in force.
 function G.setSource(modId, values, actor, reason)

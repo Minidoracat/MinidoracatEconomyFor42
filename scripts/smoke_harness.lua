@@ -1316,7 +1316,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 19   -- +19: the monthly spending bo
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: an older options snapshot never replaces a newer one (RC-14)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a deposit order sent again after it was settled (scenario 34)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: a paid id noticed at the tombstone cap, one under another source, held past the ledger's memory and a restart; the first answer kept after one (scenario 34)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 28   -- +28: the integration sources' daily mint caps in source-caps.json (SC, SCC): first file, hand edits, refusals, panel writes, waiting rows, restarts (scripts/test_source_caps.lua) and the admin panel's side
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 30   -- +30: the integration sources' daily mint caps in source-caps.json (SC, SCC): first file, hand edits, refusals, panel writes, waiting rows, restarts (scripts/test_source_caps.lua) and the admin panel's side
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -23621,17 +23621,31 @@ do
     end
     check(table.concat(say5, " ") == "5000/30<5000/20 10/20<5000/20 5000/false<5000/20 0/0<0/false 0/false<0/false",
         "SCC-1: the caps dialog sends both caps with the ones it opened on; clearing the take cap sends no limit (" .. table.concat(say5, " ") .. ")")
-    local req, opened, desk1 = submit(limited, "0", "")
-    desk1.dialog, desk1.rebuildSources, desk1.layoutDialog = opened, function() end, function() end
-    local savedPlayer, savedRead = getPlayer, EC.Client.AdminPanel.canRead
-    getPlayer, EC.Client.AdminPanel.canRead = function() return nil end, function() return true end
-    local okC1, errC1 = pcall(Admin.onReply, desk1, "sources", { ok = false, error = "source_changed", requestId = req.requestId,
-        sources = { { modId = "Other", dailyMintCap = 1 }, { modId = "M", dailyMintCap = 50000 } } })
-    getPlayer, EC.Client.AdminPanel.canRead = savedPlayer, savedRead
-    if not okC1 then io.write("  SCC-1b ", tostring(errC1), "\n") end
-    check(okC1 and req.requestId ~= nil and opened.boxes.mintCap.t == "50000" and opened.boxes.burnCap.t == "" and opened.mintWas == 50000 and opened.burnWas == false
-        and (opened.message or {}).text == say("Admin_Error_source_changed") and say("Admin_Error_source_changed") ~= nil,
+    -- `now`: the dialog on screen when the answer to the one submitted arrives
+    local function answered(ok, now)
+        local req, asked, desk = submit(limited, "0", "99")
+        local closed = false
+        desk.dialog, desk.rebuildSources, desk.layoutDialog = now or asked, function() end, function() end
+        desk.closeDialog = function() closed = true end
+        local savedPlayer, savedRead = getPlayer, EC.Client.AdminPanel.canRead
+        getPlayer, EC.Client.AdminPanel.canRead = function() return nil end, function() return true end
+        local done, err = pcall(Admin.onReply, desk, "sources", { ok = ok, error = not ok and "source_changed" or nil, requestId = req.requestId,
+            sources = { { modId = "Other", dailyMintCap = 1 }, { modId = "M", dailyMintCap = 50000 } } })
+        getPlayer, EC.Client.AdminPanel.canRead = savedPlayer, savedRead
+        if not done then io.write("  SCC-1b ", tostring(err), "\n") end
+        return done and req.requestId ~= nil, asked, closed, desk
+    end
+    local moved = say("Admin_Error_source_changed")
+    local okC1, asked, shut = answered(false)
+    check(okC1 and moved ~= nil and not shut and asked.boxes.mintCap.t == "50000" and asked.boxes.burnCap.t == ""
+        and asked.mintWas == 50000 and asked.burnWas == false and (asked.message or {}).text == moved,
         "SCC-1b: when the caps changed under the open dialog it stays open, says so and shows the ones in force")
+    local _, draft = submit(limited, "7", "8")
+    local okLate, _, shutLate, deskLate = answered(false, draft)
+    local okDone, _, shutDone = answered(true, draft)
+    check(okLate and okDone and not shutLate and not shutDone and draft.boxes.mintCap.t == "7" and draft.boxes.burnCap.t == "8"
+        and draft.mintWas == 5000 and draft.message == nil and (deskLate.message or {}).text == moved,
+        "SCC-1d: a late answer to a dialog closed since does not touch or close the one open now")
     local mute = {}
     for _, d in ipairs({ { code = "json", line = 4 }, { code = "not_object", field = "dailyMintCap" }, { code = "bad_id", field = "a b", max = 64 },
         { code = "duplicate_key", field = "MinidoracatQuestFor42" }, { code = "too_many", field = "dailyMintCap", max = 1000 }, { code = "unavailable" } }) do

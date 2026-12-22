@@ -138,10 +138,10 @@ local BAD = {
     { "an exponent", 'range', '{"dailyMintCap":{"ScQuest":7,"ScCleaner":1e3}}' },
     { "a leading zero", 'range', '{"dailyMintCap":{"ScQuest":7,"ScCleaner":0100}}' },
     { "null", 'range', '{"dailyMintCap":{"ScQuest":7,"ScCleaner":null}}' },
-    { "a mod id with a space", 'bad_id', '{"dailyMintCap":{"ScQuest":7,"Sc Cleaner":5}}' },
+    { "a mod id with a space", 'bad_id', '{"dailyMintCap":{"ScQuest":7,"Sc Cleaner":5}}', "Sc Cleaner" },
     { "a mod id over 64 characters", 'bad_id', '{"dailyMintCap":{"ScQuest":7,"' .. string.rep("x", 65) .. '":5}}' },
     { "an empty mod id", 'bad_id', '{"dailyMintCap":{"ScQuest":7,"":5}}' },
-    { "the same mod twice", 'duplicate_key', '{"dailyMintCap":{"ScQuest":7,"ScQuest":8}}' },
+    { "the same mod twice", 'duplicate_key', '{"dailyMintCap":{"ScQuest":7,"ScQuest":8}}', "ScQuest" },
     { "a missing comma", 'json', '{"dailyMintCap":{"ScQuest":7 "ScCleaner":5}}' },
     { "a comma after the last cap", 'json', '{"dailyMintCap":{"ScQuest":7,}}' },
     { "a missing bracket", 'json', '{"dailyMintCap":{"ScQuest":7}' },
@@ -162,6 +162,7 @@ for _, b in ipairs(BAD) do
     local e, st = audits()[1], G.capsStatus()
     if cap(QUEST) ~= 5000 or cap(CLEANER) ~= 10 or #audits() ~= was + 1 or e.field ~= "reload" or e.ok ~= false
         or e.errorCode ~= "source_caps_invalid" or e.errorDetail.code ~= b[2] or st.errorDetail.code ~= b[2]
+        or b[4] and st.errorDetail.field ~= b[4]
         or text() ~= b[3] then
         wrong[#wrong + 1] = b[1] .. " (" .. tostring(st.errorDetail and st.errorDetail.code) .. ")"
     end
@@ -173,10 +174,19 @@ for i = 1, G.CAPS_ROWS_MAX do crowd[i] = '"ScCrowd' .. i .. '":1' end
 caps(table.concat(crowd, ",") .. ',"ScQuest":7'); settle()
 local tooMany = cap(QUEST) == 5000 and G.capsStatus().errorDetail.code == "too_many"
 caps(table.concat(crowd, ",")); settle()
+local packed = text()
+local over = set({ modId = CLEANER, dailyMintCap = 11, dailyBurnCap = 44 })     -- with the known sources it leaves out
+tooMany = tooMany and G.capsStatus().errorCode == nil and over.error == "file_write_failed" and text() == packed
+    and cap(CLEANER) == 10 and sources()[CLEANER].dailyBurnCap ~= 44
+local room = G.CAPS_ROWS_MAX
+for _ in pairs(sources()) do room = room - 1 end
+caps(table.concat(crowd, ",", 1, room)); settle()
 local full = set({ modId = CLEANER, dailyMintCap = 11 })
-check(tooMany and G.capsStatus().errorCode == nil and full.ok == true and cap(CLEANER) == 11
-    and select(2, string.gsub(text(), '"ScCrowd%d+": 1[,\n]', "")) == G.CAPS_ROWS_MAX,
-    "SC-5b: the most rows a file may name can still be written back with a cap changed in the panel; one more is refused with that reason")
+fire("OnServerStarted"); settle()
+local again = set({ modId = CLEANER, dailyMintCap = 12 })
+check(tooMany and full.ok == true and again.ok == true and cap(CLEANER) == 12 and G.capsStatus().errorCode == nil
+    and select(2, string.gsub(text(), '"ScCrowd%d+": 1[,\n]', "")) == room,
+    "SC-5b: a file holds the same number of rows read or written, so what the panel saved is taken in by the next start; past it nothing is written or changed")
 caps('"ScQuest":5000,"ScCleaner":10'); settle()
 
 put("{", '  "dailyMintCap": {', '    "ScQuest": 7,', '    "ScCleaner" 5', "  }", "}"); settle()
@@ -294,8 +304,15 @@ settle()
 local still = cap(CLEANER) == 400 and sources()[CLEANER].dailyBurnCap == 99 and G.capsStatus().errorDetail.code == "unavailable"
 getFileReader = realReader
 settle()
-check(whole and unsure.error == "file_write_failed" and still and cap(CLEANER) == 401 and G.capsStatus().errorCode == nil,
-    "SC-14b: a save whose last look fails once is a save, under the administrator's name; while nothing can be confirmed no cap moves and the overview says so")
+local row = audits()[1]
+check(whole and unsure.error == "source_caps_unsure" and still and cap(CLEANER) == 401 and sources()[CLEANER].dailyBurnCap == 99
+    and row.after == 401 and row.admin == "sc-boss" and row.reason == "sc test" and G.capsStatus().errorCode == nil,
+    "SC-14b: a save whose last look fails once is a save; one nobody can confirm says so and moves nothing, and if it turns up later the cap comes into force under the administrator who set it")
+blindGuard(402, 1000)
+set({ modId = CLEANER, dailyMintCap = 402 })
+getFileReader = realReader
+caps('"ScQuest":5000,"ScCleaner":403'); settle()
+check(cap(CLEANER) == 403 and audits()[1].admin == G.CAPS_ACTOR, "SC-14d: another text found in its place is the owner's")
 caps('"ScQuest":5000,"ScCleaner":900'); settle()
 
 -- the dialog was opened on caps that have changed since
