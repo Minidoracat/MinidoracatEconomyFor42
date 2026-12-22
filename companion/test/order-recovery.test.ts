@@ -733,7 +733,7 @@ test("terminal index protection: newer-epoch conflicting event without tombstone
   }
 });
 
-test("a settled order file that comes back after a restart is answered with the payment's own epoch and seq, and settles again", () => {
+for (const known of [true, false]) test(`a settled order file that comes back after a restart is answered with the payment's own epoch and seq, and settles again (${known ? "outcome still indexed" : "outcome not indexed"})`, () => {
   const dir = tmpdir("eco-term-again-");
   try {
     const stateDir = path.join(dir, "state");
@@ -745,7 +745,7 @@ test("a settled order file that comes back after a restart is answered with the 
     fs.mkdirSync(inbox, { recursive: true });
     const hash = payloadHash(goodOrder);
     fs.writeFileSync(path.join(stateDir, "orders.json"),
-      JSON.stringify({ "ord-1": { hash, at: 1, outcome: "deposited", settledAt: 10, epoch: E1, seq: 6, txId: paid.txId } }));
+      JSON.stringify({ "ord-1": { hash, at: 1, ...(known && { outcome: "deposited", settledAt: 10, epoch: E1, seq: 6, txId: paid.txId }) } }));
     fs.writeFileSync(path.join(inbox, "ord-1.json"), JSON.stringify({ ...goodOrder, payloadHash: hash, createdAt: 1 }));
     // ECExchange writes the second answer in epoch E2, long after seq 6.
     writeEvents(dir, "events-20261213.json", [
@@ -757,6 +757,8 @@ test("a settled order file that comes back after a restart is answered with the 
     const orders = new Orders({ inboxDir: inbox, stateDir, store, accounts: accountsStub, log });
     orders.loadIndex();
     store.poll();
+    const told = store.orderOutcome("ord-1");
+    assert.deepEqual([told?.epoch, told?.seq, told?.txId], [E1, 6, paid.txId]);
     assert.equal(orders.status("ord-1").held, undefined);
     const poller = new ModDataPoller({
       modDataBin, modDataTag: "MinidoracatEconomy", economyDir: dir, expectedRealmId: () => store.authoritativeRealmId, log,

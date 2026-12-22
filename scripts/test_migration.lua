@@ -139,6 +139,23 @@ do      -- what a player's file still owes while its old rows cannot be brought 
     broken = nil; H.setNow(H.now() + 5000); X.flush()
     check(files[late] and table.concat(files[late].lines, ",") == "o1,o2,new" and X.fenceStatus(X.readFence({ late })) == true,
         "M: the row that was waiting is written once the disk is back")
+    local other = R .. "receipts/other/202611.json"
+    tree("receipts/late/202611.json", "receipts/other/202611.json"); world("2000", "bob"); boot(); broken = late
+    X.enqueue(late, "new"); X.enqueue(other, "new"); X.flush()
+    check(not files[late] and files[other] and table.concat(files[other].lines, ",") == "o1,o2,new",
+        "M: a late file that keeps failing does not hold up the next one")
+    broken = nil
+end
+do      -- the pause marker appears between two files of one flush
+    local one, two, writer = R .. "receipts/one/202611.json", R .. "receipts/two/202611.json", getFileWriter
+    tree(); world("2000", "bob"); boot(); X.flush(); H.setOnline({})
+    getFileWriter = function(p, c, a) local w = writer(p, c, a); if p == one then switched = true end; return w end
+    X.enqueue(one, "1"); X.enqueue(two, "2"); X.flush()
+    getFileWriter = writer
+    local stopped = files[one] and not files[two] and S.off == "switch"
+    switched, S.off, S.AUTHORITY = false, nil, true
+    X.flush()
+    check(stopped and files[two] and files[two].lines[1] == "2", "M: a flush cut short by the pause marker keeps the rows it had not written")
 end
 tree("catalog.json"); world(nil)
 check(not boot() and S.off == "fresh" and next(files) == nil, "M: a new world never takes over another world's history, and nothing is copied")
@@ -147,6 +164,17 @@ check(not boot() and S.off == "fresh" and next(files) == nil, "M: events alone a
 wipe(old); old[R .. "catalog.json"] = f("{}"); old[R .. "icons/cat.png"] = f("png")
 check(boot() and files[R .. "catalog.json"] and files[R .. "icons/cat.png"] and #files[S.EPOCHS_FILE].lines == 1,
     "M: settings prepared by hand, with no history, do come along to a new world")
+world(nil)
+check(boot() and #files[S.EPOCHS_FILE].lines == 2, "M: nor is that world stopped when its first run ended before a save")
+wipe(files); wipe(old); old[R .. "receipts/ghost/202611.json"] = f("o1"); world(nil)
+check(not boot() and S.off == "fresh" and next(files) == nil, "M: an account file no list names is another world's history as well")
+for _, keepOld in ipairs({ true, false }) do
+    tree(); world("2000", "bob"); boot(); world(nil)
+    if not keepOld then wipe(old) end
+    local rows = #files[S.EPOCHS_FILE].lines
+    check(not boot() and S.off == "fresh" and #files[S.EPOCHS_FILE].lines == rows,
+        "M: nor does a new world take over a history that was already carried over, old tree " .. (keepOld and "kept" or "gone"))
+end
 tree(); world("2000", "bob"); files[R .. "catalog.json"] = f("{}")
 check(not boot() and S.off == "migration" and not files[MARK] and #files[R .. "catalog.json"].lines == 1 and heard("already in the new folder"),
     "M: a file already in the new folder is neither overwritten nor passed over")
@@ -169,7 +197,7 @@ tree(); world("2000", "bob"); files[PLAN] = f(S.EPOCHS_FILE, "end"); files[S.EPO
 check(not boot() and S.off == "migration" and heard("plan.json is unreadable") and #files[S.EPOCHS_FILE].lines == 1, "M: a plan that cannot be read stops the copy, and says which file")
 tree(); world("2000", "bob")
 getModStorage = function() local s = delete(); local del = s.delete; s.delete = function(self, p) return p ~= PLAN and del(self, p) end; return s end
-check(not boot() and S.off == "migration" and files[MARK] and heard("plan.json cannot be deleted"), "M: a finished copy whose plan cannot be cleared does not start")
+check(not boot() and S.off == "migration" and files[MARK] and heard("plan.json cannot be deleted") and not heard("migration done"), "M: a finished copy whose plan cannot be cleared does not start")
 broken = R .. "receipts/bob/202611.json"
 local again = boot()
 getModStorage, broken = delete, nil
@@ -190,16 +218,36 @@ do
     getFileInput = input
     check(not up and S.off == "migration" and not files[MARK] and heard("read back 1") and not files[S.EPOCHS_FILE], "M: a copy that reads back short is removed and named")
 end
--- the pause marker appears while files are being copied
 do
-    local output = getFileOutput
+    local output, there = getFileOutput, fileExists
     tree(); world("2000", "bob")
-    getFileOutput = function(p) switched = true; return output(p) end
+    getFileOutput = function(p) local o = output(p); o.close = function() error("disk full") end; return o end
     local up = boot()
     getFileOutput = output
-    check(not up and S.off == "switch" and files[PLAN] and not files[MARK], "M: a pause marker set during the copy stops it, and is the reason given")
-    switched = false
-    check(boot() and not files[PLAN] and heard("resumed=true"), "M: and the copy is made again once it is gone")
+    check(not up and S.off == "migration" and not files[MARK] and heard("close failed"), "M: a copy that cannot be closed is named as that")
+    tree(); world("2000", "bob")
+    fileExists = function(p) if p == base .. "/MinidoracatEconomy.switch" then error("I/O") end return there(p) end
+    up = boot()
+    fileExists = there
+    check(not up and S.off == "unknown" and next(files) == nil, "M: a disk that cannot be asked for the pause marker is not reported as paused")
+end
+-- the pause marker appears while files are being copied: at the first of them, and at the last
+do
+    local output, total = getFileOutput, 0
+    tree(); world("2000", "bob")
+    getFileOutput = function(p) total = total + 1; return output(p) end
+    assert(boot())
+    for _, nth in ipairs({ 1, total }) do
+        local n = 0
+        tree(); world("2000", "bob")
+        getFileOutput = function(p) n = n + 1; if n == nth then switched = true end return output(p) end
+        local up = boot()
+        getFileOutput = output
+        check(not up and S.off == "switch" and files[PLAN] and not files[MARK], "M: a pause marker set at file " .. nth .. " stops the copy, and is the reason given")
+        switched = false
+        check(boot() and not files[PLAN] and heard("resumed=true"), "M: and the copy is made again once it is gone")
+    end
+    getFileOutput = output
 end
 -- the power goes at every single change of the disk; each time the next start ends in the same tree
 local function snap(t) local o = {}; for k, v in pairs(t) do o[k] = { lines = {}, opens = 0 }; for i, l in ipairs(v.lines) do o[k].lines[i] = l end end return o end
@@ -288,13 +336,28 @@ for _, disk in ipairs(shots) do
     if not up or rows() ~= "o1,o2,o3,new" or files[NOTE] then bad = bad + 1 end
 end
 check(adopted and #shots >= 7 and bad == 0, "M: a power cut while a late file is brought over loses and repeats no row")
+for _, refuse in ipairs({ function() return false end, function() error("I/O") end }) do
 late()
-getModStorage = function() local s = storage(); s.delete = function() return false end; return s end
+getModStorage = function() local s = storage(); s.delete = refuse; return s end
 X.enqueue(LATE, "new"); X.flushPath(LATE)
 local kept = not S.AUTHORITY and S.off == "unknown" and rows() == "o1,o2,o3"
 getModStorage = storage
 check(kept and boot() and not files[NOTE] and not files[LATE] and EC.Storage.adopt(LATE) and rows() == "o1,o2,o3",
     "M: a late copy whose note cannot be cleared stops Economy before anything is appended; the next start makes it again")
+end
+do      -- list() names the files of both trees: one left in the old inbox is no order, and keeps no outcome alive
+    local INBOX = R .. "inbox/"
+    tree(); world("2000", "bob"); assert(boot())
+    old[INBOX .. "dep-1.json"], old[INBOX .. "dep-2.json"] = f("{}"), f("{}")
+    local own = { exchange = { tombstones = { ["dep-1"] = { status = "deposited" }, ["dep-3"] = { status = "deposited" } }, count = 2 } }
+    files[INBOX .. "dep-3.json"] = f("{}")
+    local emit = S.Config.emitExchangeConfig
+    S.Config.emitExchangeConfig = function() end
+    S.Exchange.init(own); said = {}; S.Exchange.poll()
+    S.Config.emitExchangeConfig = emit
+    check(own.exchange.tombstones["dep-1"] == nil and own.exchange.tombstones["dep-3"] and own.exchange.count == 1 and not heard("dep%-"),
+        "M: an order file left in the old tree is neither read nor taken for one that is still there")
+end
 
 -- ===== while Economy is off =====
 local ann, ben = H.fakePlayer("ann"), H.fakePlayer("ben")

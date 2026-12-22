@@ -139,7 +139,7 @@ function X.queuedLines()
 end
 
 local function openWriter(path)
-    local w = EC.Storage.ready() and getFileWriter(path, true, true)
+    local w = getFileWriter(path, true, true)
     if not w and not writerWarned[path] then
         writerWarned[path] = true
         EC.log("getFileWriter failed for " .. path)
@@ -157,8 +157,8 @@ function X.flush(budget)
         local entry = table.remove(queue, 1)
         local n = #entry.lines
         -- The file's rows from before 42.23 come over first; until they have, nothing was written
-        -- and the new rows wait.
-        entry.waiting = not EC.Storage.adopt(entry.path)
+        -- and the new rows wait. So they do when the storage stops meanwhile.
+        entry.waiting = not (EC.Storage.adopt(entry.path) and EC.Storage.ready())
         local take = entry.waiting and 0 or math.min(n, budget - processed)
         if take > 0 then
             local writer

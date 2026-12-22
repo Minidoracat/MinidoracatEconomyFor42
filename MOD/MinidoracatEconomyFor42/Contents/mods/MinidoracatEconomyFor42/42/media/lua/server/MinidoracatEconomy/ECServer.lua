@@ -30,7 +30,7 @@ local OFF_HELP = {
     switch = "MinidoracatEconomy.switch is in the server's Zomboid folder. Finish the file work, delete that marker, then restart",
     both = "Lua/MinidoracatEconomy and mod_storage/minidoracateconomyfor42 both hold Economy records. Stop the server and merge them (README, 42.23 storage section); delete neither",
     companion = "the deposit companion has used Lua/MinidoracatEconomy, so it is not copied automatically. Stop the server and move it by hand (README, 42.23 storage section)",
-    fresh = "this world has never run Economy, but Lua/MinidoracatEconomy holds the records of another one. Stop the server, move that whole folder to a backup, then restart",
+    fresh = "this world has never run Economy, but the Economy files are the records of another one. Stop the server, move Lua/MinidoracatEconomy and mod_storage/minidoracateconomyfor42/MinidoracatEconomy to a backup (skip one that is not there), then restart",
     files = "the Economy folder does not match this world's save. Stop the server and restore both from backups taken at the same time",
     unfinished = "the copy to mod_storage was cut short and Lua/MinidoracatEconomy is gone. Put that folder back and restart; the copy starts over",
     migration = "the 42.22 files could not be copied; Lua/MinidoracatEconomy was not changed. Fix the file named above, or disk space and permissions, then restart",
@@ -300,8 +300,6 @@ end
 -- `realm`: the world that start belongs to (lines from before 42.23 have none).
 S.EPOCHS_FILE = "MinidoracatEconomy/epochs.json"
 S.EPOCHS_KEEP = 60
--- What an owner may prepare for a world that has no history yet; any other file is a history.
-local PREPARED = { ["catalog.json"] = true, ["whitelist.json"] = true, ["buyback-seed.txt"] = true }
 
 local function readEpochLines()
     if not EC.Storage.clear(S.EPOCHS_FILE) then return nil end
@@ -362,20 +360,16 @@ function S.initModData()
     -- the file does not know belongs to other files: the folder was lost, swapped, or 42.22 ran again.
     -- `...`: the paths about to be copied from the 42.22 tree, if any. Returns nil or why not.
     local function mismatch(...)
-        local moving = ...
         fileLines = readEpochLines()
         if not fileLines then
             EC.log(S.EPOCHS_FILE .. " is unreadable or incomplete; look at " .. S.EPOCHS_FILE .. ".pending.json too")
             return "unknown"
         end
         local seen = type(root.meta) == "table" and root.meta.epoch
-        -- A world Economy has never been saved in takes no history another world left behind.
+        -- A world Economy has never been saved in takes no 42.22 history another world left behind.
         if not tonumber(seen) then
-            for _, path in ipairs(moving or {}) do
-                local name = string.sub(path, #"MinidoracatEconomy/" + 1)
-                if not PREPARED[name] and not string.find(name, "^icons/") then return "fresh" end
-            end
-            return nil
+            local moving = ...
+            return EC.Storage.foreign(moving, fileLines) and "fresh" or nil
         end
         local oldest, realm
         for _, h in ipairs(fileLines) do

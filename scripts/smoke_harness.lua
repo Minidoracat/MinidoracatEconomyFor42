@@ -1284,7 +1284,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 16   -- +16: dual roots, interrupted
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: damaged memo, missing LF, failed read-back, blocked restarts and live cutover
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: reserved account segments on RC4
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: large PNG cache verification across ticks
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 57   -- +57: the 42.22 folder comes along on the first start, and why Economy is off (scripts/test_migration.lua M and OFF, scenario RC OFF-1..4)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 69   -- +69: the 42.22 folder comes along on the first start, and why Economy is off (scripts/test_migration.lua M and OFF, scenario RC OFF-1..4)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: unknown existence, torn append and undecodable cache
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: inaccessible inbox masquerading as empty
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: pending clear denied and legacy device paths
@@ -1315,6 +1315,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 10   -- +10: per-claim check-in amou
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 19   -- +19: the monthly spending board, the holdings board's own switch, refunds, merged accounts, broken, backward and impossible months (scenario SP)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: an older options snapshot never replaces a newer one (RC-14)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a deposit order sent again after it was settled (scenario 34)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: a paid id under another source, held past the ledger's memory and a restart; the first answer kept after one (scenario 34)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -5363,20 +5364,47 @@ do
         local o = {}
         for k, v in pairs(p1) do o[k] = v end
         change(o)
-        order(o)
+        files[INBOX .. "p1.json"] = { lines = { EC.jsonEncode(o) } }
         tick()
         local still = files[INBOX .. "p1.json"] ~= nil and Ex.order("p1") == nil
         files[INBOX .. "p1.json"] = nil
+        nowMs = nowMs + Ex.PRUNE_EVERY_MS
         tick()
         return still and #events("exchange.deposited") == 0 and #events("exchange.failed") == 0 and bal("zed") == 250 and bal("cid") == 0
     end
     check(kept(function(o) o.amount = 99 end) and kept(function(o) o.username = "cid" end) and kept(function(o) o.points = nil end)
-        and kept(function(o) o.rateVersion = 2 end), "a paid id that comes back with another order in it is held: no outcome, no money, the file stays")
+        and kept(function(o) o.rateVersion = 2 end) and kept(function(o) o.currency = nil end) and kept(function(o) o.username = "" end)
+        and kept(function(o) o.source = "shopx" end) and kept(function(o) o.orderId = "p2" end), "a paid id that comes back with another order in it is held: no outcome, no money, the file stays")
     local ring = ModData.getOrCreate(EC.MODDATA_KEY).idempotency.map[EC.EXCHANGE_SOURCE_DEFAULT .. ":p1"]
     local meta = ring.meta
     ring.meta = nil
     check(kept(function() end), "and so is one paid before the contents were kept with it")
     ring.meta = meta
+    -- a source that prefixes its ids, and the same id without its source
+    local x1 = { orderId = "shopx-1", source = "shopx", username = "cid", currency = "cat", points = 20, amount = 10, rateSnapshot = 2, rateVersion = 1 }
+    order(x1); tick()
+    local paidX = bal("cid") == 10 and Ex.order("shopx-1").status == "deposited"
+    files[INBOX .. "shopx-1.json"] = nil; nowMs = nowMs + Ex.PRUNE_EVERY_MS; tick()
+    x1.source = nil; order(x1); tick()
+    check(paidX and Ex.order("shopx-1") == nil and bal("cid") == 10 and #events("exchange.failed") == 0,
+        "an id paid from another source is not paid again as Discord's")
+    -- held for as long as the file is there, whatever the ledger still remembers and however often the server starts
+    local map = ModData.getOrCreate(EC.MODDATA_KEY).idempotency.map
+    map["shopx:shopx-1"] = nil
+    tick()
+    fire("OnServerStarted")
+    tick()
+    local stays = Ex.order("shopx-1") == nil and bal("cid") == 10 and #events("exchange.failed") == 0
+    files[INBOX .. "shopx-1.json"] = nil; nowMs = nowMs + Ex.PRUNE_EVERY_MS; tick()
+    check(stays and next(ModData.getOrCreate(EC.MODDATA_KEY).exchange.reused) == nil,
+        "a held id is not paid once the ledger has forgotten it, nor after a restart, until its file is gone")
+    ModData.getOrCreate(EC.MODDATA_KEY).exchange.sources.shopx = nil
+    -- the server started again since, and the login's account is not known just now: the answer is still the first one
+    local account = S.Identity.account
+    S.Identity.account = function() return nil end
+    local same = again()
+    S.Identity.account = account
+    check(same, "an order sent again after a restart keeps its first epoch and seq, and needs no account to be found")
 end
 -- a failed directory listing is not an empty inbox: nothing is pruned, nothing replayed
 do

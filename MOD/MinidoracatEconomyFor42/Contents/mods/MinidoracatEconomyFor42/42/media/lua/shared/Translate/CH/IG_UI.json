@@ -2750,7 +2750,7 @@
   "IGUI_MinidoracatEconomy_Off_switch": "服主放了暫停記號，正在整理資料。整理好之後，刪除 Zomboid 資料夾裡的 MinidoracatEconomy.switch 再開服。",
   "IGUI_MinidoracatEconomy_Off_both": "新舊兩個資料夾都有經濟資料，系統不敢自己挑一份。請服主停服，照 MOD 說明頁的「兩個資料夾都有檔」合併後再開服，兩邊都不要刪。",
   "IGUI_MinidoracatEconomy_Off_companion": "這台伺服器用過外部存入服務（companion），資料不能自動搬。請服主停服，照 MOD 說明頁的步驟手動搬好再開服。",
-  "IGUI_MinidoracatEconomy_Off_fresh": "這個世界還沒有經濟紀錄，舊資料夾裡卻有另一個世界的。請服主停服，把 Zomboid/Lua/MinidoracatEconomy 整個移到備份位置再開服。",
+  "IGUI_MinidoracatEconomy_Off_fresh": "這個世界還沒有經濟紀錄，經濟資料卻是另一個世界的。請服主停服，把 Zomboid/Lua/MinidoracatEconomy 和 Zomboid/mod_storage/minidoracateconomyfor42/MinidoracatEconomy 整個移到備份位置（沒有的那個略過），再開服。",
   "IGUI_MinidoracatEconomy_Off_files": "經濟資料夾和這個世界的存檔對不上，可能遺失、損壞或拿錯備份。請服主停服，用同一時間的備份一起還原世界存檔和經濟資料夾。",
   "IGUI_MinidoracatEconomy_Off_unfinished": "舊資料搬到一半，舊資料夾卻不見了。請服主停服，把 Zomboid/Lua/MinidoracatEconomy 放回原位再開服，會自動重搬。",
   "IGUI_MinidoracatEconomy_Off_migration": "舊資料搬移失敗，舊資料夾沒有被改動。請服主看伺服器紀錄檔裡卡住的檔名，檢查磁碟空間和資料夾權限後再開服。",

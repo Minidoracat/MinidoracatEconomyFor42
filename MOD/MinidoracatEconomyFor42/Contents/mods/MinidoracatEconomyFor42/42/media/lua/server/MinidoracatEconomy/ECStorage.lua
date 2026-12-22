@@ -17,7 +17,7 @@ local LATE = NAME .. "/migration-late.json"     -- the one file F.adopt is copyi
 local mark                              -- none / copying / done / bad, read once per process
 local moved = false                     -- it said "done" and nothing spoke against it
 local stuck = false                     -- LATE could not be cleared: see F.adopt
-local lateFailedAt                      -- ms of the last late copy that failed; the next waits a while
+local lateFailed = {}                   -- path -> ms of its last late copy that failed; its next one waits a while
 
 local function at(root, path)
     local base = getMyDocumentFolder()
@@ -27,11 +27,15 @@ local function at(root, path)
 end
 
 local function drop(path)
-    return at(NEW, path) == false or getModStorage():delete(path) and at(NEW, path) == false
+    if at(NEW, path) == false then return true end
+    pcall(function() getModStorage():delete(path) end)
+    return at(NEW, path) == false
 end
 
+-- true, and "unknown" when the disk does not say
 local function paused()
-    return fileExists(getMyDocumentFolder() .. "/MinidoracatEconomy.switch") ~= false
+    local ok, there = pcall(function() return fileExists(getMyDocumentFolder() .. "/MinidoracatEconomy.switch") end)
+    return not ok or there ~= false, ok and "switch" or "unknown"
 end
 
 -- A late copy that was cut short is taken back; its rows are still whole in the old tree.
@@ -78,7 +82,8 @@ end
 function F.state()
     local base = getMyDocumentFolder()
     if stuck or type(base) ~= "string" or base == "" then return "unknown" end
-    if paused() then return "switch" end
+    local stop, why = paused()
+    if stop then return why end
     local old = at(OLD, NAME)
     if old == nil then return "unknown" end
     if moved then
@@ -104,6 +109,26 @@ function F.ready()
     return F.state() == "ready"
 end
 
+-- For a world Economy was never saved in: did files come over from the 42.22 tree, or are they
+-- (`paths`) about to, that another world wrote? What an owner prepares for a new world is no history.
+local PREPARED = { ["catalog.json"] = true, ["whitelist.json"] = true, ["buyback-seed.txt"] = true }
+function F.foreign(paths, epochs)
+    if not paths and not moved then return false end        -- nothing of 42.22 here
+    -- looked up by folder: an account folder can have a name no list knows
+    for _, name in ipairs({ "/epochs.json", "/receipts", "/market", "/recovery", "/audit" }) do
+        if at(OLD, NAME .. name) ~= false then return true end
+    end
+    for _, path in ipairs(paths or {}) do
+        local name = string.sub(path, #NAME + 2)
+        if not PREPARED[name] and not string.find(name, "^icons/") then return true end
+    end
+    -- the old tree may be gone by now: a start that loaded a saved history speaks for the copy
+    for _, row in ipairs(epochs) do
+        if (row.loadedSeq or 0) > 0 then return true end
+    end
+    return false
+end
+
 -- One native byte copy. The input is opened while only the old file has this name.
 local function copy(path)
     if at(NEW, path) ~= false then return nil, "the new folder has this name already, or cannot tell" end
@@ -116,7 +141,7 @@ local function copy(path)
         return n
     end)
     if input then pcall(function() input:close() end) end
-    if output and not pcall(function() output:close() end) then ok = false end
+    if output and not pcall(function() output:close() end) and ok then ok, size = false, "close failed" end
     if ok then
         local read, got = pcall(function() check = getFileInput(path); return check:available() end)
         if check then pcall(function() check:close() end) end
@@ -194,6 +219,7 @@ function F.migrate(root, current)
     end
     if before[#before] == "end" then
         for i = 1, #before - 1 do
+            if paused() then return false end
             if at(OLD, before[i]) ~= true or not drop(before[i]) then return stop("cannot start over: " .. before[i]) end
         end
     end
@@ -218,12 +244,13 @@ function F.migrate(root, current)
             if count % 500 == 0 then EC.log("migration " .. count .. "/" .. #paths) end
         end
     end
+    if paused() then return false end       -- the owner may be changing the old files: copy them again
     if not put(DONE, { EC.jsonEncode({ v = 1, state = "done", at = EC.now(), files = count, bytes = bytes }) }) then return stop("cannot write " .. DONE) end
     mark = nil          -- read back as the next start would
-    EC.log("migration done files=" .. count .. " bytes=" .. bytes .. " ms=" .. (EC.now() - t0) .. " copy=" .. (EC.now() - t1)
-        .. " resumed=" .. tostring(resumed))
     local now = F.state()
     if now == "old" then return stop(PLAN .. " cannot be deleted") end
+    EC.log("migration done files=" .. count .. " bytes=" .. bytes .. " ms=" .. (EC.now() - t0) .. " copy=" .. (EC.now() - t1)
+        .. " resumed=" .. tostring(resumed))
     return now == "ready"
 end
 
@@ -232,13 +259,14 @@ end
 -- false: append nothing yet. The caller keeps its rows and asks again.
 function F.adopt(path)
     if not moved then return true end
+    local now, last = EC.now(), lateFailed[path]
+    if stuck or last and now >= last and now - last < 5000 then return false end
     local new = at(NEW, path)
     if new ~= false then return new == true end
     local old = at(OLD, path)
     if old ~= true then return old == false end
-    local now = EC.now()
-    if stuck or lateFailedAt and now >= lateFailedAt and now - lateFailedAt < 5000 then return false end
-    lateFailedAt = now
+    if paused() then return false end
+    lateFailed[path] = now
     if not put(LATE, { path, "end" }) then EC.log("cannot write " .. LATE); return false end
     local size, err = copy(path)
     EC.log("late copy of " .. path .. ": " .. tostring(size or err))
@@ -246,12 +274,15 @@ function F.adopt(path)
     -- here and leave both to the next start.
     if size == nil and at(NEW, path) ~= false or not drop(LATE) then stuck = true end
     if size == nil or stuck then return false end
-    lateFailedAt = nil
+    lateFailed[path] = nil
     return true
 end
 
 -- The 42.22 tree must never hand out work again: true only for a file of the new root.
 function F.here(path) return at(NEW, path) == true end
+
+-- Can a listing of this folder name files of the 42.22 tree?
+function F.mixed(dir) return at(OLD, dir) ~= false end
 
 -- A Java read failure returns no values even inside a successful pcall. EOF returns one nil.
 function F.line(...)

@@ -522,7 +522,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [h3]Upgrading from 42.22[/h3]
 [list]
 [*] [b]Most owners do nothing[/b]: this mod needs Build 42.23.0. On the first start after the update the server copies the economy files from the old folder, Zomboid/Lua/MinidoracatEconomy, to the new one, Zomboid/mod_storage/minidoracateconomyfor42/MinidoracatEconomy, checks them and only then turns the economy on.
-[*] [b]The old folder is never changed or deleted[/b]: leave it there if you can, and do not delete single files in it. An account this world no longer remembers gets its old statement brought over at its next transaction. If you must clear the folder, stop the server, move all of it to a backup and keep that backup.
+[*] [b]The old folder is never changed or deleted[/b]: leave it there if you can, and do not delete single files in it. Accounts this world no longer remembers are not copied, and their old statements are only found while the old folder is there. If you must clear the folder, stop the server, move all of it to a backup and keep that backup.
 [*] [b]That start takes a little longer[/b]: about 6 seconds per 1,000 files. If it is cut short, the next start does it again by itself.
 [*] [b]Back up first[/b]: stop the server and back up the world save together with the old folder. From then on, back up and restore the world save together with the new folder.
 [*] [b]Stay under 24 hours of downtime[/b]: after more than that, all running auctions are cancelled and refunded.
@@ -532,7 +532,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 The window says why, and the server console prints Economy is OFF with the next step. Neither folder is written while it is off. Restart the server after fixing it.
 [list]
 [*] [b]Pause marker[/b]: when the files are ready, delete MinidoracatEconomy.switch from the Zomboid folder.
-[*] [b]Old records of another world[/b]: a new world does not take over an old world's records. Stop the server and move the whole old folder to a backup. To keep your shop catalog, whitelist or icons, copy catalog.json, whitelist.json and icons from that backup to the new folder.
+[*] [b]Old records of another world[/b]: a new world does not take over an old world's records. Stop the server and move both the old and the new folder to a backup; skip one that is not there. To keep your shop catalog, whitelist or icons, copy catalog.json, whitelist.json and icons from that backup to the new folder.
 [*] [b]Folder and world do not match[/b]: stop the server and restore the world save and the economy folder from backups taken at the same time. If you went back to 42.22 for a while and are upgrading again, move the new folder to a backup instead; the copy is made again.
 [*] [b]Half copied, old folder gone[/b]: put the old folder back; the copy starts over by itself.
 [*] [b]Copying, reading or writing failed[/b]: look for the file named in the console, then check disk space and folder permissions.

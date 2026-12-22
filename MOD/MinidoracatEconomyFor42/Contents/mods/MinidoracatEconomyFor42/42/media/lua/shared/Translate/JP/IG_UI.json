@@ -2750,7 +2750,7 @@
   "IGUI_MinidoracatEconomy_Off_switch": "サーバー主が一時停止の目印を置いてファイルを整理しています。整理が終わったら、Zomboid フォルダー内の MinidoracatEconomy.switch を削除してサーバーを再起動してください。",
   "IGUI_MinidoracatEconomy_Off_both": "新旧両方のフォルダーに経済データがあり、自動では選べません。サーバー主の方へ：サーバーを停止し、MOD 説明ページの「両方のフォルダーにファイルがある場合」に従って統合してから再起動してください。どちらも削除しないでください。",
   "IGUI_MinidoracatEconomy_Off_companion": "このサーバーは入金サービス（companion）を使用していたため、データを自動で移動できません。サーバー主の方へ：サーバーを停止し、MOD 説明ページの手順で手動で移動してから再起動してください。",
-  "IGUI_MinidoracatEconomy_Off_fresh": "このワールドにはまだ経済記録がありませんが、古いフォルダーに別のワールドの記録があります。サーバー主の方へ：サーバーを停止し、Zomboid/Lua/MinidoracatEconomy フォルダーごとバックアップ先へ移動してから再起動してください。",
+  "IGUI_MinidoracatEconomy_Off_fresh": "このワールドにはまだ経済記録がありませんが、経済データは別のワールドのものです。サーバー主の方へ：サーバーを停止し、Zomboid/Lua/MinidoracatEconomy と Zomboid/mod_storage/minidoracateconomyfor42/MinidoracatEconomy をフォルダーごとバックアップ先へ移動してから（ない方は不要）、再起動してください。",
   "IGUI_MinidoracatEconomy_Off_files": "経済フォルダーがこのワールドのセーブと一致しません。紛失、破損、または別のバックアップの可能性があります。サーバー主の方へ：サーバーを停止し、同じ時点のバックアップからワールドのセーブと経済フォルダーを一緒に復元してください。",
   "IGUI_MinidoracatEconomy_Off_unfinished": "古いデータのコピーが途中で止まり、古いフォルダーが見つかりません。サーバー主の方へ：サーバーを停止し、Zomboid/Lua/MinidoracatEconomy を元の場所に戻して再起動してください。コピーは自動でやり直されます。",
   "IGUI_MinidoracatEconomy_Off_migration": "古いデータをコピーできませんでした。古いフォルダーは変更されていません。サーバー主の方へ：サーバーログに出ているファイル名、ディスクの空き容量、フォルダーの権限を確認してから再起動してください。",
