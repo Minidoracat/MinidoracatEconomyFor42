@@ -2,7 +2,7 @@
 gif/shop-buy-en.gif
 gif/market-radio-en.gif
 gif/list-item-en.gif
-en/07-nearest-terminal-en.jpg
+gif/nav-atm-en.gif
 en/03-market-browse-en.jpg
 en/04-auction-en.jpg
 en/05-rewards-milestones-en.jpg

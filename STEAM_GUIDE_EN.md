@@ -61,9 +61,11 @@ A server option; it only appears once the server allows it.
 [*] [b]One shared market[/b]: list at station A, someone buys at station B, you collect at station C. The server sets the rules for remote use.
 [/list]
 [h3]Guide me[/h3]
-{{img:07-nearest-terminal-en.jpg}}
+{{img:nav-atm-en.gif}}
+[i]Press Guide me and follow the golden arrow by your feet. Once you are next to the ATM, you can trade (the walk is sped up).[/i]
 [list]
-[*] [b]Guide me[/b]: away from terminals, when at least one is known, the top bar shows the direction and distance of the nearest terminal or ATM (and whether it is on another floor). Press Guide me and a golden arrow appears beside your character; it stops on arrival, or when you press Stop.
+[*] [b]When you see Guide me[/b]: away from terminals, as long as at least one terminal or ATM is known. The bar also says when the nearest one is on another floor.
+[*] [b]Stopping[/b]: the arrow goes away on arrival, or when you press Stop.
 [*] [b]Without remote opening[/b]: the hotkey or toolbar icon outside a terminal points the arrow at the nearest known one instead.
 [/list]
 [h3]Terminals and ATMs on the map[/h3]
