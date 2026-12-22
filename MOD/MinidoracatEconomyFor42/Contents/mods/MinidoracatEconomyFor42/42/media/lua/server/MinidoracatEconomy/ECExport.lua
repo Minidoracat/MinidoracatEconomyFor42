@@ -158,7 +158,7 @@ function X.flush(budget)
         local n = #entry.lines
         -- The file's rows from before 42.23 come over first; until they have, nothing was written
         -- and the new rows wait. So they do when the storage stops meanwhile.
-        entry.waiting = not (EC.Storage.adopt(entry.path) and EC.Storage.ready())
+        entry.waiting = not (EC.Storage.adopt(entry.path) and S.storageActive())
         local take = entry.waiting and 0 or math.min(n, budget - processed)
         if take > 0 then
             local writer

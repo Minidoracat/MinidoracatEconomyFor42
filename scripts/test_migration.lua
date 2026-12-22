@@ -24,6 +24,7 @@ function fileExists(p)
     if string.sub(p, 1, #NEWP) == NEWP then return has(files, string.sub(p, #NEWP + 1)) end
     return false
 end
+g.there = fileExists
 function cacheFileExists(p) return files[p] ~= nil or old[p] ~= nil end
 local function size(f) local n = 0; for _, l in ipairs(f.lines) do n = n + #l + 1 end; return n end
 function getFileReader(p, create)
@@ -146,16 +147,18 @@ do      -- what a player's file still owes while its old rows cannot be brought 
         "M: a late file that keeps failing does not hold up the next one")
     broken = nil
 end
-do      -- the pause marker appears between two files of one flush
-    local one, two, writer = R .. "receipts/one/202611.json", R .. "receipts/two/202611.json", getFileWriter
+do      -- the pause marker appears between two files of one flush, for a single look
+    local one, two, three = R .. "receipts/one/202611.json", R .. "receipts/two/202611.json", R .. "receipts/three/202611.json"
+    local writer, there = getFileWriter, fileExists
     tree(); world("2000", "bob"); boot(); X.flush(); H.setOnline({})
     getFileWriter = function(p, c, a) local w = writer(p, c, a); if p == one then switched = true end; return w end
-    X.enqueue(one, "1"); X.enqueue(two, "2"); X.flush()
-    getFileWriter = writer
-    local stopped = files[one] and not files[two] and S.off == "switch"
-    switched, S.off, S.AUTHORITY = false, nil, true
+    fileExists = function(p) local now = there(p); if p == base .. "/MinidoracatEconomy.switch" then switched = false end return now end
+    X.enqueue(one, "1"); X.enqueue(two, "2"); X.enqueue(three, "3"); X.flush()
+    getFileWriter, fileExists = writer, there
+    local stopped = files[one] and not files[two] and not files[three] and S.off == "switch"
+    S.off, S.AUTHORITY = nil, true
     X.flush()
-    check(stopped and files[two] and files[two].lines[1] == "2", "M: a flush cut short by the pause marker keeps the rows it had not written")
+    check(stopped and files[two] and files[two].lines[1] == "2" and files[three], "M: a flush cut short by the pause marker keeps the rows it had not written")
 end
 tree("catalog.json"); world(nil)
 check(not boot() and S.off == "fresh" and next(files) == nil, "M: a new world never takes over another world's history, and nothing is copied")
@@ -175,6 +178,10 @@ for _, keepOld in ipairs({ true, false }) do
     check(not boot() and S.off == "fresh" and #files[S.EPOCHS_FILE].lines == rows,
         "M: nor does a new world take over a history that was already carried over, old tree " .. (keepOld and "kept" or "gone"))
 end
+-- a world that ran once and was saved: its only line says 0, and the power went before this start wrote its own
+tree(); old[S.EPOCHS_FILE] = f('{"epoch":"2000","loadedSeq":0,"n":1}'); world("2000", "bob"); boot()
+files[S.EPOCHS_FILE] = f(old[S.EPOCHS_FILE].lines[1]); wipe(old); world(nil)
+check(not boot() and S.off == "fresh" and #files[S.EPOCHS_FILE].lines == 1, "M: nor one whose epochs.json does not show it was ever saved")
 tree(); world("2000", "bob"); files[R .. "catalog.json"] = f("{}")
 check(not boot() and S.off == "migration" and not files[MARK] and #files[R .. "catalog.json"].lines == 1 and heard("already in the new folder"),
     "M: a file already in the new folder is neither overwritten nor passed over")
@@ -203,6 +210,15 @@ local again = boot()
 getModStorage, broken = delete, nil
 check(not again and not files[MARK] and boot() and #files[R .. "receipts/bob/202611.json"].lines == 2,
     "M: when that copy is made again and cut short, the old marker does not pass for it")
+do
+    local there = fileExists
+    tree(); world("2000", "bob")
+    getModStorage = function() local s = delete(); s.delete = function() return false end; return s end
+    fileExists = function(p) if p ~= NEWP .. PLAN or not files[MARK] then return there(p) end end
+    local up = boot()
+    getModStorage, fileExists = delete, there
+    check(not up and S.off == "files" and not heard("migration done"), "M: a copy whose end cannot be confirmed is not announced as done")
+end
 -- one look at the disk that fails between the check and the copy
 do
     local path, looks, there = NEWP .. R .. "receipts/bob/202611.json", 0, fileExists
@@ -225,11 +241,19 @@ do
     local up = boot()
     getFileOutput = output
     check(not up and S.off == "migration" and not files[MARK] and heard("close failed"), "M: a copy that cannot be closed is named as that")
-    tree(); world("2000", "bob")
-    fileExists = function(p) if p == base .. "/MinidoracatEconomy.switch" then error("I/O") end return there(p) end
+    -- Java's own failure reaches Lua as no value at all, not as an error
+    for _, silent in ipairs({ false, true }) do
+        tree(); world("2000", "bob")
+        fileExists = function(p) if p ~= base .. "/MinidoracatEconomy.switch" then return there(p) end if not silent then error("I/O") end end
+        up = boot()
+        fileExists = there
+        check(not up and S.off == "unknown" and next(files) == nil, "M: a disk that cannot be asked for the pause marker is not reported as paused")
+    end
+    wipe(files); wipe(old); old[R .. "catalog.json"] = f("{}"); world(nil)
+    fileExists = function(p) if p ~= OLDP .. R .. "receipts" then return there(p) end end
     up = boot()
     fileExists = there
-    check(not up and S.off == "unknown" and next(files) == nil, "M: a disk that cannot be asked for the pause marker is not reported as paused")
+    check(not up and S.off == "unknown" and next(files) == nil, "M: nor is one that cannot be asked for old records taken for another world's")
 end
 -- the pause marker appears while files are being copied: at the first of them, and at the last
 do
@@ -357,6 +381,16 @@ do      -- list() names the files of both trees: one left in the old inbox is no
     S.Config.emitExchangeConfig = emit
     check(own.exchange.tombstones["dep-1"] == nil and own.exchange.tombstones["dep-3"] and own.exchange.count == 1 and not heard("dep%-"),
         "M: an order file left in the old tree is neither read nor taken for one that is still there")
+    -- the retired service drops one in while the folder is being listed
+    wipe(old)
+    local list, process, asked = listFilesInZomboidLuaDirectory, S.Exchange.process, 0
+    listFilesInZomboidLuaDirectory = function(dir) old[INBOX .. "dep-4.json"] = f("{}"); return list(dir) end
+    S.Exchange.process = function(_, orderId) if orderId == "dep-4" then asked = asked + 1 end end
+    S.Exchange.poll()
+    fileExists = function(p) if p ~= OLDP .. R .. "inbox" then return g.there(p) end return false end       -- and is seen only after that
+    S.Exchange.poll()
+    listFilesInZomboidLuaDirectory, S.Exchange.process, fileExists = list, process, g.there
+    check(asked == 0, "M: nor is one that shows up in the middle of a look at the inbox")
 end
 
 -- ===== while Economy is off =====

@@ -369,7 +369,7 @@ function S.initModData()
         -- A world Economy has never been saved in takes no 42.22 history another world left behind.
         if not tonumber(seen) then
             local moving = ...
-            return EC.Storage.foreign(moving, fileLines) and "fresh" or nil
+            return EC.Storage.foreign(moving, fileLines)
         end
         local oldest, realm
         for _, h in ipairs(fileLines) do

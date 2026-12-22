@@ -12,10 +12,11 @@ local OLD, NEW = "/Lua/", "/mod_storage/minidoracateconomyfor42/"
 local NAME = "MinidoracatEconomy"
 local EPOCHS = NAME .. "/epochs.json"
 local PLAN = NAME .. "/migration-plan.json"     -- every path about to be copied; gone once DONE stands
-local DONE = NAME .. "/migration.json"          -- {"v":1,"state":"done","at":ms,"files":n,"bytes":n}
+local DONE = NAME .. "/migration.json"          -- {"v":1,"state":"done","at":ms,"files":n,"bytes":n,"history":bool}
 local LATE = NAME .. "/migration-late.json"     -- the one file F.adopt is copying right now
 local mark                              -- none / copying / done / bad, read once per process
 local moved = false                     -- it said "done" and nothing spoke against it
+local history = false                   -- and that a world with Economy's records in its save took part
 local stuck = false                     -- LATE could not be cleared: see F.adopt
 local lateFailed = {}                   -- path -> ms of its last late copy that failed; its next one waits a while
 
@@ -35,7 +36,7 @@ end
 -- true, and "unknown" when the disk does not say
 local function paused()
     local ok, there = pcall(function() return fileExists(getMyDocumentFolder() .. "/MinidoracatEconomy.switch") end)
-    return not ok or there ~= false, ok and "switch" or "unknown"
+    return not ok or there ~= false, ok and there == true and "switch" or "unknown"
 end
 
 -- A late copy that was cut short is taken back; its rows are still whole in the old tree.
@@ -53,7 +54,10 @@ local function marker()
         local rows = F.read(DONE, 1)
         local row = rows and rows[1] and EC.jsonDecode(rows[1])
         -- The plan must go before Economy runs: beside a lost DONE it would have the copy made again.
-        if type(row) == "table" and row.v == 1 and row.state == "done" and drop(PLAN) and undoLate() then return "done" end
+        if type(row) == "table" and row.v == 1 and row.state == "done" and drop(PLAN) and undoLate() then
+            history = row.history == true
+            return "done"
+        end
     end
     local plan, done = at(NEW, PLAN), at(NEW, DONE)
     if plan == true then return "copying" end   -- Economy never ran here, whatever DONE looks like
@@ -110,23 +114,28 @@ function F.ready()
 end
 
 -- For a world Economy was never saved in: did files come over from the 42.22 tree, or are they
--- (`paths`) about to, that another world wrote? What an owner prepares for a new world is no history.
+-- (`paths`) about to, that another world wrote? "fresh", "unknown" when the disk does not say, or nil.
+-- What an owner prepares for a new world is no history.
 local PREPARED = { ["catalog.json"] = true, ["whitelist.json"] = true, ["buyback-seed.txt"] = true }
 function F.foreign(paths, epochs)
-    if not paths and not moved then return false end        -- nothing of 42.22 here
+    if not paths and not moved then return nil end          -- nothing of 42.22 here
+    if history then return "fresh" end
     -- looked up by folder: an account folder can have a name no list knows
+    local unsure
     for _, name in ipairs({ "/epochs.json", "/receipts", "/market", "/recovery", "/audit" }) do
-        if at(OLD, NAME .. name) ~= false then return true end
+        local there = at(OLD, NAME .. name)
+        if there then return "fresh" end
+        if there == nil then unsure = "unknown" end
     end
     for _, path in ipairs(paths or {}) do
         local name = string.sub(path, #NAME + 2)
-        if not PREPARED[name] and not string.find(name, "^icons/") then return true end
+        if not PREPARED[name] and not string.find(name, "^icons/") then return "fresh" end
     end
-    -- the old tree may be gone by now: a start that loaded a saved history speaks for the copy
+    -- settings came along for a world that has since been saved, and this is not that world
     for _, row in ipairs(epochs) do
-        if (row.loadedSeq or 0) > 0 then return true end
+        if (row.loadedSeq or 0) > 0 then return "fresh" end
     end
-    return false
+    return unsure
 end
 
 -- One native byte copy. The input is opened while only the old file has this name.
@@ -245,13 +254,15 @@ function F.migrate(root, current)
         end
     end
     if paused() then return false end       -- the owner may be changing the old files: copy them again
-    if not put(DONE, { EC.jsonEncode({ v = 1, state = "done", at = EC.now(), files = count, bytes = bytes }) }) then return stop("cannot write " .. DONE) end
+    local saved = type(root.meta) == "table" and tonumber(root.meta.epoch) ~= nil
+    if not put(DONE, { EC.jsonEncode({ v = 1, state = "done", at = EC.now(), files = count, bytes = bytes, history = saved }) }) then return stop("cannot write " .. DONE) end
     mark = nil          -- read back as the next start would
     local now = F.state()
     if now == "old" then return stop(PLAN .. " cannot be deleted") end
+    if now ~= "ready" then return false end
     EC.log("migration done files=" .. count .. " bytes=" .. bytes .. " ms=" .. (EC.now() - t0) .. " copy=" .. (EC.now() - t1)
         .. " resumed=" .. tostring(resumed))
-    return now == "ready"
+    return true
 end
 
 -- Before an append: a file no list knew brings its old rows over first, or they would be hidden.

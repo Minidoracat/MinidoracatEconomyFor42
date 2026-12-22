@@ -38,7 +38,7 @@
 
 **`durable` 變成 `true` 時不會多出一筆事件**：用 `GET /ledger` 的游標往前讀時，一筆事件第一次讀到可能還是 `durable: false`，之後游標就不會再回到它。把還沒 durable 的訂單記下來，游標照常往前，這些訂單另外用 `GET /orders/<orderId>` 查到 durable 的終態才結案。
 
-**外部服務必須永久保存訂單與結果，永不重用單號**：companion 的訂單索引（`COMPANION_STATE_DIR/orders.json`）保留未結案、有衝突或仍有 inbox 檔的訂單；無衝突、已結案且 inbox 檔已移除的索引滿 30 天後可被清理。之後同一個 `orderId` 可能被當成新單。伺服器查得到那個單號付過款、收到的檔案內容卻不同時，不入帳也不回報結果：檔案留在 `inbox/`，查單停在未結案，主控台印 `deposit <orderId> held`，由服主核對後移除檔案。超過保留期限、索引遺失或跨版切換／回滾後切勿自動重送或自動退點；遇到 409 `order_conflict` 或歸屬不明時，請比對自己的扣點紀錄與伺服器外部帳戶（`EXTERNAL_<source>_<currency>`）。
+**外部服務必須永久保存訂單與結果，永不重用單號**：companion 的訂單索引（`COMPANION_STATE_DIR/orders.json`）保留未結案、有衝突或仍有 inbox 檔的訂單；無衝突、已結案且 inbox 檔已移除的索引滿 30 天後可被清理。之後同一個 `orderId` 可能被當成新單。伺服器查得到那個單號付過款、收到的檔案內容卻不同時，遊戲端不替這份檔案產生任何結果：不入帳也不回報失敗，檔案留在 `inbox/`，主控台印 `deposit <orderId> held`，由服主核對後移除檔案。這時查單可能停在未結案，也可能仍回第一次那張單的結果，不能當成這份檔案已處理。超過保留期限、索引遺失或跨版切換／回滾後切勿自動重送或自動退點；遇到 409 `order_conflict` 或歸屬不明時，請比對自己的扣點紀錄與伺服器外部帳戶（`EXTERNAL_<source>_<currency>`）。
 
 ## `POST /orders`
 

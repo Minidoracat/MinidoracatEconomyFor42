@@ -128,6 +128,8 @@ local function noteSource(id, name)
 end
 
 local function readOrder(name)
+    -- asked per file: a read falls back to the 42.22 tree, and its inbox may have appeared since the listing
+    if not EC.Storage.here(Ex.DIR .. "/" .. name) then return nil, "not in the new folder" end
     local reader = nil
     local ok = pcall(function() reader = getFileReader(Ex.DIR .. "/" .. name, false) end)
     if not ok or not reader then return nil, "unreadable" end
@@ -205,11 +207,6 @@ function Ex.process(order, orderId)
         EC.log("deposit " .. orderId .. " failed: " .. reason)
         return "failed", reason
     end
-    if md.exchange.count >= Ex.TOMBSTONE_MAX then
-        -- fail closed without a tombstone: the file stays and is retried once room exists
-        EC.log("deposit " .. orderId .. " deferred: tombstone cap")
-        return "deferred", "tombstone_cap"
-    end
     -- Stamped with the payment's own epoch and seq: given again later it is the same answer, and the
     -- companion does not take it for a second outcome.
     local function settled(txId, account, source)
@@ -229,7 +226,7 @@ function Ex.process(order, orderId)
     local prior, paidBy = paidAs(orderId)
     if prior then
         local same = prior.meta ~= nil and type(order) == "table" and order.orderId == orderId
-            and (order.source or EC.EXCHANGE_SOURCE_DEFAULT) == paidBy
+            and (order.source == paidBy or order.source == nil and paidBy == EC.EXCHANGE_SOURCE_DEFAULT)
         for k, v in pairs(same and prior.meta or {}) do if k ~= "account" and order[k] ~= v then same = false end end
         if not same then
             -- Neither answer is safe: "deposited" would vouch for money nobody got, "failed" would
@@ -240,6 +237,13 @@ function Ex.process(order, orderId)
                 .. (prior.meta and " for a different order" or " before order contents were kept") .. "; compare them, then remove the inbox file")
             return "deferred", "order_reused"
         end
+    end
+    if md.exchange.count >= Ex.TOMBSTONE_MAX then
+        -- fail closed without a tombstone: the file stays and is retried once room exists
+        EC.log("deposit " .. orderId .. " deferred: tombstone cap")
+        return "deferred", "tombstone_cap"
+    end
+    if prior then
         EC.log("deposit " .. orderId .. " [" .. paidBy .. "]: already credited as " .. prior.txId)
         return settled(prior.txId, prior.meta.account, paidBy)
     end
@@ -315,9 +319,10 @@ end
 -- (the prune below would drop every tombstone and the next good listing would replay them all)
 local function listInbox()
     if not S.storageActive() then return nil end
-    local names, visible, mixed = {}, false, EC.Storage.mixed(Ex.DIR)
+    local names, visible = {}, false
     local ok, list = pcall(listFilesInZomboidLuaDirectory, Ex.DIR)
     if not ok or not list then return nil end
+    local mixed = EC.Storage.mixed(Ex.DIR)
     local walked = pcall(function()
         for i = 0, list:size() - 1 do
             local name = tostring(list:get(i))
