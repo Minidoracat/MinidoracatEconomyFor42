@@ -1,56 +1,51 @@
-[h1]💰 Minidoracat Economy[/h1]
-[h3]By Minidoracat[/h3]
+[b]An economy for multiplayer servers: walk up to an ATM to shop, sell and bid.[/b]
+Earn Survivor Coins for playing each day, spend them on supplies, and sell what you don't need to other players.
 
-[hr][/hr]
+[img]https://images.steamusercontent.com/ugc/14675200021565691968/AE89CD7EFEEE3E71E9EBEE134D21D05A08067750/[/img]
+[i]Open the shop at a terminal, choose a quantity, check the total and press "Buy".[/i]
 
-An economy system for Build 42 [b]dedicated multiplayer servers[/b]: earn Survivor Coins and trade at ATMs and trade stations. [b]No single-player or Host / co-op.[/b]
+Required: [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3789836701]Minidoracat UI Library[/url] | Dedicated multiplayer servers only | Can be added mid-save
+⚠️ [b]Once a multiplayer server has run with this mod, it can't be removed from that world[/b]: no player could join it any more (vanilla B42 behavior).
 
-[h2]📦 Requirements[/h2]
-[list]
-[*] Required UI framework: [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3789836701]Minidoracat UI Library[/url]
-[*] The server and every player need both mods at the same version; after an update, restart both the server and the game
-[*] [b]Add/remove mid-save:[/b] safe to add; can't be removed from a world the server has already run with it, or no player can load that world (vanilla B42 behavior, see the guide)
-[*] [b]Languages:[/b] 繁體中文, 简体中文, English, 日本語, 한국어, Русский, Español, Português, Türkçe, Français, Polski, Deutsch (please report any translation issues)
-[/list]
+[h2]✨ Highlights[/h2]
+[h3]Buy from the shop, trade with players[/h3]
+The shop sells supplies at fixed prices. List your own items, put them up for auction, or post a buy order and let others bring you what you need.
 
-[h2]🚀 Quick start[/h2]
+[h3]Read market news on your radio[/h3]
+[img]https://images.steamusercontent.com/ugc/13547094321449751857/37164376EC41942FB2DEE8BCBDC5F64D2CB38612/[/img]
+Trade stations set up by the server owner regularly send a text summary of the newest listings. Within range, tune a compatible radio or car radio to "Market Radio" to see it.
+
+[h3]Server owners adjust it in game[/h3]
+Change products, prices, rewards and taxes in Economy Administration, and read the money reports there too. Every change is logged.
+
+[h2]🚀 Getting started[/h2]
 [olist]
-[*] Open the [b]Economy Center[/b] with the "[" key or the money pouch icon in the family toolbar; away from a terminal you can only browse, and the top bar points to the nearest one
-[*] Walk up to a map ATM or an admin-built terminal and right-click [b]Use economy terminal[/b] to trade
-[*] Claim your daily online reward on the Rewards page to start earning Survivor Coins
-[*] Buy and sell in the shop, market or auctions, and collect purchases from your Mailbox
+[*] [b]Open the Economy Center:[/b] press the "[" key, or click the money pouch icon in the toolbar
+[*] [b]Claim your daily reward:[/b] once you've been online long enough today, collect your coins on the "Rewards" page
+[*] [b]Find a terminal:[/b] when you see "Guide me", press it and follow the golden arrow
+[*] [b]Start trading:[/b] next to it, right-click > "Use economy terminal"
 [/olist]
 
-[h2]✨ Features[/h2]
-[list]
-[*] [b]Login and wallet[/b]: the same server login keeps both currencies, even if you switch Steam accounts. Merged logins still share a wallet.
-[*] [b]Shop and market[/b]: buy, sell, bid or place buy orders. Check item counts before delivery. Shops can buy back in batches at fixed or random times.
-[*] [b]Listing requests[/b]: by default, players can request, support and track individual item types. Admins can review requests in batches, edit categories or turn off review for eligible items.
-[*] [b]Transfers[/b]: send money directly to another player if the server allows it
-[*] [b]Terminals and radio[/b]: follow the arrow to a terminal or tune in for market news
-[*] [b]Mailbox[/b]: collect purchases and returns, even after your character dies
-[*] [b]Rewards and seasons[/b]: earn daily rewards and reach survival milestones
-[*] [b]Admin panel[/b]: review trading reports and legacy logins. Admins with write access can credit their own accounts. A reason is required and every credit is logged.
-[*] [b]Paid slots for other mods[/b]: buy or rent extra slots
-[/list]
-📖 [b]Feature details, server setup & administration, FAQ:[/b] [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817846538]Economy Mod Guide: Player Features, Server Setup & Administration[/url]
+[h2]❓ Common questions[/h2]
+[b]Does it work in single player or Host?[/b] No, only on dedicated multiplayer servers.
+[b]How do I earn coins?[/b] Spend enough time online each day, keep one character alive long enough to reach a survival milestone, or sell things to other players.
+[b]Why can I look but not buy?[/b] Stand within two tiles of a terminal, on the same floor. ATMs on the map count too by default. Can't find one? Ask an admin.
+[b]Where did my purchase go?[/b] Shop and market purchases are handed to you directly. If they don't fit, confirm once more and the whole order goes to your "Mailbox". Win an auction while at a terminal and you get the item right away; otherwise it's in your Mailbox too.
+[b]Why can't I list this item?[/b] The item picker tells you why. If only the category is closed and the server accepts requests, ask for it at a terminal under "Market" > "Listing requests".
+[b]Server owners: every page times out after updating to 42.23?[/b] Stop the server and make a backup, then follow the 42.23 steps in the full guide to deal with the economy data folder.
 
-[h2]🔗 More Minidoracat mods[/h2]
-All my mods are in the [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3809297109]Minidoracat Mods for B42 collection[/url] — pick what you need.
-Author's server: [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3855020552]Minidoracat B42 PVE Server mod collection[/url] (hosted in Taiwan, pure PVE).
+[h2]➕ Also included[/h2]
+Drag an item into the window to list it, and see what it sold for over the last 30 days; leaderboards for spending, holdings and survival; if the server allows it, send money to other players and sell items to the shop.
+📖 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817846538]Full guide: every page explained, server setup, admin panel, permissions[/url]
 
-[h2]💬 Feedback and community[/h2]
-[list]
-[*] [url=https://github.com/Minidoracat/MinidoracatEconomyFor42/issues]GitHub Issues[/url]
-[*] [url=https://discord.gg/Gur2V67]Discord[/url]
-[/list]
+[h2]📦 Optional mods and languages[/h2]
+Optional: [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3763913359]Minidoracat MiniMap[/url] (shows terminals and ATMs on the map) | [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3813972279]Minidoracat Vehicle Manager[/url] (buy or rent vehicle slots with your coins)
+The server and every player need this mod and UI Library, in the same versions. After an update, restart both the server and the game.
+Languages: 繁體中文, 简体中文, English, 日本語, 한국어, Русский, Español, Português, Türkçe, Français, Polski, Deutsch (please report any translation issues)
 
-[h2]☕ Support the author[/h2]
-If this helped, a 👍 on this page and a ⭐ on GitHub help other players find it.
-The mod is free and always will be, with the source public on GitHub. If you enjoy it, consider buying me a coffee - tips go straight into servers and mod development.
-[url=https://ko-fi.com/minidoracat][img]https://raw.githubusercontent.com/Minidoracat/workshop-resources/refs/heads/main/badges/badge_kofi.png[/img][/url] [url=https://github.com/Minidoracat/MinidoracatEconomyFor42][img]https://raw.githubusercontent.com/Minidoracat/workshop-resources/refs/heads/main/badges/badge_github.png[/img][/url]
+🔗 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3809297109]All Minidoracat mods[/url] | [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3855020552]Mod collection of the author's server[/url] (hosted in Taiwan, pure PVE)
+💬 [url=https://github.com/Minidoracat/MinidoracatEconomyFor42/issues]Report a problem (GitHub)[/url] | [url=https://discord.gg/Gur2V67]Discord[/url]
+☕ If it helps, please leave a 👍 on this page. The mod is always free; you can also [url=https://ko-fi.com/minidoracat]buy me a coffee[/url].
 
-[b]#Minidoracat[/b]
-
-[b]Workshop ID:[/b] 3801482125
-[b]Mod ID:[/b] MinidoracatEconomyFor42
+Workshop ID: 3801482125
+Mod ID: MinidoracatEconomyFor42

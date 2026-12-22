@@ -1,0 +1,9 @@
+# Workshop 頁上方的圖片列，由上到下；格式見 pz-family-docs/workshop-page.md
+gif/shop-buy-en.gif
+gif/market-radio-en.gif
+gif/list-item-en.gif
+en/07-nearest-terminal-en.jpg
+en/03-market-browse-en.jpg
+en/04-auction-en.jpg
+en/05-rewards-milestones-en.jpg
+en/08-admin-overview-en.jpg

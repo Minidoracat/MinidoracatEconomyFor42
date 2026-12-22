@@ -1,55 +1,51 @@
-[h1]💰 Minidoracat Economy[/h1]
-[h3]By Minidoracat[/h3]
+[b]マルチサーバーに経済システムを。ATM のそばで買い物、出品、入札ができます。[/b]
+毎日のプレイでサバイバーコインを受け取り、物資を買ったり、余った物をほかのプレイヤーに売ったりできます。
 
-[hr][/hr]
+[img]https://images.steamusercontent.com/ugc/14675200021565691968/AE89CD7EFEEE3E71E9EBEE134D21D05A08067750/[/img]
+[i]ターミナルのそばでショップを開き、数量を選び、合計金額を確認して「購入」を押します。[/i]
 
-Build 42 の[b]マルチプレイ専用サーバー[/b]向け経済システム。サバイバーコインを稼ぎ、ATM や取引所で売買できます。[b]シングルと Host 協力プレイは非対応です。[/b]
+必須：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3789836701]Minidoracat UI Library[/url]｜マルチプレイの専用サーバーのみ対応｜途中からでも追加できます
+⚠️ [b]マルチプレイのサーバーで一度でも使ったワールドからは外せません。[/b]外すと、全プレイヤーがワールドに入れなくなります（B42 本体の仕様）。
 
-[h2]📦 必要なもの[/h2]
-[list]
-[*] 必須 UI フレームワーク：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3789836701]Minidoracat UI Library[/url]
-[*] サーバーと全プレイヤーに両方の MOD を同じバージョンで導入してください。更新後はサーバーとゲームの両方を再起動してください
-[*] [b]途中追加・削除：[/b]追加は可能。一度サーバーで導入したワールドからは外せません。外すと全プレイヤーがワールドに入れなくなります（B42 本体の仕様。詳しくはガイドを参照）
-[*] [b]対応言語：[/b]繁體中文、简体中文、English、日本語、한국어、Русский、Español、Português、Türkçe、Français、Polski、Deutsch（翻訳の問題はお知らせください）
-[/list]
+[h2]✨ 3つのポイント[/h2]
+[h3]ショップで買い、プレイヤーとも売り買い[/h3]
+ショップでは物資を決まった価格で買えます。自分の物は出品やオークションで売れ、欲しい物は買い注文を出して届けてもらえます。
+
+[h3]ラジオで市場の新着をチェック[/h3]
+[img]https://images.steamusercontent.com/ugc/13547094321449751857/37164376EC41942FB2DEE8BCBDC5F64D2CB38612/[/img]
+サーバー管理者が置いた取引ステーションが、新着出品のまとめを定期的に文字で配信します。受信範囲内で、対応するラジオやカーラジオを「マーケットラジオ」に合わせると表示されます。
+
+[h3]サーバーの設定はゲーム内で変更[/h3]
+商品、価格、報酬、税率は「経済管理コンソール」で変更でき、お金の流れのレポートも見られます。変更はすべて記録に残ります。
 
 [h2]🚀 はじめ方[/h2]
 [olist]
-[*] 「[」キーまたはファミリーツールバーのお金袋アイコンで「経済センター」を開きます。端末から離れていると閲覧のみで、上部に最寄りの端末が表示されます
-[*] マップ上の ATM か管理者が設置した端末に近づき、右クリック「経済ターミナルを使う」で取引できます
-[*] 「報酬」ページでデイリーのオンライン報酬を受け取り、サバイバーコインを貯めましょう
-[*] ショップ・マーケット・オークションで売買し、購入品は「受信箱」で受け取ります
+[*] [b]経済センターを開く：[/b]「[」キーを押すか、ツールバーのお金袋アイコンをクリック
+[*] [b]毎日の報酬を受け取る：[/b]その日のオンライン時間が条件に届いたら、「報酬」ページでコインを受け取る
+[*] [b]ターミナルへ行く：[/b]「案内する」が表示されたら押し、金色の矢印をたどる
+[*] [b]売り買いする：[/b]そばで右クリック →「経済ターミナルを使う」
 [/olist]
 
-[h2]✨ 主な機能[/h2]
-[list]
-[*] [b]ログイン名とウォレット[/b]：Steam アカウントを変えても同じログイン名なら 2 通貨の残高を引き継ぎます。統合済みの口座は引き続き共通です。
-[*] [b]ショップと市場[/b]：売買、オークションへの入札、買い注文ができます。納品時に品目ごとの個数を確認できます。ショップは固定時刻や毎日ランダムな時刻に分けて買い取りができます
-[*] [b]出品申請[/b]：初期設定でアイテムごとに申請、賛同、進捗確認ができます。管理者は一括審査やカテゴリ変更のほか、審査を無効にして対象アイテムの出品を許可できます。
-[*] [b]プレイヤー間送金[/b]：サーバーの設定で許可されていれば送金できます
-[*] [b]端末とラジオ[/b]：矢印で端末まで案内し、ラジオで相場をお知らせします
-[*] [b]受信箱[/b]：購入品や返品はキャラクターの死亡後も受け取れます
-[*] [b]報酬とシーズン[/b]：毎日の報酬や生存日数に応じた報酬を獲得できます
-[*] [b]管理コンソール[/b]：取引レポートや過去のアカウントを確認できます。書き込み権限を持つ管理者は理由を入力して自分の口座に入金できます。入金はすべて監査ログに記録されます
-[*] [b]他 MOD の有料枠[/b]：追加枠を購入またはレンタルできます
-[/list]
-📖 [b]機能の詳細、サーバー導入と管理、よくある質問：[/b][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817846538]Economy Mod Guide: Player Features, Server Setup & Administration[/url]（英語）
+[h2]❓ よくある質問[/h2]
+[b]シングルや自分で立てた Host でも使える？[/b]使えません。マルチプレイの専用サーバーのみ対応です。
+[b]コインはどうやって手に入れる？[/b]毎日一定時間オンラインになると受け取れます。同じキャラクターで決まった日数を生き延びたときの報酬や、ほかのプレイヤーへの販売でも手に入ります。
+[b]見られるのに買えないのはなぜ？[/b]ターミナルと同じ階で、2 タイル以内に近づいてください。マップ上の ATM も初期設定では使えます。見つからないときは管理者に聞いてください。
+[b]買った物はどこに届く？[/b]ショップとマーケットで買った物はその場で受け取れます。入りきらないときは、もう一度確定すると全部まとめて「受信箱」に届きます。オークションの落札品は、落札時にターミナルのそばにいればその場で、いなければ「受信箱」で受け取れます。
+[b]出品できないアイテムがあるのはなぜ？[/b]アイテムを選ぶ画面に理由が出ます。カテゴリが未開放なだけで、サーバーが申請を受け付けていれば、ターミナルの「マーケット」→「出品申請」から申請できます。
+[b]サーバー管理者：42.23 に更新したら全ページがタイムアウトする？[/b]サーバーを止めてバックアップを取り、詳しい説明にある 42.23 の手順で経済データのフォルダーを処理してください。
 
-[h2]🔗 Minidoracat の MOD 一覧[/h2]
-すべての MOD を[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3809297109]Minidoracat 全シリーズ コレクション[/url]にまとめています。必要なものを選んでサブスクライブしてください。
-作者のサーバー：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3855020552]Minidoracat B42 PVE サーバー MOD コレクション[/url]（台湾ホスト・PVE 専用）。
+[h2]➕ ほかにもあります[/h2]
+アイテムをウィンドウにドラッグして出品でき、過去 30 日の取引価格もわかります／消費、保有資産、生存のランキングがあります／サーバーが許可していれば、送金やショップへの売却もできます。
+📖 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817846538]詳しい説明：各ページの使い方、サーバー導入、管理コンソール、権限[/url]（英語）
 
-[h2]💬 フィードバックとコミュニティ[/h2]
-[list]
-[*] [url=https://github.com/Minidoracat/MinidoracatEconomyFor42/issues]GitHub Issues[/url]
-[*] [url=https://discord.gg/Gur2V67]Discord[/url]
-[/list]
+[h2]📦 任意MODと対応言語[/h2]
+任意：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3763913359]Minidoracat MiniMap[/url]（地図にターミナルと ATM を表示）｜[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3813972279]Minidoracat Vehicle Manager[/url]（コインで車両の枠を購入・レンタル）
+サーバーと全プレイヤーに本 MOD と UI Library の同じバージョンが必要です。更新後はサーバーとゲームの両方を再起動してください。
+対応言語：繁體中文、简体中文、English、日本語、한국어、Русский、Español、Português、Türkçe、Français、Polski、Deutsch（翻訳の問題はお知らせください）
 
-[h2]☕ 作者を応援[/h2]
-MOD は永久に無料、ソースは GitHub で公開。支援はサーバーと MOD 開発に使います。
-[url=https://ko-fi.com/minidoracat][img]https://raw.githubusercontent.com/Minidoracat/workshop-resources/refs/heads/main/badges/badge_kofi.png[/img][/url] [url=https://github.com/Minidoracat/MinidoracatEconomyFor42][img]https://raw.githubusercontent.com/Minidoracat/workshop-resources/refs/heads/main/badges/badge_github.png[/img][/url]
+🔗 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3809297109]Minidoracat 全シリーズ[/url]｜[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3855020552]作者のサーバーのMODコレクション[/url]（台湾ホスト・PVE 専用）
+💬 [url=https://github.com/Minidoracat/MinidoracatEconomyFor42/issues]不具合の報告（GitHub）[/url]｜[url=https://discord.gg/Gur2V67]Discord[/url]
+☕ 役に立ったら、このページで 👍 をお願いします。MODはずっと無料です。[url=https://ko-fi.com/minidoracat]コーヒーをおごる[/url]こともできます。
 
-[b]#Minidoracat[/b]
-
-[b]Workshop ID:[/b] 3801482125
-[b]Mod ID:[/b] MinidoracatEconomyFor42
+Workshop ID: 3801482125
+Mod ID: MinidoracatEconomyFor42

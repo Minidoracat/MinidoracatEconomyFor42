@@ -8,26 +8,25 @@
 The mod on Steam Workshop:
 https://steamcommunity.com/sharedfiles/filedetails/?id=3801482125
 [olist]
-[*] [b]Open the Economy Center[/b] with the "[" key (rebindable in Key Bindings) or the money pouch icon in the family toolbar; the icon shows a count when your Mailbox has items to claim, and a red dot when nothing is waiting there but your daily check-in is ready.
-[*] [b]Find a terminal[/b]: away from a terminal you can only browse; the top bar shows the direction and distance of the nearest terminal or ATM, and [b]Guide me[/b] shows the way with a golden arrow.
+[*] [b]Open the Economy Center[/b] with the "[" key (rebindable in Key Bindings) or the money pouch icon in the family toolbar. A number on the icon counts items waiting in your Mailbox; a red dot means nothing is waiting there but your daily check-in is ready.
+[*] [b]Find a terminal[/b]: by default you can browse and claim daily rewards from anywhere, but trading needs a terminal nearby. When you see [b]Guide me[/b], press it and follow the golden arrow.
 [*] [b]Trade at a terminal[/b]: to trade, list or claim items, walk up to a map ATM or an admin-built terminal and right-click [b]Use economy terminal[/b].
 [*] [b]Daily reward[/b]: claim your daily online reward on the Rewards page to start earning Survivor Coins.
-[*] [b]Buy and sell[/b] in the shop, market or auctions; items arrive in your Mailbox and can be claimed at any terminal.
+[*] [b]Buy and sell[/b] in the shop, market or auctions. Shop and market purchases are handed to you directly; if they don't fit, confirm once more and the whole order goes to your Mailbox. If you win an auction while at a terminal and have room, you get the item right away; otherwise it waits in your Mailbox, which you can open at any terminal.
 [/olist]
 [b]Server owners[/b]: installation, permissions and external tools start at "⚙️ Deployment checklist".
 === 🧰 Wallet
 {{img:01-economy-center-wallet-en.jpg}}
 [list]
-[*] [b]Two currencies[/b]: one chip per currency at the top of the window shows the available and reserved amounts; the server can rename them and change icons.
-[*] [b]Summary cards[/b]: four cards above the wallet show the available balance, reserved, this month's income and this month's spending, and say so while this month's records are still loading.
+[*] [b]Two currencies[/b]: the top of the window shows the available and reserved amounts of each; the server can rename them and change icons.
 [*] [b]Player ID[/b]: your login account (not your character name) sits at the bottom of the navigation rail, red while unverified; click it to open the full account name and copy it, and give it to an admin when you need help.
 [*] [b]Legacy aliases[/b]: earlier merges show both the wallet account and your current login.
 [/list]
 [h3]Statement[/h3]
 [list]
-[*] [b]Filters[/b]: one filter row (period, keyword, type, custom dates); click the Time or Amount column header to sort.
-[*] [b]Counterparty and note[/b]: the other side of the trade (a player, the system or an outside source) is in the Counterparty column; transfer fees and the sales tax taken on a sale follow the note; market and auction trades name the item ("Flashlight x1 · seller").
-[*] [b]Card[/b]: click any line for its card: item, amount (green in, red out), time and balance after; the transaction ID sits under Technical info.
+[*] [b]Sorting[/b]: click the Time or Amount column header.
+[*] [b]Note[/b]: transfer fees and the sales tax taken on a sale follow the note; market and auction trades name the item.
+[*] [b]Card[/b]: click any line to open it; the transaction ID sits under Technical info.
 [*] [b]Slot payments[/b]: read "Entitlement purchase/renewal/refund" with the product name.
 [/list]
 [h3]Balance details and This month[/h3]
@@ -44,13 +43,15 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3801482125
 [/list]
 === 🧰 Player transfers
 A server option; it only appears once the server allows it.
+{{img:transfer-en.gif}}
+[i]Enter the recipient and amount; the fee and total charged are shown before you confirm.[/i]
 [list]
-[*] [b]Transfer button[/b]: the wallet page has a gold Transfer button that sends an enabled currency straight to another player.
-[*] [b]At a terminal[/b]: by default it only works at a terminal or ATM; elsewhere the button is disabled and says where the nearest terminal is.
-[*] [b]Before you confirm[/b]: after you fill in the recipient, amount and note, the screen shows the fee, the total charged, your balance afterwards and today's remaining limit; the confirm button spells out who gets how much.
+[*] [b]How to send[/b]: press Transfer on the wallet page, pick an enabled currency, fill in the recipient, amount and note, press Next, check it and send.
+[*] [b]At a terminal[/b]: by default it only works at a terminal or ATM.
 [*] [b]Fee[/b]: paid by the sender on top of the amount.
 [*] [b]Recipient[/b]: the box lists online players and recent recipients; for offline players type the full account name, matching case.
-[*] [b]After sending[/b]: the recipient is notified, and the statement records it as Sent and Received. A resend never charges twice and [b]a sent transfer cannot be undone[/b].
+[*] [b]After sending[/b]: the statement records it as Sent and Received, and the recipient is notified if online. [b]Transfers cannot be undone[/b].
+[*] [b]No reply (timed out)[/b]: check your statement first to see whether it was sent. Pressing confirm again in the same window without changing anything never charges twice; closing the window and filling it in again is a new transfer.
 [*] [b]Limits[/b]: per-transfer and daily limits, and how many days a new account waits before sending, are set by the server.
 [/list]
 === 🧰 Economy terminals
@@ -62,10 +63,8 @@ A server option; it only appears once the server allows it.
 [h3]Guide me[/h3]
 {{img:07-nearest-terminal-en.jpg}}
 [list]
-[*] [b]Direction and distance[/b]: away from terminals the top bar shows the nearest terminal or ATM's direction and distance (and whether it is upstairs or downstairs).
-[*] [b]Guide me[/b]: a golden arrow beside your character points the way; once the terminal is on screen, the arrow moves over to it. It stops on arrival (or press Stop).
-[*] [b]Without remote opening[/b]: the hotkey or toolbar icon outside a terminal points the arrow at the nearest one instead.
-[*] [b]Trade blocked[/b]: a "not at a terminal" message also gives the nearest terminal's direction.
+[*] [b]Guide me[/b]: away from terminals, when at least one is known, the top bar shows the direction and distance of the nearest terminal or ATM (and whether it is on another floor). Press Guide me and a golden arrow appears beside your character; it stops on arrival, or when you press Stop.
+[*] [b]Without remote opening[/b]: the hotkey or toolbar icon outside a terminal points the arrow at the nearest known one instead.
 [/list]
 [h3]Terminals and ATMs on the map[/h3]
 [list]
@@ -78,74 +77,66 @@ A server option; it only appears once the server allows it.
 [h3]Protection[/h3]
 [list]
 [*] [b]Machine and catgirl terminals[/b]: cannot be destroyed by zombies, weapons, animals or fire.
-[*] [b]Cabinets and map ATMs[/b]: players cannot remove registered cabinets or supported map ATMs; only admins can.
-[*] [b]Not covered[/b]: map ATMs are not protected from fire, explosions or removal by other mods, and ATMs already removed are not put back.
+[*] [b]Cabinets and map ATMs[/b]: only terminal admins can remove registered cabinets. By default only they can remove map ATMs too; the server owner can open that to every player.
+[*] [b]Not covered[/b]: map ATMs are not protected from fire, explosions or removal by other mods, and ATMs already removed are not put back; registered vanilla cabinets can still burn.
 [/list]
 === 🧰 System shop
-{{img:02-shop-buy-dialog-en.jpg}}
+{{img:shop-buy-en.gif}}
+[i]Open the terminal, pick the canned corn, press Max to fill in the quantity and confirm to pay; once today's lots are gone it shows "Sold out".[/i]
 [list]
 [*] [b]Fixed prices[/b]: buy at fixed server prices, with per-player or server-wide daily limits.
-[*] [b]Title bar[/b]: shows today's sell-back allowance and the countdown to the limit reset.
-[*] [b]Buying and selling[/b]: buy with each row's button; sell back with Sell on the card (rows that are buyback only carry the Sell button themselves); entries that ran out show "Sold out".
-[*] [b]Buy window[/b]: shows only the quantity, total, your balance after and whether it fits your bag; specs and limits are under Details and limits.
-[*] [b]Quantity[/b]: type it in, or press Max for the most this order can buy (or sell); the server owner sets how many units one order may carry (default 10), and one order holds at most 100 pieces.
+[*] [b]Buying and selling[/b]: at a terminal, right-click "Use economy terminal", open Shop and press the product's buy button; sell back with Sell on the card (rows that are buyback only carry the Sell button themselves).
+[*] [b]Quantity[/b]: type it in or press Max; the server owner sets how many units one order may carry (default 10), and one order holds at most 100 pieces.
 [*] [b]Currencies[/b]: Survivor Coin and Cat Coin sell and buyback prices are set per entry; each trade uses the currency you choose, and [b]no quote never means free[/b].
 [/list]
 [h3]Selling back (buyback)[/h3]
 [list]
 [*] [b]As good as new[/b]: when buyback is enabled you can sell items as good as new back to the server.
-[*] [b]Food[/b]: only needs to be uneaten (cooked, burnt, frozen or stale is fine).
-[*] [b]Scheduled buyback[/b]: the server owner can choose when each product opens for buyback and how many lots open each time. The shop shows the next time and lot count. For example, a limit of 40 lots of eggs can open in two batches of 20. Unused lots carry over until the daily reset. Neither your coin allowance nor the server's refreshes between batches. Products without a schedule remain open all day.
-[*] [b]Daily random buyback[/b]: set ranges for batches per day and lots per batch, a time window and a minimum gap. For example, open 40 lots in 3 to 5 batches of 5 to 15 lots, at least 120 minutes apart. Each product gets one schedule per day for the whole server. Restarting does not reroll it. After saving, admins can reopen the product's schedule to see today's draw.
+[*] [b]Food[/b]: it must be a full portion, not rotten and not poisonous; fertilized eggs are refused. Cooked, burnt, frozen or stale is fine.
+[*] [b]Scheduled buyback[/b]: the server owner can choose when each product opens for buyback and how many lots open each time, for example a daily limit of 40 lots in two batches of 20. The shop shows the next time and lot count. Unused lots carry over until the daily reset; neither your coin allowance nor the server's refreshes between batches. Products without a schedule stay open all day.
+[*] [b]Daily random buyback[/b]: the server owner can also set ranges for batches per day and lots per batch, a time window and a minimum gap, for example 3 to 5 batches of 5 to 15 lots, at least 120 minutes apart. Each product gets one schedule per day for the whole server, and restarting does not reroll it. After saving, admins can reopen the product's schedule to see today's draw.
 [*] [b]Sell window[/b]: see how many lots the shop can still take and how many you can sell from your main inventory. Fixed schedules show the next opening time. Random schedules only say whether more lots will open today. The window also lists rejected items and why.
-[*] [b]Radios and maps sell in lots[/b]: radios and walkie-talkies sell one lot at a time (same tuned channel and saved channels), maps one area at a time; the sell window says how many more can be sold afterwards. New radios mostly differ from each other, so they sell one by one.
+[*] [b]Radios and maps sell in lots[/b]: radios and walkie-talkies sell one lot at a time (same tuned channel and saved channels), maps one area at a time; sell the rest afterwards. New radios mostly differ from each other, so they sell one by one.
 [*] [b]Buyback only[/b]: an entry the admin took off sale but still buys back shows "Buyback only" with its buyback price: you can sell it, not buy it.
 [/list]
 [h3]Name on delivery[/h3]
 [list]
-[*] Some entries have a name set by the server (for example a loot box renamed by another mod).
-[*] The row shows that name first with the item's own name below.
-[*] The item you get carries it, and it sells back to the same entry.
+[*] Some entries have a name set by the server (for example a loot box renamed by another mod); the item you get carries it, and it sells back to the same entry.
 [/list]
 === 🧰 Player market
 {{img:03-market-browse-en.jpg}}
 [h3]Listing and browsing[/h3]
 [list]
 [*] [b]List[/b]: at a terminal, press List an item (top right) to sell from your bag at a fixed price; identical items can go in one lot.
-[*] [b]Tabs[/b]: Browse, My listings and History let you browse, search, filter, sort and buy every listing on the server.
-[*] [b]Rows[/b]: show the item's key state (condition, blade head, sharpness, ammo, charge, freshness, clothing holes…).
-[*] [b]Card[/b]: click a row for its card, with condition and sharpness as bars and the Buy or Cancel listing button on the card.
-[*] [b]Search[/b]: one search box finds items and sellers; item names work in your game language or in English.
-[*] [b]One seller only[/b]: sellers are suggested as you type; pick one for a removable "Seller: name" filter. The same goes for auction, auction history and buy-order search.
-[*] [b]Fees[/b]: the seller pays the sales tax; listing fees are not refunded; unsold listings return to your mailbox when they expire.
-[*] [b]Rules[/b]: tax and fee sit beside the market title; the Rules button (top right) has the full text.
+[*] [b]Buying and cancelling[/b]: click a row to open its card; the Buy or Cancel listing button is on it.
+[*] [b]Search[/b]: one search box finds items and sellers; item names work in your game language or in English. Sellers are suggested as you type; pick one to see only that seller's listings. Auction, auction history and buy-order search work the same way.
+[*] [b]Fees[/b]: by default listing costs 2% of the price, not refunded, and the seller pays a 5% sales tax when it sells. Both round up, and the server owner can change them. Unsold listings return to your mailbox when they expire.
 [/list]
 [h3]Listing requests[/h3]
 {{img:14-listing-requests-en.jpg}}
 [list]
-[*] [b]Request an item type[/b]: by default, you can ask at a terminal to list an item if only its category is closed. You keep the item and pay nothing. Each account can have 5 requests pending.
+[*] [b]Request an item type[/b]: for items whose category alone is closed, while the server accepts requests (on by default). Unequip the item, put it directly in your main inventory, then at a terminal open Market > Listing requests > Request from backpack. You keep the item and pay nothing. Each account can have 5 requests pending.
 [*] [b]Support and follow[/b]: one pending request per item type, server-wide. Its author counts as the first supporter. You can support up to 20 other requests without owning the items. Withdrawing support does not cancel a request. Popularity never grants approval.
 [*] [b]Results[/b]: the market shows progress and counts. Participants get a new result indicator. Approval allows the type, but you still have to list the item. After a rejection, everyone must wait 7 days to request that type again unless an admin opens it sooner.
 [/list]
 [h3]Drag in or right-click[/h3]
+{{img:list-item-en.gif}}
+[i]Drag a Firefighter Axe into the market window, let go and enter a price to list it; the last 30 days' market price is shown below.[/i]
 [list]
-[*] [b]Drag items in[/b]: drag an item from your bag, a bag you carry, a container or the floor onto the market, auction or shop page of the Economy Center to open the listing, auction or sell window with that item already picked.
-[*] [b]While you drag[/b]: the window says what will happen or why it cannot take the item.
+[*] [b]Drag items in[/b]: drag an item from your bag, a bag you carry, a container or the floor onto the market, auction or shop page of the Economy Center and let go to list, auction or sell it.
 [*] [b]Items outside the top level of your main inventory[/b]: are moved there first with the vanilla action.
 [*] [b]Item right-click "Economy"[/b]: "List on the market", "Start an auction", and "Sell to the shop" for items the shop buys back. Unavailable entries are greyed out and explain why on hover.
 [*] [b]Heavy items[/b] such as generators can be listed, auctioned or sold while held in both hands; a standing generator's right-click menu has the same entries and picks it up with the vanilla action first.
 [/list]
 [h3]Market price[/h3]
 [list]
-[*] When you list or start an auction, the price step shows how many of the same item sold in the last 30 days, the median per piece and the lowest to highest price.
-[*] The server works this out about 3 minutes after it starts and every 6 hours after.
-[*] Until then it reads "Market price data is being prepared" and asks again by itself.
+[*] When you list or start an auction, the price step shows what the same item sold for in the last 30 days (number of sales, median per piece, lowest to highest price).
+[*] The server works this out about 3 minutes after it starts and every 6 hours after; until then it reads "Market price data is being prepared".
 [/list]
 [h3]Item names and special items[/h3]
 [list]
 [*] [b]Original names stay with the item[/b]: names the game gives an item (book titles, magazine and newspaper titles, photos, the name on a badge or dog tag, engraved rings and so on) are kept when listed; the row reads "Magazine (original title)" and the buyer gets that very copy.
 [*] [b]Names given by other mods[/b] (such as loot box names): show as "Custom name: ...".
-[*] [b]Row title[/b]: still the item's own name.
 [*] [b]Kept out of the economy[/b]: some mods keep their items out; the picker says "This item can't be traded through the Economy (set by another mod)" and the item stays in your bag at no charge.
 [*] [b]Every piece is different[/b] (such as a capsule holding a vehicle): these list on the market and at auction one per listing, the buyer gets that very piece with everything inside, and the row shows the mod's description. They can't be used in buy orders or sold to the shop.
 [/list]
@@ -153,31 +144,31 @@ A server option; it only appears once the server allows it.
 {{img:04-auction-en.jpg}}
 [list]
 [*] [b]Create[/b]: choose a starting price and duration: pick 1 to 72 hours or type a custom number of minutes (1-72 hours by default; the server can change the range).
-[*] [b]Bids[/b]: reserve funds; being outbid releases them.
-[*] [b]End[/b]: the winner gets the items, the seller gets the price after tax, and unsold items return.
-[*] [b]Bid history[/b]: every auction has one.
-[*] [b]My auctions and My bids[/b]: listed separately, each with a count.
+[*] [b]Bids[/b]: your bid is held until someone outbids you. Once there is a bid, the seller can't cancel the auction.
+[*] [b]Fees[/b]: same rates as the market. The listing fee is taken from the starting price, the sales tax from the winning bid.
+[*] [b]End[/b]: the winner gets the items and the seller gets the price after tax. With no bids, the items go back to the seller.
 [/list]
 [h3]Auction card[/h3]
 {{img:13-auction-card-en.jpg}}
 [list]
-[*] [b]It shows[/b]: whether you lead, time left, the next minimum bid and what you hold.
-[*] [b]Buttons[/b]: Bid (or Raise) and History are on the card.
+[*] Click a row to open its card; Bid, Raise and that auction's bid history are on it.
 [/list]
 === 🧰 Buy orders
 [h3]Creating a buy order[/h3]
+{{img:buy-order-en.gif}}
+[i]Any of three kinds of axe, durability at least 50%, 150 each; the lines below show how much is held and the listing fee.[/i]
 [list]
 [*] [b]Where[/b]: at a terminal open Buy orders, then Create buy order. Pick the item and quantity (up to 50).
-[*] [b]Several types[/b]: after picking the item, press "+ Also accept..." to add more, up to 10 types per order, all at the same price and condition; press a type's tag to take it off. Lists show the order as "Axe (3 types)".
-[*] [b]Condition[/b]: Any condition, New only, or Durability at least a percentage; for tools with a head, such as axes, the lower of the body and the head counts.
-[*] [b]Payment options[/b]: up to three: a price each in a currency, or one kind of item from your bag at so many per unit.
+[*] [b]Several types[/b]: after picking the item, press "+ Also accept..." to add more; click a type's tag to remove it. Up to 10 types per order, all at the same price and condition.
+[*] [b]Condition[/b]: Any condition, New only, or Min. durability; for tools with a head, such as axes, the lower of the body and the head counts.
+[*] [b]Payment options[/b]: up to three. Each currency can be used once, at a price each; barter takes one kind of item from your bag, at so many per unit. Items per unit times the quantity wanted can't exceed 50 or the number you have.
 [*] [b]Held at creation[/b]: payment coins are held at once and payment items are taken from your main inventory.
 [*] [b]Listing fee[/b]: each coin option pays the market listing fee once; item options are free.
 [*] [b]Mailbox and limits[/b]: an open buy order takes one mailbox slot; how long it runs and how many you may have open depend on the server.
 [/list]
 [h3]Delivering[/h3]
 [list]
-[*] [b]Deliver[/b]: a seller opens an order on the Browse tab of Buy orders at a terminal, picks one payment option and delivers, in parts if they like. The delivery list always shows the count for each group. If a name is shortened, select it to see the full name and condition below.
+[*] [b]Deliver[/b]: a seller opens an order on the Browse tab of Buy orders at a terminal, picks one payment option and delivers, in parts if they like. If a name is shortened, select that group to see the full name and condition.
 [*] [b]Orders for several types[/b]: any type on the list counts, one type per delivery. The details list every type, and searching for any of them finds the order.
 [*] [b]Tax[/b]: coins pay the market sales tax; items do not.
 [*] [b]Mailed[/b]: delivered goods are mailed to the buyer, even if the buyer is offline or their mailbox is full.
@@ -192,65 +183,66 @@ A server option; it only appears once the server allows it.
 [h3]Closing and records[/h3]
 [list]
 [*] [b]Closing[/b]: an order ends when it is filled, cancelled or expired. Unused held money goes back to your wallet, payment items are mailed back, and the listing fee is not refunded.
-[*] [b]Cancelling[/b]: asks you to confirm (Keep order / Cancel order).
 [*] [b]Your own order[/b]: you cannot deliver or ask on it.
-[*] [b]Records[/b]: the History tab, Market - History, the wallet statement (created, deal, raised, hold released) and the mailbox all show them.
+[*] [b]Records[/b]: the History tab, Market - History, the wallet statement and the mailbox all show them.
 [/list]
 === 🧰 Mailbox
 {{img:10-mailbox-en.jpg}}
 [list]
-[*] [b]What arrives[/b]: purchases, wins, cancellations and returns; claim one by one or with "Claim all".
+[*] [b]What arrives[/b]: purchases and auction wins that weren't handed to you directly, cancellations and returns, and goods delivered to your buy orders. At a terminal, claim one by one or with "Claim all".
 [*] [b]Returns after a rollback[/b]: the server keeps a record of items returned by the server or an admin until you claim them. Collect them from your mailbox as usual.
 [*] [b]Bag too full[/b]: the pieces that fit are handed over and the rest waits in the letter until you make room; the message gives each piece's weight and how much room you need.
 [*] [b]Heavy items[/b]: skip the bag: one per claim, straight into both hands. If your hands already hold a heavy item, the letter waits until you put it down.
 [*] [b]Death[/b]: unclaimed items survive your character's death.
-[*] [b]Limit[/b]: the mailbox has a slot limit; unclaimed mail plus your listings, auctions and open buy orders count towards it. The title bar shows Waiting and Slots, and turns red when full.
+[*] [b]Limit[/b]: unclaimed mail, your listings, auctions and open buy orders all take mailbox slots. When it's full you can't buy or bid, even if your bag has room; claim some mail first.
 [/list]
 === 🧰 Rewards, seasons and leaderboards
-{{img:05-rewards-milestones-en.jpg}}
+{{img:reward-claim-en.gif}}
+[i]Once you have been online long enough, press Claim and the coins are yours.[/i]
 [list]
 [*] [b]Daily online rewards[/b]: unlock with connected time that day; how many, the thresholds and the amount of each claim are set by the server (for example 30 for the first claim, then 20 each). Collecting late never delays the next one.
-[*] [b]Progress[/b]: a progress bar shows today's online minutes and the threshold, and the claim button shows the amount of the next claim; a gold "Ready" beside Rewards means one can be claimed.
-[*] [b]Login streak[/b]: a day counts once your online time reaches the first check-in threshold, claimed or not; a "Login streak" pill at the top of the Rewards page shows the days, and the daily check-in rules show your best and whether today counted. A day the server was up long enough without you reaching it resets the count; days the server was down or the daily check-in was off never break it. It is a record only, with no extra rewards; admins see it on the player page.
-[*] [b]Survival milestones[/b]: paid automatically, once per milestone per account per season, from one character's survival this season; a track shows reached milestones, the next one (days to go) and those after.
+[*] [b]Reminder[/b]: a gold "Ready" beside Rewards means one can be claimed.
+[*] [b]Login streak[/b]: a day counts once your online time reaches the first check-in threshold, claimed or not. A day the server was up long enough without you reaching it resets the count; days the server was down or the daily check-in was off never break it. It is a record only, with no extra rewards; admins see it on the player page.
+[*] [b]Survival milestones[/b]: paid automatically, once per milestone per account per season, from one character's survival this season.
 [/list]
 [h3]Leaderboards[/h3]
 {{img:11-leaderboard-en.jpg}}
 [list]
 [*] [b]Monthly spending board[/b]: shown first when you open Leaderboards; per currency, who paid the system the most this month: shop purchases, listing and auction fees, sale tax, transfer fees and other mods' charges. Money between players and transfer principal do not count; entitlement refunds are taken back.
-[*] [b]Spending badges[/b]: 500, 1,500 and 3,000 this month show a bronze, silver or gold badge next to the name, for show only, with no rewards. It resets on the first reward day of each month; in the month a server updates to this version, only spending after the update counts, and the board shows where counting started.
-[*] [b]Holdings board[/b]: ranked per currency; a card on top shows your rank and total holdings, with "Go to my rank". The server can turn off this board alone.
+[*] [b]Spending badges[/b]: 500, 1,500 and 3,000 this month show a bronze, silver or gold badge next to the name, for show only, with no rewards. It resets on the first reward day of each month; in the month a server first updates to a version with this board, only spending after the update counts.
+[*] [b]Holdings board[/b]: ranked per currency. The server can turn off this board alone.
 [*] [b]Amounts[/b]: on the holdings and spending boards only your own amount is shown exactly by default; admins can make other players' amounts public.
 [*] [b]Survival board[/b]: the longest single life this season, lives not added together; finished seasons can be browsed.
 [/list]
 === 🧰 Market radio
 A server option.
+{{img:market-radio-en.gif}}
+[i]Pick "Market Radio" from the channel list and press Tune in; the next broadcast shows a text summary of the newest listings.[/i]
 [list]
 [*] [b]Broadcasts[/b]: trade stations can broadcast text market summaries (listings, sellers, newest items), shown in your own game language.
-[*] [b]Listening[/b]: turn on a radio, walkie-talkie, world radio or car radio, pick "Market Radio" from the presets and press tune. It doesn't take one of your own presets.
-[*] [b]Voice pickup[/b]: [b]off by default[/b]; the server has to turn it on.
+[*] [b]Listening[/b]: turn on a radio, walkie-talkie, world radio or car radio, pick "Market Radio" from the presets and press tune. It doesn't take one of your own presets. If it's not on the list, that device can't reach the frequency; too far away and you won't receive it.
+[*] [b]Voice pickup[/b]: [b]off by default[/b]; the server has to turn it on. For its range and limits see "Terminal and market radio settings".
 [/list]
 === 🧰 Interface and controls
 [list]
-[*] [b]Cards[/b]: in a wide enough window the row's card sits on the right side of the window with the list still beside it, and the arrow keys change the card as they move the pick; in a narrow window or with a large font, the card opens floating instead (movable, copyable, as tall as its content).
-[*] [b]No misclicks[/b]: the row itself never buys, cancels or bids, so use the buttons on the row or the card. Each row keeps one button; the other actions (the shop's Sell, the auction's History, a wanted order's Ask more and Ignore) are on the card.
+[*] [b]Cards[/b]: in a wide enough window the card sits on the right and follows the arrow keys; in a narrow window or with a large font it opens floating instead, movable and copyable.
+[*] [b]No misclicks[/b]: the row itself never buys, cancels or bids, so use the buttons on the row or the card; the shop's Sell, the auction's History and a buy order's Ask more and Ignore are on the card.
 [*] [b]Technical info[/b]: item codes and IDs sit at the bottom of the card.
-[*] [b]Rules[/b]: each page's description is one line; full rules (rates, limits, reset times, how things are calculated) sit under each page's Rules button (top right), one short heading and one line per rule.
+[*] [b]Rules[/b]: the full rules (rates, limits, reset times, how things are calculated) sit under each page's Rules button (top right).
 [*] [b]Keyboard and controller[/b]: every page works with the keyboard (Tab switches areas, arrows pick rows, Enter opens details, Esc closes a floating card; a card on the right side follows the pick and needs no closing) and a controller (A confirms, B goes back, LB/RB switch tabs).
 [*] [b]Remembered[/b]: window position, size and preferences are remembered.
 [/list]
 [h3]List or grid[/h3]
 [list]
 [*] [b]Switch[/b]: the Shop, the Market's Browse page and the Auction's Browse page have List | Grid in the toolbar above the list; List is the default, and each page remembers your choice.
-[*] [b]Grid[/b]: one large icon per item with its name and price, plus one line for the units left, the seller or the time left; click a tile to open its card, and buy, bid or sell back from the card.
+[*] [b]Grid[/b]: one large icon per item; click a tile to open its card, and buy, bid or sell back from the card.
 [*] [b]Everything else stays[/b]: search, category, currency and sort work the same in both views; My listings, My auctions and the History pages stay lists.
 [*] [b]Keyboard and controller[/b]: the arrow keys move between tiles, and Enter or A opens the card.
 [*] [b]In the options[/b]: [b]Shop: show as a grid[/b], [b]Market browsing: show as a grid[/b] and [b]Auction browsing: show as a grid[/b] under Options > MODS > Minidoracat Economy are the same settings.
 [/list]
 [h3]Hide the Economy Center button[/h3]
 [list]
-[*] [b]Shown by default[/b]: the button is the money pouch icon in the family toolbar, or a floating button without one.
-[*] [b]Hide it[/b]: untick [b]Show Economy Center button[/b] under Options > MODS > Minidoracat Economy and apply: it disappears at once and stays hidden after respawning or rejoining; tick it again to bring it back.
+[*] [b]Hide it[/b]: untick [b]Show Economy Center button[/b] under Options > MODS > Minidoracat Economy and apply. The money pouch icon (a floating button without the toolbar) disappears and stays hidden after rejoining; tick it again to bring it back.
 [*] [b]While hidden[/b]: open the Economy Center with its hotkey, rebindable under Options > Key Bindings (default "[" key).
 [/list]
 === 🧰 Paid slots for other mods
@@ -276,20 +268,13 @@ A server option.
 [h3]Needs attention[/h3]
 [list]
 [*] [b]Only problems[/b]: assets to reconcile, inconsistent legacy records, save confirmation, ledgers, shop catalog, whitelist, held listings and auctions, conservation gaps.
-[*] [b]Straight to the fix[/b]: each has a button to the page that fixes it; otherwise it reads "Nothing needs attention right now".
-[/list]
-[h3]Sidebar[/h3]
-[list]
-[*] [b]Six groups[/b]: Overview, Players, Market and shop, Money and audit, Currencies & mods, Server.
-[*] [b]Red counts[/b]: assets to reconcile and legacy records to check.
+[*] [b]Straight to the fix[/b]: each has a button to the page that fixes it. Red counts in the sidebar are assets to reconcile and legacy records to check.
 [/list]
 [h3]Last 7 days and currencies[/h3]
 [list]
-[*] [b]Last 7 days[/b]: charts daily issuance (check-ins, milestones, buyback, other) and removal with a net line, with 7-day issuance, removal and net change on the right.
 [*] [b]Scope[/b]: system issuance only (not integrations, external point deposits or admin adjustments).
 [*] [b]Click a day[/b] for that day's transactions, or Full report for Reports.
-[*] [b]Currencies at a glance[/b]: each currency's player holdings, reserves, today's issuance, conservation gap and holders; the Full supply table has the rest.
-[*] [b]Help[/b]: each page's long explanations are tucked under Help.
+[*] [b]Currencies at a glance[/b]: the Full supply table has the complete figures.
 [/list]
 === ⚙️ Reports and transactions
 {{img:12-admin-reports-en.jpg}}
@@ -297,12 +282,9 @@ A server option.
 [list]
 [*] [b]Where[/b]: Money and audit - Reports, read-only roles included.
 [*] [b]Period and currency[/b]: 7 days, 30 days, this season or a custom range (up to 60 days, counted in reward days), plus a currency.
-[*] [b]First[/b]: inflow, outflow, net change, player trade volume and active traders, each with a trend and a comparison with the previous period of the same length.
-[*] [b]Then[/b]:
+[*] [b]The five cards on top[/b]: compared with the previous period of the same length.
+[*] [b]Scroll down for[/b]:
 [list]
-[*] daily inflow and outflow bars, coloured by source, with a net line
-[*] money supply
-[*] wealth distribution
 [*] totals by source
 [*] top items (trades, value, median per piece, price range, 14-day trend)
 [*] shop sales (shares sold, revenue, days sold out, buyback cap used)
@@ -311,16 +293,14 @@ A server option.
 [/list]
 [h3]Where the numbers come from[/h3]
 [list]
-[*] [b]Daily figures[/b]: share the existing daily issuance record (kept 60 days, anonymous numbers only).
-[*] [b]Breakdown by type[/b]: starts with 0.10.0, so earlier days show only issuance and removal totals; today and incomplete days are hatched.
-[*] [b]Top items, prices and active traders[/b]: the server works them out from the last 30 days of event files, about 3 minutes after it starts and every 6 hours after, or on Regenerate (at most once a minute). They live in memory and are rebuilt after a restart.
-[*] [b]Players' market price[/b]: the 30-day price players see when listing only reads that result; nothing a player does makes the server recount.
+[*] [b]Daily figures[/b]: kept 60 days, anonymous numbers only; today and incomplete days are hatched.
+[*] [b]Top items, prices and active traders[/b]: the server works them out from the last 30 days of event files, about 3 minutes after it starts and every 6 hours after, or on Regenerate (at most once a minute); they are rebuilt after a restart. The market price players see when listing is this same result.
 [/list]
 [h3]Transactions[/h3]
 [list]
 [*] [b]Totals row[/b]: covers every matching record (not just the 200 listed, rolled-back ones excluded).
-[*] [b]Each line[/b]: amounts are coloured and signed by direction, and the second line reads "payer -> payee · fee or tax".
-[*] [b]Record card[/b]: lists every posting with balances before and after, with shortcuts to one account's or one item's transactions. Admin record cards open with Technical info expanded.
+[*] [b]Each line[/b]: the second line reads "payer -> payee · fee or tax".
+[*] [b]Record card[/b]: lists every posting with balances before and after, with shortcuts to one account's or one item's transactions.
 [/list]
 === ⚙️ Server settings and buy orders
 [list]
@@ -334,7 +314,6 @@ A server option.
 [*] [b]Per player[/b]: Settings has "Max buy orders per player" (0-50, default 5, 0 = players cannot post).
 [*] [b]Market options reused[/b]: duration, listing fee, sales tax and the price limits come straight from the market options; there are no separate ones.
 [*] [b]Server limit[/b]: at most 500 buy orders at once; when full, players see "The server has no room for more buy orders".
-[*] [b]Mailbox[/b]: each open buy order takes one mailbox slot of its owner.
 [/list]
 [h3]Admin "Buy orders" tab[/h3]
 [list]
@@ -360,8 +339,8 @@ A server option.
 [*] [b]Delisting[/b]: only stops sales: also turn off buyback, or delete the entry, to retire it.
 [*] [b]Entry cap[/b]: under Settings - System shop (default 200, up to 1000).
 [*] [b]Units per order[/b]: how many units a player may buy or sell back at once, under Settings - System shop (default 10, up to 100); one order holds at most 100 pieces, so entries with more pieces per unit allow fewer units.
-[*] [b]Buyback[/b]: takes only items as good as new; food only needs to be uneaten (cooked, burnt, frozen or stale is fine).
-[*] [b]Cat Coin buyback limits[/b]: default to 0 (off); raise them explicitly to allow it.
+[*] [b]Buyback[/b]: under Settings - System shop turn on "System buyback enabled" (off by default), then enable buyback on the entry and set its buyback price. For what it accepts, see "Selling back" under "System shop".
+[*] [b]Daily buyback limits[/b]: for each currency, both the per-account and the server-wide limit must be above 0. Survivor Coin defaults to 500 per account and 20,000 server-wide; both Cat Coin limits default to 0, so raise both to buy back in Cat Coins.
 [/list]
 [h3]Name on delivery[/h3]
 [list]
@@ -399,7 +378,7 @@ A server option.
 [tr][td]Maps[/td][td]Cartography[/td][/tr]
 [/table]
 [list]
-[*] [b]Open by default[/b]: the categories holding placed alarm clocks (Household), hollow books (Literature) and the few movables in Camping, Gardening and Material, so they become listable with 0.7.0; exclude them in the whitelist if you don't want that.
+[*] [b]Open by default[/b]: the categories holding placed alarm clocks (Household), hollow books (Literature) and the few movables in Camping, Gardening and Material; exclude them in the whitelist if you don't want that.
 [*] [b]Never listable[/b]: live animals and annotated maps (stash maps), whatever the whitelist says. Plain maps can be traded once their category is open, but markers a player drew on them don't go along; the Economy Center warns once before a map is sent.
 [*] [b]Empty first[/b]: bags and key rings must be empty.
 [/list]
@@ -427,21 +406,19 @@ A server option.
 [h3]Map ATMs[/h3]
 [list]
 [*] [b]Two settings[/b]: Settings - General has "Use map ATMs as terminals" (on by default) and "Allow players to remove map ATMs" (off by default); they are independent.
-[*] [b]Protection scope[/b]: it does not cover fire, explosions or removal by other mods, and ATMs already removed are not put back.
-[*] [b]Remembered ATMs[/b]: when on, the server remembers map ATMs in areas it has loaded; players' Guide me counts them among the nearest places and, with MiniMap, they show on the minimap and world map.
+[*] [b]Protection scope[/b]: see "Protection" under "Economy terminals".
 [*] [b]Removed ATMs[/b]: skipped when a player loads that square.
 [/list]
 [h3]Custom terminals[/h3]
 [list]
 [*] [b]Building[/b]: machine and catgirl styles sit in the build menu's Furniture category; only terminal admins (on an admin role list and with the native add-item permission) can see, build and remove them.
-[*] [b]Indestructible[/b]: zombies, weapons, animals and fire cannot destroy them.
 [*] [b]Registering[/b]: once placed, right-click "Register as economy terminal (ATM, no radio)" or "Register as economy terminal (trade station, with market radio)"; both trade the same, only the radio differs.
 [*] [b]Switching[/b]: "Remove terminal registration" first, then register again; no need to rebuild.
-[*] [b]Vanilla cabinets[/b]: once registered, players cannot remove, move or dismantle them, but they can still burn; for full protection use a custom terminal.
+[*] [b]Vanilla cabinets[/b]: once registered, players cannot remove, move or dismantle them; for protection from fire as well, use a custom terminal.
 [/list]
 [h3]Market radio[/h3]
 [list]
-[*] [b]Market summaries[/b]: trade stations broadcast them on a timer, each player seeing their own game language (the old "market radio language" setting is gone); interval 0 stops only the summary. ATMs never broadcast.
+[*] [b]Market summaries[/b]: trade stations broadcast them on a timer, ATMs never do; interval 0 stops only the summary.
 [*] [b]Voice pickup[/b]: "Trade station voice pickup" under Settings - Market radio is [b]off by default[/b].
 [*] [b]Once on[/b]: it still needs server voice chat enabled and follows each player's push-to-talk or voice activation; nearby and lower-floor devices may hear it, so it is not private chat.
 [*] [b]Not fully tested yet[/b]: general chat relay and the various distance cases.
@@ -464,7 +441,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [list]
 [*] The primary player uses their exact, case-sensitive server login, even after a change of Steam account. Hosts must control login access and name reuse. The mod cannot reliably distinguish recreated names, every respawn, or hosted games. Split-screen seats 2–4 are excluded.
 [*] Check-ins keep their existing settings, server caps and counters. Separate logins count separately, including previously restricted ones. Earlier merges still share a wallet, mail and check-ins even when online together. Leases stay with their original login.
-[*] Stop the server and back up all data before upgrading. Under Admin > Legacy logins, writes need permission, a reason and confirmation and are audited. Disabling sharing does not split assets or open a new wallet. Releasing a reserved name gives its next user access to existing assets. Verify ownership first. Freezing is separate.
+[*] Stop the server and back up all data before upgrading. Under Admin > Legacy logins (called Identity in older screenshots), writes need permission, a reason and confirmation and are audited. Disabling sharing does not split assets or open a new wallet. Releasing a reserved name gives its next user access to existing assets. Verify ownership first. Freezing is separate.
 [/list]
 === ⚙️ Seasons and integration plans
 [h3]Seasons[/h3]
@@ -527,7 +504,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [*] ZOMBOID_DIR: the same data folder as the game server (empty = current user's Zomboid folder)
 [*] SERVER_NAME: must match the server name
 [*] ECONOMY_DIR: empty = mod_storage/minidoracateconomyfor42/MinidoracatEconomy; if set, only that full path
-[*] COMPANION_STATE_DIR: private folder outside the economy root (keep old state)
+[*] COMPANION_STATE_DIR: required. companion's own private folder, separate from ZOMBOID_DIR, for example EconomyState next to it; not inside mod_storage, Lua/MinidoracatEconomy, Saves or db. Keep its old contents when you upgrade
 [*] REPORT_OUTPUT_DIR: reports; open a new one for 42.23 and keep old pending reports
 [/list]
 [*] In the companion folder run npm install, then keep npm start running.
@@ -615,28 +592,27 @@ With companion files in the old folder nothing is copied automatically, so that 
 [list]
 [*] [b]Dedicated multiplayer servers only[/b]: single-player and Host / co-op are not supported.
 [*] [b]Not every modded item can be traded[/b]: skipping review only lifts the category restriction on eligible items. Item type and state checks still apply.
-[*] [b]Protection has limits[/b]: map ATMs are not protected from fire, explosions or removal by other mods, and removed ATMs are not put back; registered vanilla cabinets can still burn.
-[*] [b]Radio voice[/b]: not private chat; general chat relay and the various distance cases are not fully tested yet.
-[*] [b]No backup feature[/b]: apart from World save assist, this mod never changes server settings or forces extra saves; back up with your host's tools.
+[*] [b]Protection has limits[/b]: see "Protection" under "Economy terminals".
+[*] [b]Radio voice[/b]: not private chat, see "Market radio" under "Terminal and market radio settings".
+[*] [b]No backup feature[/b]: apart from World save assist, this mod never changes server settings or forces extra saves; for what to back up, see the FAQ "Server owners: is there a backup feature?".
 [*] [b]Can't be removed from a world that has used it[/b]: every player would be unable to load the world; this is vanilla B42 behavior, see the FAQ "Server owners: can I remove this mod from a world that has used it?".
-[*] [b]Freeze time[/b]: after a crash rollback, freeze time since the last save can be undercounted.
 [/list]
 === ❓ FAQ
 [h3]Why are the buttons greyed out, browse only?[/h3]
 [list]
-[*] You are not at a terminal. The top of the Economy Center says where the nearest one is; press Guide me and follow the golden arrow.
-[*] Within 2 tiles of a map ATM or registered terminal on the same floor, the window lets you trade.
+[*] To trade, stand within 2 tiles of a registered terminal, on the same floor. Map ATMs count too by default; the server owner can turn that off.
+[*] If the top of the Economy Center shows Guide me, press it and follow the golden arrow. If not, ask an admin where the terminal is.
 [/list]
 [h3]Why can't I list my item?[/h3]
 [list]
-[*] [b]Not every modded item can be traded[/b]. The picker shows why the item cannot be listed. If only its category is closed and requests are enabled, request that item type at a terminal or support an existing request.
-[*] Live animals and annotated maps (stash maps) can never be listed, whatever the whitelist; neither can rotten food, equipped or broken items, bags or key rings with something inside, written or locked notes and paper, poisonous or poisoned food, fertilized eggs, containers with more than one fluid, or devices holding a disc or tape.
+[*] [b]Not every modded item can be traded[/b]. If only its category is closed and requests are enabled, request that item type at a terminal or support an existing request.
+[*] Live animals and annotated maps (stash maps) can never be listed, whatever the whitelist; neither can rotten food, favorite or broken items, equipped items (except heavy ones carried in both hands, such as generators), bags or key rings with something inside, written or locked notes and paper, poisonous or poisoned food, fertilized eggs, containers with more than one fluid, or devices holding a disc or tape.
 [*] The listing picker's verdict is what counts; it explains why and what to do.
 [/list]
 [h3]Why won't the shop buy my item?[/h3]
 [list]
-[*] It only buys items as good as new: full condition, unused, never repaired, not renamed, clothing without holes or dirt; food only needs to be uneaten and not rotten.
-[*] Radios: tuned and saved channels don't matter; a different charge, battery, on/off state or volume is refused, and so are hand-built ones.
+[*] It only buys items as good as new: full condition, unused, never repaired, clothing without holes or dirt. The name must be the original one, or the delivery name set for that entry. For food, see "Selling back" under "System shop".
+[*] Radios and walkie-talkies: tuned and saved channels don't matter. A different charge, battery, on/off state, volume or headphones is refused, and so is a hand-built one whose values differ from the vanilla defaults.
 [*] The sell window lists how many it won't take and why.
 [/list]
 [h3]Can I list clothing, watches, bags, keys or furniture?[/h3]
@@ -658,9 +634,10 @@ With companion files in the old folder nothing is copied automatically, so that 
 [/list]
 [h3]The system took an item out of my bag?[/h3]
 [list]
-[*] After a server crash an older save can bring back items already listed, auctioned or sold (even ones passed to someone else). Once the trade is in a world save, the copy is taken back at the holder's login with a notice and a line in My market history.
-[*] Worn, hotbar and non-empty bag items are left alone for now.
-[*] If it looks wrong, give an admin your Player ID; admins can restore it.
+[*] After a server crash an older save can bring back items already listed, auctioned or sold. Once the server confirms it is the very item the same account transferred, and the trade is in a world save, the copy is taken back at login with a notice and a line in My market history.
+[*] If that item is in another account's hands, the server owner's setting decides; by default it is left alone.
+[*] Worn, hotbar and non-empty bag items, and copies the records can't settle, are left alone for now.
+[*] If it looks wrong, give an admin your Player ID; they can restore it if a restore record was kept when it was taken.
 [/list]
 [h3]I can't hear the market radio?[/h3]
 [list]
@@ -670,8 +647,7 @@ With companion files in the old folder nothing is copied automatically, so that 
 [/list]
 [h3]Can I use radio voice as private chat?[/h3]
 [list]
-[*] No. Voice follows vanilla radio limits: the server must enable voice, it sends by your push-to-talk or voice activation setting, and nearby and lower-floor devices may hear it.
-[*] General chat relay and the various distance cases are not fully tested yet.
+[*] No, nearby and lower-floor devices may hear it. See "Market radio" under "Terminal and market radio settings".
 [/list]
 [h3]Why can't I find older records?[/h3]
 [list]
@@ -708,17 +684,17 @@ With companion files in the old folder nothing is copied automatically, so that 
 [h3]Server owners: a new shop item still can't be listed?[/h3]
 [list]
 [*] Shop catalog and Listing whitelist are separate lists; allow it on the Listing whitelist page as well.
-[*] Only live animals and annotated maps (stash maps) never can; plain maps and other items depend on whether their category is open (maps are Cartography, closed by default), and the player's picker names each item's category and why it is refused.
+[*] For the categories closed by default and the items that can never be listed, see "Listing whitelist"; the player's picker names each item's category and why it is refused.
 [/list]
 [h3]Server owners: is there a backup feature?[/h3]
 [list]
-[*] No. Stop the server and use your host's backup tools to back up the world save and the economy folder together, and restore them together.
+[*] No. Stop the server and use your host's tools to back up, at the same point in time: the world save, the server whitelist database (db folder), the whole economy data folder (Root folder on the System page) and, if you run companion, its private state. Restore them together too.
 [/list]
 [h3]Server owners: can I remove this mod from a world that has used it?[/h3]
 [list]
 [*] [b]No[/b]: once the server has run a world with this mod, taking it out still lets the server start, but every player gets an error when joining and can't load the world.
-[*] [b]This is vanilla B42 behavior[/b]: the game records the names of build-menu objects (here, the machine and catgirl terminals) in the world's dictionary and from then on requires every player's game to have them. Every mod that adds furniture or structures through the vanilla build menu works the same way; it isn't caused by this mod's code, and this mod can't clear that record from the save.
-[*] [b]Building one doesn't matter[/b]: it happens even if no terminal was ever built; demolishing or unregistering terminals doesn't help either, because the dictionary stores names, not placed objects.
+[*] [b]This is vanilla B42 behavior[/b]: the world save remembers the names of this mod's two terminals. Without the mod, players' games can't find them. This mod can't clear that record.
+[*] [b]Building one doesn't matter[/b]: it happens even if no terminal was ever built; demolishing or unregistering terminals doesn't help either.
 [*] [b]What the error looks like[/b]: the player's console.txt has Missing dictionary script on client: Base.MinidoracatEconomyTerminal (or Base.MinidoracatEconomyCatTerminal).
 [*] [b]To recover[/b]: put the mod back on the server (in both Mods= and WorkshopItems=) and players can join again; to remove it for good, start a new world.
 [*] [b]Don't delete the save's WorldDictionary file[/b]: items in the save are stored by its ID numbers, so every item in the world would stop matching.
