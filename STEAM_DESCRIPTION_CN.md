@@ -1,57 +1,51 @@
-[h1]💰 Minidoracat Economy[/h1]
-[h3]By Minidoracat[/h3]
+[b]多人服务器的经济系统：走到 ATM 旁，就能买东西、上架、出价。[/b]
+每天在线满一段时间就能领幸存币，拿去买物资；多的东西也能卖给别人。
 
-[hr][/hr]
+[img]https://images.steamusercontent.com/ugc/15193613982965114596/845A048B4D226F89C1B426E4C9F807A741B8563E/[/img]
+[i]在终端旁打开商店，选好数量，核对金额后点「购买」。[/i]
 
-Build 42 [b]多人专用服务器[/b]的经济系统：赚取幸存币，在 ATM 或交易站买卖。[b]不支持单人与 Host 合作联机。[/b]
+必装：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3789836701]Minidoracat UI Library[/url]｜只支持多人专用服务器｜玩到一半也能加入
+⚠️ [b]多人服务器开过的存档不能再移除本 MOD[/b]，否则所有玩家都进不了世界（原版 B42 机制）。
 
-[h2]📦 需要安装[/h2]
-[list]
-[*] 必装 UI 框架：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3789836701]Minidoracat UI Library[/url]
-[*] 服务器与所有玩家都要安装这两个 MOD 并保持同一版本；更新后服务器与游戏都要重新启动
-[*] [b]中途加入／移除：[/b]可加入；服务器开过的存档不能移除，否则所有玩家都进不了世界（原版 B42 机制，详见完整说明）
-[*] [b]界面语言：[/b]繁體中文、简体中文、English、日本語、한국어、Русский、Español、Português、Türkçe、Français、Polski、Deutsch（翻译有问题请反馈）
-[/list]
+[h2]✨ 三个重点[/h2]
+[h3]跟商店买，也跟玩家买卖[/h3]
+商店用固定价卖物资。自己的东西能上架或开拍卖，缺什么就挂求购单请别人送来。
 
-[h2]🚀 快速上手[/h2]
+[h3]用收音机看市场行情[/h3]
+[img]https://images.steamusercontent.com/ugc/11560555394807762177/232FF66C3FE192A71E7CDF2F642A8B71A14D4670/[/img]
+服主设的交易站会定时发送最新上架的文字摘要。在信号范围内，把支持的收音机或车载电台调到「市场电台」就看得到。
+
+[h3]服主在游戏里就能调整[/h3]
+商品、价格、奖励和税率都在「经济管理台」改，也能看资金流水报表，每次调整都留记录。
+
+[h2]🚀 怎么开始[/h2]
 [olist]
-[*] 按「[」键或点家族工具栏里的钱袋图标，打开「经济中心」；离终端远时只能浏览，顶部会显示最近的终端在哪
-[*] 走到地图上的 ATM 或管理员设置的终端旁，右键「使用经济终端」就能交易
-[*] 到「奖励」页领每日在线奖励，开始累积幸存币
-[*] 在商店、市场或拍卖买卖，买到的东西在「信箱」领取
+[*] [b]打开经济中心：[/b]按「[」键，或点工具栏的钱袋图标
+[*] [b]领每日奖励：[/b]在线时间够了，到「奖励」页领
+[*] [b]走到终端：[/b]看到「带我去」就点，跟着金色箭头走
+[*] [b]开始买卖：[/b]在旁边右键「使用经济终端」
 [/olist]
 
-[h2]✨ 主要功能[/h2]
-[list]
-[*] [b]登录名与钱包[/b]：同名沿用双货币钱包，旧合并帐号仍共用
-[*] [b]商店与市场[/b]：买卖物品、参加拍卖或挂求购单。交货时可查看每种物品的数量。商店可在固定或每天随机的时间分批收购
-[*] [b]上架申请[/b]：默认受理单品申请，玩家可支持并查看进度。管理员可批量审核、调整分类，或关闭审核让符合条件的物品直接上架
-[*] [b]转帐[/b]：服主开放后可转帐给其他玩家
-[*] [b]终端与电台[/b]：跟着箭头找终端，用收音机听市场行情
-[*] [b]信箱[/b]：购物与退件在这里领，角色死亡也会保留
-[*] [b]每日奖励与赛季[/b]：领在线奖励，挑战生存里程碑
-[*] [b]管理台[/b]：查交易报表与历史帐号。有写入权的管理员可填写原因为自己加款，每笔都有稽核记录
-[*] [b]其他 MOD 的付费名额[/b]：买断或租用额外名额
-[/list]
-📖 [b]每项功能的细节、服主安装与管理、常见问题：[/b][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817846479]經濟系統 Economy MOD 完整說明：玩家功能、服主部署與管理[/url]（繁体中文）
+[h2]❓ 常被问的[/h2]
+[b]单人或自己开的 Host 能用吗？[/b]不能，要开专用服务器。
+[b]幸存币怎么来？[/b]每天在线满一段时间就能领；角色活过指定天数有奖励；卖东西给别人也能赚。
+[b]为什么只能看不能买？[/b]要站在终端旁，同一层、两格内。地图上的 ATM 默认也算；找不到就问管理员。
+[b]买到的东西在哪里？[/b]商店和市场买的直接给你；放不下时再点一次确认，就整批寄到「信箱」。拍卖得标时人在终端旁会直接拿到，否则也在信箱。
+[b]为什么我的东西不能上架？[/b]选物品时会写原因。只差分类没开放、服主也接受申请时，到终端的「市场 → 上架申请」提出。
+[b]服主：更新到 42.23 后，每一页都超时？[/b]先停服备份，再照完整说明的 42.23 步骤处理经济数据文件夹。
 
-[h2]🔗 Minidoracat 全系列[/h2]
-其他作品都在[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3809297109]Minidoracat 全系列收藏[/url]，按需自选订阅。
-作者的服务器：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3855020552]Minidoracat B42 PVE 服务器 MOD 合集[/url]（台湾主机、纯 PVE）。
+[h2]➕ 还有这些[/h2]
+物品拖进窗口就能上架，还看得到近 30 天成交价；有消费、资产、生存排行榜；服主开放后能转账、卖东西给商店。
+📖 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817846479]完整说明：每一页怎么用、服主部署、管理台与权限[/url]（繁体中文）
 
-[h2]💬 反馈与交流[/h2]
-[list]
-[*] [b]QQ交流群：[/b]1131095572（MOD问题反馈、更新通知）
-[*] [url=https://github.com/Minidoracat/MinidoracatEconomyFor42/issues]GitHub Issues[/url]
-[*] [url=https://discord.gg/Gur2V67]Discord[/url]
-[/list]
+[h2]📦 选装与语言[/h2]
+选装：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3763913359]Minidoracat MiniMap[/url]（地图标出终端和 ATM）｜[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3813972279]Minidoracat Vehicle Manager[/url]（用幸存币买车辆名额）
+服务器和所有玩家都要装本 MOD 和 UI Library，版本相同；更新后都要重启。
+界面语言：繁體中文、简体中文、English、日本語、한국어、Русский、Español、Português、Türkçe、Français、Polski、Deutsch（翻译有问题请反馈）
 
-[h2]☕ 支持作者[/h2]
-觉得有帮助的话，请在这页点个 👍 赞、到 GitHub 给个 ⭐ 星星，让更多玩家找得到它。
-MOD 永远免费，源代码公开在 GitHub。喜欢的话可以请我喝杯咖啡，赞助会用在服务器与 MOD 开发上。
-[url=https://ko-fi.com/minidoracat][img]https://raw.githubusercontent.com/Minidoracat/workshop-resources/refs/heads/main/badges/badge_kofi.png[/img][/url] [url=https://github.com/Minidoracat/MinidoracatEconomyFor42][img]https://raw.githubusercontent.com/Minidoracat/workshop-resources/refs/heads/main/badges/badge_github.png[/img][/url]
+🔗 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3809297109]Minidoracat 全系列合集[/url]｜[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3855020552]作者的服务器 MOD 合集[/url]（台湾主机、纯 PVE）
+💬 QQ交流群：1131095572（MOD问题反馈、更新通知）｜[url=https://github.com/Minidoracat/MinidoracatEconomyFor42/issues]反馈问题（GitHub）[/url]｜[url=https://discord.gg/Gur2V67]Discord[/url]
+☕ 觉得有帮助，请在这页点个 👍 赞。MOD 永远免费，也可以[url=https://ko-fi.com/minidoracat]请我喝杯咖啡[/url]。
 
-[b]#Minidoracat[/b]
-
-[b]Workshop ID:[/b] 3801482125
-[b]Mod ID:[/b] MinidoracatEconomyFor42
+Workshop ID: 3801482125
+Mod ID: MinidoracatEconomyFor42
