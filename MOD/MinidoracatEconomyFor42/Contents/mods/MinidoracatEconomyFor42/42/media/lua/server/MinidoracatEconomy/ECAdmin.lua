@@ -930,7 +930,8 @@ S.handlers["admin.icons"] = function(player, args)
 end
 
 -- admin.sources {action = "list"} (read gate) | {action = "set", modId, dailyMintCap?, dailyBurnCap?
--- (false = unlimited), mintWas?, burnWas? (G.setSource), enabled?, allowTransfer?, reason} (write gate): per-source integration caps (spec 21.5).
+-- (false = unlimited), enabled?, allowTransfer?, reason} (write gate): per-source integration caps (spec 21.5).
+-- A cap comes with the one the sender was looking at: mintWas, burnWas (G.setSource).
 S.handlers["admin.sources"] = function(player, args)
     local set = type(args) == "table" and args.action == "set"
     if not gate(player, "admin.sources", set) then return end
@@ -939,6 +940,8 @@ S.handlers["admin.sources"] = function(player, args)
         local reason = args.reason
         if type(reason) ~= "string" or charCount((string.gsub(reason, "^%s*(.-)%s*$", "%1"))) < 1 or #reason > A.REASON_MAX * 3 then
             res = { ok = false, error = "reason_too_short" }
+        elseif args.dailyMintCap ~= nil and args.mintWas == nil or args.dailyBurnCap ~= nil and args.burnWas == nil then
+            res = { ok = false, error = "invalid_args" }
         else
             local ok, err = G.setSource(args.modId, { dailyMintCap = args.dailyMintCap, dailyBurnCap = args.dailyBurnCap, enabled = args.enabled,
                 allowTransfer = args.allowTransfer, mintWas = args.mintWas, burnWas = args.burnWas },

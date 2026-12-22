@@ -630,7 +630,7 @@
   "IGUI_MinidoracatEconomy_Admin_Error_source_caps_invalid": "發放額度檔案無法載入，沿用原本的額度",
   "IGUI_MinidoracatEconomy_Admin_Error_source_caps_stale": "額度沒有儲存：發放額度檔案剛被修改、內容有誤或讀不到，請確認檔案後再改一次",
   "IGUI_MinidoracatEconomy_Admin_Error_source_changed": "額度在你開著這個視窗時被改過，已換成目前的數字，請確認後再儲存",
-  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_unsure": "無法確認發放額度有沒有寫進檔案。如果已經寫入，約半分鐘後會生效；其他修改沒有儲存。請稍後重新整理確認",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_unsure": "無法確認發放額度有沒有存進檔案。檔案恢復讀取後額度可能會生效，其他修改沒有儲存。請稍後重新整理，仍有錯誤就檢查檔案",
   "IGUI_MinidoracatEconomy_Admin_Cmd_listings": "市場刊登",
   "IGUI_MinidoracatEconomy_Admin_Cmd_whitelist": "上架白名單",
   "IGUI_MinidoracatEconomy_Admin_Cmd_marketHistory": "玩家市場紀錄",

@@ -1316,7 +1316,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 19   -- +19: the monthly spending bo
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: an older options snapshot never replaces a newer one (RC-14)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a deposit order sent again after it was settled (scenario 34)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: a paid id noticed at the tombstone cap, one under another source, held past the ledger's memory and a restart; the first answer kept after one (scenario 34)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 30   -- +30: the integration sources' daily mint caps in source-caps.json (SC, SCC): first file, hand edits, refusals, panel writes, waiting rows, restarts (scripts/test_source_caps.lua) and the admin panel's side
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 32   -- +32: the integration sources' daily mint caps in source-caps.json (SC, SCC): first file, hand edits, refusals, panel writes, waiting rows, restarts (scripts/test_source_caps.lua) and the admin panel's side
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -2681,7 +2681,7 @@ nowMs = nowMs + 600
 fire("OnClientCommand", EC.COMMAND_MODULE, "admin.sources", mod, { action = "set", modId = "MinidoracatMiniMapFor42", dailyMintCap = 100, reason = "moderator tries to grant" })
 check(lastSent("admin.sources").args.error == "forbidden", "a moderator cannot change source caps")
 nowMs = nowMs + 600
-fire("OnClientCommand", EC.COMMAND_MODULE, "admin.sources", boss, { action = "set", modId = "MinidoracatMiniMapFor42", dailyMintCap = 100, reason = "grant minimap a daily mint cap" })
+fire("OnClientCommand", EC.COMMAND_MODULE, "admin.sources", boss, { action = "set", modId = "MinidoracatMiniMapFor42", dailyMintCap = 100, mintWas = 0, reason = "grant minimap a daily mint cap" })
 local setRes = lastSent("admin.sources").args
 check(setRes.ok == true and setRes.sources[1].dailyMintCap == 100 and setRes.sources[1].loaded == true and setRes.sources[1].today.burn == 120,
     "an admin grants a mint cap; the reply lists sources with today's usage")
@@ -2704,12 +2704,12 @@ check(mintSeen == 100 and ss2.mintToday == 100 and ss2.dailyMintCap == 100 and s
 
 -- burn 額度（預設無上限）與停用
 nowMs = nowMs + 600
-fire("OnClientCommand", EC.COMMAND_MODULE, "admin.sources", boss, { action = "set", modId = "MinidoracatMiniMapFor42", dailyBurnCap = 130, reason = "cap the burn for the test" })
+fire("OnClientCommand", EC.COMMAND_MODULE, "admin.sources", boss, { action = "set", modId = "MinidoracatMiniMapFor42", dailyBurnCap = 130, burnWas = false, reason = "cap the burn for the test" })
 check(src.debit("joe", "survivor", 11, { requestId = "b1", reasonCode = "nav_route" }).error == "cap_exceeded"
     and src.debit("joe", "survivor", 10, { requestId = "b2", reasonCode = "nav_route" }).ok == true,
     "a burn cap counts today's 120 already burned")
 nowMs = nowMs + 600
-fire("OnClientCommand", EC.COMMAND_MODULE, "admin.sources", boss, { action = "set", modId = "MinidoracatMiniMapFor42", dailyBurnCap = false, enabled = false, reason = "disable the source for now" })
+fire("OnClientCommand", EC.COMMAND_MODULE, "admin.sources", boss, { action = "set", modId = "MinidoracatMiniMapFor42", dailyBurnCap = false, burnWas = 130, enabled = false, reason = "disable the source for now" })
 check(src.debit("joe", "survivor", 1, { requestId = "d1", reasonCode = "nav_route" }).error == "source_disabled", "a disabled source is refused")
 check((status("MinidoracatMiniMapFor42") or {}).enabled == false, "SS-5: v1.sourceStatus reads a disabled source as disabled")
 nowMs = nowMs + 600
@@ -19746,7 +19746,7 @@ check(accepted.ok and not raced.ok and independent.ok and balance("ln-main") == 
     and md.claims["ln-main"].claimedCount == 1 and not md.wallets["ln-a"],
     "LN-9: two outstanding claims share one allowance; independent logins keep their own")
 local src = V.registerSource({ modId = "LoginTest", currencies = { "survivor" }, reasonCodes = { "quest" } })
-cmd(boss, "admin.sources", { action = "set", modId = "LoginTest", dailyMintCap = 100, reason = "rewards" })
+cmd(boss, "admin.sources", { action = "set", modId = "LoginTest", dailyMintCap = 100, mintWas = 0, reason = "rewards" })
 local function pay(u, id) return src.credit(u, "survivor", 5, { requestId = id, reasonCode = "quest" }) end
 check(pay("ln-hold", "ln-hold-credit").error == "not_ready" and pay("ln-bad", "ln-pending").error == "not_ready"
     and not md.wallets["ln-bad"], "LN-10: unresolved and reserved awards stay pending without a wallet")
@@ -23646,6 +23646,10 @@ do
     check(okLate and okDone and not shutLate and not shutDone and draft.boxes.mintCap.t == "7" and draft.boxes.burnCap.t == "8"
         and draft.mintWas == 5000 and draft.message == nil and (deskLate.message or {}).text == moved,
         "SCC-1d: a late answer to a dialog closed since does not touch or close the one open now")
+    local waiting = { pendingSource = { requestId = "new" } }
+    check(Admin.matchesReply(waiting, "sources", { requestId = "new" }) and not Admin.matchesReply(waiting, "sources", { requestId = "old" })
+        and Admin.matchesReply(waiting, "sources", {}),
+        "SCC-1e: nor does it free the button while the newer change still waits for its answer")
     local mute = {}
     for _, d in ipairs({ { code = "json", line = 4 }, { code = "not_object", field = "dailyMintCap" }, { code = "bad_id", field = "a b", max = 64 },
         { code = "duplicate_key", field = "MinidoracatQuestFor42" }, { code = "too_many", field = "dailyMintCap", max = 1000 }, { code = "unavailable" } }) do

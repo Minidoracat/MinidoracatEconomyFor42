@@ -630,7 +630,7 @@
   "IGUI_MinidoracatEconomy_Admin_Error_source_caps_invalid": "Não foi possível carregar o arquivo de limites de emissão; os limites atuais continuam valendo",
   "IGUI_MinidoracatEconomy_Admin_Error_source_caps_stale": "Limite não salvo: o arquivo de limites de emissão acabou de mudar, tem um erro ou não pode ser lido. Verifique-o e tente de novo",
   "IGUI_MinidoracatEconomy_Admin_Error_source_changed": "Os limites mudaram enquanto esta janela estava aberta; agora ela mostra os atuais. Revise e salve de novo",
-  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_unsure": "Não foi possível confirmar se o limite de emissão foi salvo. Se foi, valerá em cerca de meio minuto; as outras mudanças não foram salvas. Verifique mais tarde",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_unsure": "Não foi possível confirmar se o limite de emissão foi salvo. Ele pode passar a valer quando o arquivo voltar a ser lido; as outras mudanças não foram salvas. Atualize mais tarde e, se o erro continuar, verifique o arquivo",
   "IGUI_MinidoracatEconomy_Admin_Cmd_listings": "Anúncios do mercado",
   "IGUI_MinidoracatEconomy_Admin_Cmd_whitelist": "Lista de permissões de anúncio",
   "IGUI_MinidoracatEconomy_Admin_Cmd_marketHistory": "Histórico de mercado do jogador",

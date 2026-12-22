@@ -206,11 +206,14 @@ local function readCaps()
     local F = EC.Storage
     local lines = F.clear(G.CAPS_FILE) and F.read(G.CAPS_FILE, CAPS_LINES_MAX)
     if not lines then return nil end
+    local text = table.concat(lines, "\n")
     if #lines == 0 and F.exists(G.CAPS_FILE) == false then
         caps = { rows = {} }        -- what a deleted file said is gone with it, the rows still waiting too
-        return nil, lines
+        text = nil
     end
-    return table.concat(lines, "\n"), lines
+    -- the first readable look settles it: seen again after anything else, that text is the host's
+    if unsure and unsure.text ~= text then unsure = nil end
+    return text, lines
 end
 
 -- modId -> cap, or nil and the failure (the codes of ECWidgets U.fileErrorText). Not EC.jsonDecode:
@@ -347,7 +350,7 @@ local function takeCaps(text)
     local rows, failure = parseCaps(text)
     if not rows then return refuseCaps(text, failure) end
     caps = { rows = rows, seen = text }
-    local by = unsure and unsure.text == text and unsure or { actor = G.CAPS_ACTOR }
+    local by = unsure or { actor = G.CAPS_ACTOR }
     unsure = nil
     local waiting = {}
     for modId, cap in pairs(rows) do

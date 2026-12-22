@@ -630,7 +630,7 @@
   "IGUI_MinidoracatEconomy_Admin_Error_source_caps_invalid": "Nie udało się wczytać pliku limitów emisji; obowiązują dotychczasowe limity",
   "IGUI_MinidoracatEconomy_Admin_Error_source_caps_stale": "Limit nie został zapisany: plik limitów emisji właśnie się zmienił, zawiera błąd lub nie można go odczytać. Sprawdź plik i spróbuj ponownie",
   "IGUI_MinidoracatEconomy_Admin_Error_source_changed": "Limity zmieniły się, gdy to okno było otwarte; teraz pokazuje aktualne. Sprawdź je i zapisz ponownie",
-  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_unsure": "Nie udało się potwierdzić zapisu limitu emisji. Jeśli został zapisany, zacznie działać za około pół minuty; innych zmian nie zapisano. Sprawdź później",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_unsure": "Nie udało się potwierdzić zapisu limitu emisji. Może zacząć działać, gdy plik znów da się odczytać; innych zmian nie zapisano. Odśwież później, a jeśli błąd pozostanie, sprawdź plik",
   "IGUI_MinidoracatEconomy_Admin_Cmd_listings": "Oferty na rynku",
   "IGUI_MinidoracatEconomy_Admin_Cmd_whitelist": "Biała lista ofert",
   "IGUI_MinidoracatEconomy_Admin_Cmd_marketHistory": "Historia rynku gracza",

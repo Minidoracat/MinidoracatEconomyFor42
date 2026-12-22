@@ -630,7 +630,7 @@
   "IGUI_MinidoracatEconomy_Admin_Error_source_caps_invalid": "発行上限ファイルを読み込めません。現在の上限をそのまま使います",
   "IGUI_MinidoracatEconomy_Admin_Error_source_caps_stale": "上限は保存されていません。発行上限ファイルが変更された直後か、内容に誤りがあるか、読み込めません。ファイルを確認してからもう一度変更してください",
   "IGUI_MinidoracatEconomy_Admin_Error_source_changed": "このウィンドウを開いている間に上限が変更されました。現在の値を表示しています。確認してからもう一度保存してください",
-  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_unsure": "発行上限をファイルに保存できたか確認できません。保存できていれば約 30 秒後に適用されます。ほかの変更は保存されていません。後で更新して確認してください",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_unsure": "発行上限をファイルに保存できたか確認できません。ファイルが再び読めるようになると適用される場合があります。ほかの変更は保存されていません。後で更新し、エラーが残る場合はファイルを確認してください",
   "IGUI_MinidoracatEconomy_Admin_Cmd_listings": "マーケット出品",
   "IGUI_MinidoracatEconomy_Admin_Cmd_whitelist": "出品ホワイトリスト",
   "IGUI_MinidoracatEconomy_Admin_Cmd_marketHistory": "プレイヤーのマーケット履歴",

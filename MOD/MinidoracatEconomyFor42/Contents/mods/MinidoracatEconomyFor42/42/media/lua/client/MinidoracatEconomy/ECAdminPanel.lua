@@ -5718,6 +5718,10 @@ function Admin:matchesReply(kind, args)
         local req = self.pendingListings
         return req ~= nil and req.requestId == args.requestId
     end
+    if kind == "sources" then
+        local req = self.pendingSource
+        return args.requestId == nil or req ~= nil and req.requestId == args.requestId
+    end
     if kind == "auctions" then
         if args.requestId == nil or args.requestId == self.aucRequestId
             or args.requestId == self.aucHistRequestId then return true end

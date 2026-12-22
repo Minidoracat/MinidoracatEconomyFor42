@@ -630,7 +630,7 @@
   "IGUI_MinidoracatEconomy_Admin_Error_source_caps_invalid": "发放额度文件无法加载，沿用原本的额度",
   "IGUI_MinidoracatEconomy_Admin_Error_source_caps_stale": "额度没有保存：发放额度文件刚被修改、内容有误或读不到，请确认文件后再改一次",
   "IGUI_MinidoracatEconomy_Admin_Error_source_changed": "额度在你开着这个窗口时被改过，已换成目前的数字，请确认后再保存",
-  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_unsure": "无法确认发放额度有没有写进文件。如果已经写入，约半分钟后会生效；其他修改没有保存。请稍后刷新确认",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_unsure": "无法确认发放额度有没有存进文件。文件恢复读取后额度可能会生效，其他修改没有保存。请稍后刷新，仍有错误就检查文件",
   "IGUI_MinidoracatEconomy_Admin_Cmd_listings": "市场刊登",
   "IGUI_MinidoracatEconomy_Admin_Cmd_whitelist": "上架白名单",
   "IGUI_MinidoracatEconomy_Admin_Cmd_marketHistory": "玩家市场记录",

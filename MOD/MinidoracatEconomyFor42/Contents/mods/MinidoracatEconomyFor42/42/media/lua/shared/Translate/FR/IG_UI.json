@@ -630,7 +630,7 @@
   "IGUI_MinidoracatEconomy_Admin_Error_source_caps_invalid": "Le fichier des plafonds d'émission n'a pas pu être chargé ; les plafonds en vigueur sont conservés",
   "IGUI_MinidoracatEconomy_Admin_Error_source_caps_stale": "Plafond non enregistré : le fichier des plafonds d'émission vient d'être modifié, contient une erreur ou est illisible. Vérifiez-le, puis réessayez",
   "IGUI_MinidoracatEconomy_Admin_Error_source_changed": "Les plafonds ont changé pendant que cette fenêtre était ouverte ; elle affiche maintenant les valeurs actuelles. Vérifiez-les, puis enregistrez à nouveau",
-  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_unsure": "Impossible de confirmer l'enregistrement du plafond d'émission. S'il a été enregistré, il s'appliquera d'ici une demi-minute ; les autres changements ne sont pas enregistrés. Vérifiez plus tard",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_unsure": "Impossible de confirmer l'enregistrement du plafond d'émission. Il pourra s'appliquer quand le fichier sera de nouveau lisible ; les autres changements ne sont pas enregistrés. Actualisez plus tard et vérifiez le fichier si l'erreur persiste",
   "IGUI_MinidoracatEconomy_Admin_Cmd_listings": "Annonces du marché",
   "IGUI_MinidoracatEconomy_Admin_Cmd_whitelist": "Liste blanche des annonces",
   "IGUI_MinidoracatEconomy_Admin_Cmd_marketHistory": "Historique du marché d'un joueur",

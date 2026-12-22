@@ -42,8 +42,12 @@ local function ask(who, command, args)
     local sent = ctx.sent()
     for i = #sent, 1, -1 do if sent[i].command == command then return sent[i].args end end
 end
-local function set(args)
+local function set(args, blind)
     args.action, args.reason = "set", "sc test"
+    local cfg = not blind and sources()[args.modId]
+    if cfg and args.mintWas == nil and args.burnWas == nil then     -- a dialog just opened
+        args.mintWas, args.burnWas = cfg.dailyMintCap or 0, cfg.dailyBurnCap or false
+    end
     return ask(boss, "admin.sources", args)
 end
 local function world()              -- a fresh world and an empty folder
@@ -313,6 +317,14 @@ set({ modId = CLEANER, dailyMintCap = 402 })
 getFileReader = realReader
 caps('"ScQuest":5000,"ScCleaner":403'); settle()
 check(cap(CLEANER) == 403 and audits()[1].admin == G.CAPS_ACTOR, "SC-14d: another text found in its place is the owner's")
+blindGuard(404, 1000)
+set({ modId = CLEANER, dailyMintCap = 404 })
+getFileReader = realReader
+local backup = ctx.files()[FILE].lines
+caps('"ScQuest":5000,"ScCleaner":403'); settle()        -- the owner puts the old one back, and later the copy
+ctx.files()[FILE] = { lines = backup, opens = 0 }; settle()
+check(cap(CLEANER) == 404 and audits()[1].admin == G.CAPS_ACTOR and audits()[1].reason == nil,
+    "SC-14e: once the file was seen as something else, that text coming back is the owner's, not the administrator's")
 caps('"ScQuest":5000,"ScCleaner":900'); settle()
 
 -- the dialog was opened on caps that have changed since
@@ -329,8 +341,14 @@ local now = set(seenAt)
 local cleared = cap(CLEANER) == 0 and sources()[CLEANER].dailyBurnCap == 5
 local unlimited = set({ modId = CLEANER, dailyMintCap = 900, dailyBurnCap = false, mintWas = 0, burnWas = 5 }).ok
     and set({ modId = CLEANER, dailyMintCap = 900, dailyBurnCap = 12, mintWas = 900, burnWas = false }).ok
+local notSeen = 0
+for _, a in ipairs({ { dailyMintCap = 1 }, { dailyBurnCap = 1 }, { dailyMintCap = 1, dailyBurnCap = 1, burnWas = 12 }, { dailyMintCap = 1, dailyBurnCap = 1, mintWas = 900 } }) do
+    a.modId = CLEANER
+    if set(a, true).error == "invalid_args" then notSeen = notSeen + 1 end
+end
+unlimited = unlimited and notSeen == 4 and cap(CLEANER) == 900 and sources()[CLEANER].dailyBurnCap == 12
 check(moved.ok == false and moved.error == "source_changed" and shown == 900 and untouched and now.ok == true and cleared and unlimited,
-    "SC-14c: caps that changed after the dialog opened are not written over, nor is taking them back reported as saved: refused whole with the caps in force, and accepted once those were seen")
+    "SC-14c: caps that changed after the dialog opened are not written over, nor is taking them back reported as saved: refused whole with the caps in force, and accepted once those were seen; a cap sent without the one it replaces is refused too")
 
 local denied = ask(reader, "admin.sources", { action = "set", modId = CLEANER, dailyMintCap = 1, reason = "x" })
 check(denied.error == "forbidden" and cap(CLEANER) == 900, "SC-15: a read-only role cannot change a cap")

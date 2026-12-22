@@ -630,7 +630,7 @@
   "IGUI_MinidoracatEconomy_Admin_Error_source_caps_invalid": "No se pudo cargar el archivo de topes de emisión; se mantienen los topes vigentes",
   "IGUI_MinidoracatEconomy_Admin_Error_source_caps_stale": "Tope no guardado: el archivo de topes de emisión acaba de cambiar, tiene un error o no se puede leer. Revísalo y vuelve a intentarlo",
   "IGUI_MinidoracatEconomy_Admin_Error_source_changed": "Los topes cambiaron mientras esta ventana estaba abierta; ahora muestra los actuales. Revísalos y vuelve a guardar",
-  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_unsure": "No se pudo confirmar si se guardó el tope de emisión. Si se guardó, se aplicará en medio minuto; los demás cambios no se guardaron. Vuelve a comprobarlo luego",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_unsure": "No se pudo confirmar si se guardó el tope de emisión. Puede aplicarse cuando el archivo vuelva a leerse; los demás cambios no se guardaron. Actualiza más tarde y, si sigue el error, revisa el archivo",
   "IGUI_MinidoracatEconomy_Admin_Cmd_listings": "Anuncios del mercado",
   "IGUI_MinidoracatEconomy_Admin_Cmd_whitelist": "Lista blanca de publicación",
   "IGUI_MinidoracatEconomy_Admin_Cmd_marketHistory": "Historial del mercado del jugador",

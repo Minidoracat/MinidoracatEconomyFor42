@@ -630,7 +630,7 @@
   "IGUI_MinidoracatEconomy_Admin_Error_source_caps_invalid": "Verme sınırı dosyası yüklenemedi; geçerli sınırlar korunuyor",
   "IGUI_MinidoracatEconomy_Admin_Error_source_caps_stale": "Sınır kaydedilmedi: verme sınırı dosyası az önce değişti, hatalı veya okunamıyor. Dosyayı kontrol edip yeniden deneyin",
   "IGUI_MinidoracatEconomy_Admin_Error_source_changed": "Bu pencere açıkken sınırlar değişti; şimdi güncel değerleri gösteriyor. Kontrol edip yeniden kaydedin",
-  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_unsure": "Verme sınırının kaydedilip kaydedilmediği doğrulanamadı. Kaydedildiyse yaklaşık yarım dakikada uygulanır; diğer değişiklikler kaydedilmedi. Daha sonra kontrol edin",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_unsure": "Verme sınırının kaydedilip kaydedilmediği doğrulanamadı. Dosya yeniden okunabildiğinde uygulanabilir; diğer değişiklikler kaydedilmedi. Daha sonra yenileyin, hata sürerse dosyayı kontrol edin",
   "IGUI_MinidoracatEconomy_Admin_Cmd_listings": "Pazar ilanları",
   "IGUI_MinidoracatEconomy_Admin_Cmd_whitelist": "İlan beyaz listesi",
   "IGUI_MinidoracatEconomy_Admin_Cmd_marketHistory": "Oyuncu pazar geçmişi",

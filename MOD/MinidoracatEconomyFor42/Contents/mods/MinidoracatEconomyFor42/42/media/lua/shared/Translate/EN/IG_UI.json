@@ -630,7 +630,7 @@
   "IGUI_MinidoracatEconomy_Admin_Error_source_caps_invalid": "The issue cap file could not be loaded; the caps in force stay",
   "IGUI_MinidoracatEconomy_Admin_Error_source_caps_stale": "Cap not saved: the issue cap file was just changed, has an error or cannot be read. Check the file, then try again",
   "IGUI_MinidoracatEconomy_Admin_Error_source_changed": "The caps changed while this window was open; it now shows the current ones. Review them and save again",
-  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_unsure": "Could not confirm whether the issue cap was saved. If it was, it applies in about half a minute; other changes were not saved. Refresh later to check",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_unsure": "Could not confirm whether the issue cap was saved. It may apply once the file can be read again; other changes were not saved. Refresh later, and check the file if the error stays",
   "IGUI_MinidoracatEconomy_Admin_Cmd_listings": "Market listings",
   "IGUI_MinidoracatEconomy_Admin_Cmd_whitelist": "Listing whitelist",
   "IGUI_MinidoracatEconomy_Admin_Cmd_marketHistory": "Player market history",
