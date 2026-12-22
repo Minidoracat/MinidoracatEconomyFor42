@@ -17,6 +17,7 @@ local LATE = NAME .. "/migration-late.json"     -- the one file F.adopt is copyi
 local mark                              -- none / copying / done / bad, read once per process
 local moved = false                     -- it said "done" and nothing spoke against it
 local stuck = false                     -- LATE could not be cleared: see F.adopt
+local lateFailedAt                      -- ms of the last late copy that failed; the next waits a while
 
 local function at(root, path)
     local base = getMyDocumentFolder()
@@ -27,6 +28,10 @@ end
 
 local function drop(path)
     return at(NEW, path) == false or getModStorage():delete(path) and at(NEW, path) == false
+end
+
+local function paused()
+    return fileExists(getMyDocumentFolder() .. "/MinidoracatEconomy.switch") ~= false
 end
 
 -- A late copy that was cut short is taken back; its rows are still whole in the old tree.
@@ -73,7 +78,7 @@ end
 function F.state()
     local base = getMyDocumentFolder()
     if stuck or type(base) ~= "string" or base == "" then return "unknown" end
-    if fileExists(base .. "/MinidoracatEconomy.switch") ~= false then return "switch" end
+    if paused() then return "switch" end
     local old = at(OLD, NAME)
     if old == nil then return "unknown" end
     if moved then
@@ -101,8 +106,8 @@ end
 
 -- One native byte copy. The input is opened while only the old file has this name.
 local function copy(path)
-    if at(NEW, path) ~= false then return nil, "already in the new root" end
-    local input, output
+    if at(NEW, path) ~= false then return nil, "the new folder has this name already, or cannot tell" end
+    local input, output, check
     local ok, size = pcall(function()
         input = getFileInput(path)
         local n = input:available()
@@ -112,21 +117,21 @@ local function copy(path)
     end)
     if input then pcall(function() input:close() end) end
     if output and not pcall(function() output:close() end) then ok = false end
-    if not ok then
-        pcall(function() getModStorage():delete(path) end)     -- a stump would hide the old file
-        return nil, size
+    if ok then
+        local read, got = pcall(function() check = getFileInput(path); return check:available() end)
+        if check then pcall(function() check:close() end) end
+        if read and got == size and at(NEW, path) == true then return size end
+        size = "wrote " .. size .. " bytes, read back " .. tostring(got)
     end
-    local check
-    local read, got = pcall(function() check = getFileInput(path); return check:available() end)
-    if check then pcall(function() check:close() end) end
-    if read and got == size and at(NEW, path) == true then return size end
+    pcall(function() getModStorage():delete(path) end)     -- a stump would hide the old file
+    return nil, size
 end
 
 -- Every path once, or nil and why the tree cannot be carried over by name. list() names files only,
 -- so account folders are looked up by every name the world and the identity journal still hold.
 local function known(root)
     local all, names = {}, {}
-    for _, dir in ipairs({ "", "/audit", "/identity", "/icons", "/recovery/ledger" }) do
+    for _, dir in ipairs({ "", "/audit", "/identity", "/icons", "/recovery/ledger", "/recovery/parts" }) do
         filesIn(NAME .. dir, all)
     end
     for _, key in ipairs({ "firstSeen", "wallets", "claims", "receipts", "frozen" }) do
@@ -173,15 +178,20 @@ local function put(path, lines)
     return true
 end
 
--- Runs before anything of Economy reads or writes; true once DONE stands. `current()`: do the old
--- files belong to this world? Asked before the first write.
+-- Runs before anything of Economy reads or writes; true once DONE stands. `current(paths)`: do the
+-- old files belong to this world? Asked before the first write.
 function F.migrate(root, current)
     if F.state() ~= "old" then return false end
     local t0 = EC.now()
     local function stop(text) EC.log("migration stopped: " .. text); return false end
     -- What an interrupted start left behind goes first: a half name list would find too few files.
-    local before = mark == "copying" and F.read(PLAN, 1000000) or {}
-    if mark == "copying" and #before == 0 and at(NEW, PLAN) ~= true then return stop("the plan is unreadable") end
+    -- DONE before all of it, or a second interruption would leave it standing beside half a copy.
+    local before = {}
+    if mark == "copying" then
+        before = F.read(PLAN, 1000000)
+        if not before then return stop(PLAN .. " is unreadable") end
+        if not drop(DONE) then return stop("cannot start over: " .. DONE) end
+    end
     if before[#before] == "end" then
         for i = 1, #before - 1 do
             if at(OLD, before[i]) ~= true or not drop(before[i]) then return stop("cannot start over: " .. before[i]) end
@@ -192,7 +202,7 @@ function F.migrate(root, current)
     for _, path in ipairs(paths) do
         if at(NEW, path) ~= false then return stop(path .. " is already in the new folder; move the new folder to a backup first") end
     end
-    if not current() then return false end
+    if not current(paths) then return false end
     paths[#paths + 1] = "end"
     if not put(PLAN, paths) then return stop("the plan cannot be written") end
     paths[#paths] = nil
@@ -200,7 +210,8 @@ function F.migrate(root, current)
     resumed, mark = mark == "copying", "copying"
     local count, bytes, t1 = 0, 0, EC.now()
     for _, path in ipairs(paths) do
-        if at(NEW, path) == false then      -- where case is ignored two names can be one folder: copied already
+        if paused() then return false end
+        if at(NEW, path) ~= true then       -- where case is ignored two names can be one folder: copied already
             local size, err = copy(path)
             if not size then return stop(path .. ": " .. tostring(err)) end
             count, bytes = count + 1, bytes + size
@@ -211,24 +222,32 @@ function F.migrate(root, current)
     mark = nil          -- read back as the next start would
     EC.log("migration done files=" .. count .. " bytes=" .. bytes .. " ms=" .. (EC.now() - t0) .. " copy=" .. (EC.now() - t1)
         .. " resumed=" .. tostring(resumed))
-    return F.state() == "ready"
+    local now = F.state()
+    if now == "old" then return stop(PLAN .. " cannot be deleted") end
+    return now == "ready"
 end
 
 -- Before an append: a file no list knew brings its old rows over first, or they would be hidden.
 -- LATE names it while the copy runs, so a start after a crash takes the stump back (undoLate).
+-- false: append nothing yet. The caller keeps its rows and asks again.
 function F.adopt(path)
     if not moved then return true end
     local new = at(NEW, path)
     if new ~= false then return new == true end
     local old = at(OLD, path)
     if old ~= true then return old == false end
-    EC.log("late copy of " .. path)
-    if not put(LATE, { path, "end" }) then return false end
-    local size = copy(path)
+    local now = EC.now()
+    if stuck or lateFailedAt and now >= lateFailedAt and now - lateFailedAt < 5000 then return false end
+    lateFailedAt = now
+    if not put(LATE, { path, "end" }) then EC.log("cannot write " .. LATE); return false end
+    local size, err = copy(path)
+    EC.log("late copy of " .. path .. ": " .. tostring(size or err))
     -- A stump hides old rows, and a note left standing would take back rows appended since: stop
     -- here and leave both to the next start.
     if size == nil and at(NEW, path) ~= false or not drop(LATE) then stuck = true end
-    return size ~= nil and not stuck
+    if size == nil or stuck then return false end
+    lateFailedAt = nil
+    return true
 end
 
 -- The 42.22 tree must never hand out work again: true only for a file of the new root.

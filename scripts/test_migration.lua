@@ -87,9 +87,10 @@ local function tree(...)
 end
 local MARK = R .. "migration.json"
 
-tree("recovery/ledger/2000.json", "market/Carl/202611.json", "receipts/ghost/202611.json"); world("2000", "bob", "ledger", "Carl")
+tree("recovery/ledger/2000.json", "recovery/parts/2000.json", "market/Carl/202611.json", "receipts/ghost/202611.json"); world("2000", "bob", "ledger", "Carl")
 check(boot() and #files[S.EPOCHS_FILE].lines == 3 and #old[S.EPOCHS_FILE].lines == 2 and files[R .. "receipts/bob/202611.json"].lines[2] == "r2"
-    and files[R .. "market/Carl/202611.json"] and files[R .. "recovery/ledger/2000.json"] and string.find(files[MARK].lines[1], '"done"', 1, true)
+    and files[R .. "market/Carl/202611.json"] and files[R .. "recovery/ledger/2000.json"] and files[R .. "recovery/parts/2000.json"]
+    and string.find(files[MARK].lines[1], '"done"', 1, true)
     and not files[R .. "backup.bat"], "M: everything by name is carried over once, an account called ledger does not stop it, .bat stays")
 local n = #files[S.EPOCHS_FILE].lines
 root.meta = { epoch = EC.jsonDecode(files[S.EPOCHS_FILE].lines[n]).epoch, seq = 9, schemaVersion = 1 }
@@ -129,18 +130,77 @@ tree(); world("2000", "bob"); broken = R .. "receipts/bob/202611.json"
 check(not boot() and S.off == "migration" and not files[broken] and heard("disk full"), "M: a failed copy leaves no stump")
 broken = nil
 check(boot() and #files[R .. "receipts/bob/202611.json"].lines == 2, "M: and the next start finishes")
-tree("receipts/late/202611.json"); world("2000", "bob"); boot(); broken = R .. "receipts/late/202611.json"
-X.enqueue(broken, "new"); X.flushPath(broken)
-check(not files[broken], "M: a failed late copy hides nothing")
-broken = nil
+do      -- what a player's file still owes while its old rows cannot be brought over
+    local late = R .. "receipts/late/202611.json"
+    tree("receipts/late/202611.json"); world("2000", "bob"); boot(); broken = late
+    X.enqueue(late, "new"); X.flushPath(late)
+    check(not files[late] and select(2, X.fenceStatus(X.readFence({ late }))) == "read_failed",
+        "M: a failed late copy hides nothing, and a statement read meanwhile is refused, not left waiting")
+    broken = nil; H.setNow(H.now() + 5000); X.flush()
+    check(files[late] and table.concat(files[late].lines, ",") == "o1,o2,new" and X.fenceStatus(X.readFence({ late })) == true,
+        "M: the row that was waiting is written once the disk is back")
+end
 tree("catalog.json"); world(nil)
 check(not boot() and S.off == "fresh" and next(files) == nil, "M: a new world never takes over another world's history, and nothing is copied")
 old[S.EPOCHS_FILE] = nil; old[R .. "receipts/bob/202611.json"] = nil
-check(boot() and files[R .. "catalog.json"] and #files[S.EPOCHS_FILE].lines == 1, "M: settings prepared by hand, with no history, do come along to a new world")
+check(not boot() and S.off == "fresh" and next(files) == nil, "M: events alone are a history too")
+wipe(old); old[R .. "catalog.json"] = f("{}"); old[R .. "icons/cat.png"] = f("png")
+check(boot() and files[R .. "catalog.json"] and files[R .. "icons/cat.png"] and #files[S.EPOCHS_FILE].lines == 1,
+    "M: settings prepared by hand, with no history, do come along to a new world")
 tree(); world("2000", "bob"); files[R .. "catalog.json"] = f("{}")
 check(not boot() and S.off == "migration" and not files[MARK] and #files[R .. "catalog.json"].lines == 1 and heard("already in the new folder"),
     "M: a file already in the new folder is neither overwritten nor passed over")
 tree(); world("5000", "bob"); check(not boot() and S.off == "files" and not files[MARK], "M: files of an earlier copy of this world are refused before the first write")
+-- A trimmed epochs.json has forgotten its first starts: only a line that names this world vouches for it.
+for _, case in ipairs({ { nil, false }, { "realm-9", false }, { "realm-1", true } }) do
+    local mine = case[1] and ',"realm":"' .. case[1] .. '"' or ""
+    tree(); old[S.EPOCHS_FILE] = f('{"epoch":"5000","loadedSeq":1,"n":31' .. mine .. "}"); world("2000", "bob"); root.meta.realmId = "realm-1"
+    local up = boot()
+    check((up ~= nil) == case[2] and (up or S.off == "files" and not files[MARK]),
+        "M: a world older than a trimmed epochs.json, whose lines name " .. tostring(case[1]) .. (case[2] and ", goes on" or ", stays off"))
+end
+do
+    local rows = files[S.EPOCHS_FILE].lines
+    check(EC.jsonDecode(rows[#rows]).realm == "realm-1", "M: a start writes down whose it is")
+end
+-- the plan of an interrupted copy
+local PLAN, delete = R .. "migration-plan.json", getModStorage
+tree(); world("2000", "bob"); files[PLAN] = f(S.EPOCHS_FILE, "end"); files[S.EPOCHS_FILE] = f(row("1000", 1)); deny[PLAN] = true
+check(not boot() and S.off == "migration" and heard("plan.json is unreadable") and #files[S.EPOCHS_FILE].lines == 1, "M: a plan that cannot be read stops the copy, and says which file")
+tree(); world("2000", "bob")
+getModStorage = function() local s = delete(); local del = s.delete; s.delete = function(self, p) return p ~= PLAN and del(self, p) end; return s end
+check(not boot() and S.off == "migration" and files[MARK] and heard("plan.json cannot be deleted"), "M: a finished copy whose plan cannot be cleared does not start")
+broken = R .. "receipts/bob/202611.json"
+local again = boot()
+getModStorage, broken = delete, nil
+check(not again and not files[MARK] and boot() and #files[R .. "receipts/bob/202611.json"].lines == 2,
+    "M: when that copy is made again and cut short, the old marker does not pass for it")
+-- one look at the disk that fails between the check and the copy
+do
+    local path, looks, there = NEWP .. R .. "receipts/bob/202611.json", 0, fileExists
+    tree(); world("2000", "bob")
+    fileExists = function(p) if p == path then looks = looks + 1; if looks == 2 then error("I/O") end end return there(p) end
+    local up = boot()
+    fileExists = there
+    check(up and files[R .. "receipts/bob/202611.json"], "M: a file that could not be looked at is not taken for copied")
+    local input = getFileInput
+    tree(); world("2000", "bob")
+    getFileInput = function(p) local i = input(p); if files[p] then i.available = function() return 1 end end return i end
+    up = boot()
+    getFileInput = input
+    check(not up and S.off == "migration" and not files[MARK] and heard("read back 1") and not files[S.EPOCHS_FILE], "M: a copy that reads back short is removed and named")
+end
+-- the pause marker appears while files are being copied
+do
+    local output = getFileOutput
+    tree(); world("2000", "bob")
+    getFileOutput = function(p) switched = true; return output(p) end
+    local up = boot()
+    getFileOutput = output
+    check(not up and S.off == "switch" and files[PLAN] and not files[MARK], "M: a pause marker set during the copy stops it, and is the reason given")
+    switched = false
+    check(boot() and not files[PLAN] and heard("resumed=true"), "M: and the copy is made again once it is gone")
+end
 -- the power goes at every single change of the disk; each time the next start ends in the same tree
 local function snap(t) local o = {}; for k, v in pairs(t) do o[k] = { lines = {}, opens = 0 }; for i, l in ipairs(v.lines) do o[k].lines[i] = l end end return o end
 local function text(t) local o = {}; for k, v in pairs(t) do if k ~= MARK then o[#o + 1] = k .. "=" .. table.concat(v.lines, ",") end end table.sort(o); return table.concat(o, ";") end
@@ -186,6 +246,9 @@ check(boot() and files[R .. "catalog.json"], "M: the catalogue came along")
 files[R .. "catalog.json"] = nil
 check(EC.Storage.exists(R .. "catalog.json") == false and #EC.Storage.read(R .. "catalog.json", 9) == 0,
     "M: a catalogue the owner deletes after the move does not come back from the old folder")
+old[R .. "whitelist.json"] = f("{}")
+check(EC.Shop.load() and EC.Codec.load() and #files[R .. "catalog.json"].lines > 0 and #files[R .. "whitelist.json"].lines > 0,
+    "M: and the shop and the whitelist start over from their defaults")
 tree(); world("2000", "bob"); broken = R .. "receipts/bob/202611.json"; boot(); broken, S.off = nil, nil     -- the world is not up
 root.config = { sources = {} }        -- ECIntegration still holds the table of the start before; a real process has none yet
 local handle, whyNot = EC.v1.registerSource({ modId = "EarlyMod", displayName = { EN = "e" }, currencies = { "survivor" }, reasonCodes = { "e" } })
@@ -227,7 +290,8 @@ end
 check(adopted and #shots >= 7 and bad == 0, "M: a power cut while a late file is brought over loses and repeats no row")
 late()
 getModStorage = function() local s = storage(); s.delete = function() return false end; return s end
-local kept = EC.Storage.adopt(LATE) == false and EC.Storage.state() == "unknown"
+X.enqueue(LATE, "new"); X.flushPath(LATE)
+local kept = not S.AUTHORITY and S.off == "unknown" and rows() == "o1,o2,o3"
 getModStorage = storage
 check(kept and boot() and not files[NOTE] and not files[LATE] and EC.Storage.adopt(LATE) and rows() == "o1,o2,o3",
     "M: a late copy whose note cannot be cleared stops Economy before anything is appended; the next start makes it again")
@@ -256,6 +320,10 @@ check(not S.storageActive() and S.off == "switch" and told(ben) == 1 and select(
 switched = false; H.setOnline({}); H.clearSent(); H.setNow(H.now() + 2000)
 ask("hello", ann)
 check(not S.storageActive() and select(2, told(ann)) == "switch", "OFF: it stays off until the restart, and says so")
+H.setNow(H.now() + 2000); H.clearSent()
+check(S.initModData() == nil and S.off == "switch", "OFF: a stop from before the world is up keeps its reason when the world comes up")
+ask("hello", ann)
+check(told(ann) == 1, "OFF: and the player still hears it")
 -- the pages and the player need a reason for each of them
 local OFF = "IGUI_MinidoracatEconomy_Off"
 local text = H.dict("EN")

@@ -618,8 +618,7 @@ end
 function Shop.load()
     local text = readFile()
     if text == nil then
-        local checked, exists = pcall(cacheFileExists, Shop.FILE)
-        if not checked or exists ~= false then
+        if EC.Storage.exists(Shop.FILE) ~= false then
             file.errorCode, file.errorDetail = "file_unreadable", nil
             return false, file.errorCode
         end

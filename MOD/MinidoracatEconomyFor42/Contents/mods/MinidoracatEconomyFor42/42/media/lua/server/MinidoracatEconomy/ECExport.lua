@@ -128,7 +128,7 @@ function X.fenceStatus(fence)
     if fence.failed then return false, "read_failed" end
     local ready = true
     for _, item in ipairs(fence) do
-        if item.entry.failed then return false, "read_failed" end
+        if item.entry.failed or item.entry.waiting then return false, "read_failed" end
         if item.entry.handled < item.target then ready = false end
     end
     return ready
@@ -139,7 +139,7 @@ function X.queuedLines()
 end
 
 local function openWriter(path)
-    local w = EC.Storage.ready() and EC.Storage.adopt(path) and getFileWriter(path, true, true)
+    local w = EC.Storage.ready() and getFileWriter(path, true, true)
     if not w and not writerWarned[path] then
         writerWarned[path] = true
         EC.log("getFileWriter failed for " .. path)
@@ -152,11 +152,14 @@ end
 function X.flush(budget)
     if #queue == 0 or not S.storageActive() then return 0 end
     budget = budget or X.MAX_LINES_PER_TICK
-    local processed, written = 0, 0
+    local processed, written, waiting = 0, 0, {}
     while #queue > 0 and processed < budget do
         local entry = table.remove(queue, 1)
         local n = #entry.lines
-        local take = math.min(n, budget - processed)
+        -- The file's rows from before 42.23 come over first; until they have, nothing was written
+        -- and the new rows wait.
+        entry.waiting = not EC.Storage.adopt(entry.path)
+        local take = entry.waiting and 0 or math.min(n, budget - processed)
         if take > 0 then
             local writer
             local called, success = pcall(function()
@@ -189,10 +192,14 @@ function X.flush(budget)
         end
         if #entry.lines == 0 then
             queueIndex[entry.path] = nil
-        else
+        elseif not entry.waiting then
             queue[#queue + 1] = entry
+        else
+            waiting[#waiting + 1] = entry
+            if not S.storageActive() then break end     -- off now, not after the rest of this tick
         end
     end
+    for _, entry in ipairs(waiting) do queue[#queue + 1] = entry end
     return written
 end
 

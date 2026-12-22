@@ -67,6 +67,7 @@ local md = nil
 local lastPoll, lastPrune = 0, 0
 local lastSeen = 0          -- .json files in the directory at the last poll (health)
 local resumeAfter = ""
+local held = {}             -- orderId -> its reused id was logged this uptime
 
 -- ---------- helpers ----------
 
@@ -128,6 +129,7 @@ local function noteSource(id, name)
 end
 
 local function readOrder(name)
+    if not EC.Storage.here(Ex.DIR .. "/" .. name) then return nil, "it is not in the new folder" end
     local reader = nil
     local ok = pcall(function() reader = getFileReader(Ex.DIR .. "/" .. name, false) end)
     if not ok or not reader then return nil, "unreadable" end
@@ -165,8 +167,8 @@ end
 
 local function tombstone(orderId, fields)
     fields.ts = EC.now()
-    fields.seq = md.meta.seq
-    fields.epoch = md.meta.epoch
+    fields.seq = fields.seq or md.meta.seq
+    fields.epoch = fields.epoch or md.meta.epoch
     md.exchange.tombstones[orderId] = fields
     md.exchange.count = md.exchange.count + 1
 end
@@ -219,15 +221,20 @@ function Ex.process(order, orderId)
     if type(username) ~= "string" or username == "" or #username > Ex.USERNAME_MAX or string.find(username, "%c") then return fail("invalid_order") end
     if type(currency) ~= "string" or not EC.CURRENCIES[currency] then return fail("unknown_currency") end
     if L.isSystemAccount(username) then return fail("invalid_order") end
-    -- the order names a login; its caps, its money and its notice are that login's account
-    local account = S.Identity.account(username)
-    if not account then return "deferred", "not_ready" end
     local requestId = source .. ":" .. orderId
-    local function settled(res)
-        tombstone(orderId, { status = "deposited", txId = res.txId, username = username, account = account, currency = currency, amount = order.amount, source = source })
+    -- What was paid for, kept with the payment (idemMeta); `account` joins it below.
+    local asked = { username = username, currency = currency, amount = order.amount, points = order.points,
+        rateSnapshot = order.rateSnapshot, rateVersion = order.rateVersion }
+    -- Stamped with the payment's own epoch and seq: given again later it is the same answer, and the
+    -- companion does not take it for a second outcome.
+    local function settled(txId, account)
+        local epoch, seq = EC.parseId(txId)
+        tombstone(orderId, { status = "deposited", txId = txId, username = username, account = account, currency = currency, amount = order.amount, source = source,
+            epoch = epoch, seq = seq })
         X.emit("exchange.deposited", {
             orderId = orderId, username = username, account = account, currency = currency, points = order.points, amount = order.amount,
-            rateSnapshot = order.rateSnapshot, rateVersion = order.rateVersion, txId = res.txId, creditSeq = res.seq, source = source,
+            rateSnapshot = order.rateSnapshot, rateVersion = order.rateVersion, txId = txId, creditSeq = seq, source = source,
+            epoch = epoch, seq = seq,
         })
         return "deposited"
     end
@@ -235,9 +242,24 @@ function Ex.process(order, orderId)
     -- refuse it, and neither the day's total nor the player hears of it twice.
     local prior = L.priorResult(requestId)
     if prior and prior.ok then
-        EC.log("deposit " .. orderId .. " [" .. source .. "]: already credited as " .. tostring(prior.txId))
-        return settled(prior)
+        local same = prior.meta ~= nil
+        for k, v in pairs(prior.meta or {}) do if k ~= "account" and asked[k] ~= v then same = false end end
+        if not same then
+            -- Neither answer is safe: "deposited" would vouch for money nobody got, "failed" would
+            -- have the caller refund an order that was paid. The file stays for a person to compare.
+            if not held[orderId] then
+                held[orderId] = true
+                EC.log("deposit " .. orderId .. " [" .. source .. "] held: this id was paid as " .. prior.txId
+                    .. (prior.meta and " for a different order" or " before order contents were kept") .. "; compare them, then remove the inbox file")
+            end
+            return "deferred", "order_reused"
+        end
+        EC.log("deposit " .. orderId .. " [" .. source .. "]: already credited as " .. prior.txId)
+        return settled(prior.txId, prior.meta.account)
     end
+    -- the order names a login; its caps, its money and its notice are that login's account
+    local account = S.Identity.account(username)
+    if not account then return "deferred", "not_ready" end
     local cur = Cfg.currency(currency)
     local ex = cur and cur.exchange
     if type(ex) ~= "table" then return fail("not_exchangeable") end
@@ -258,8 +280,9 @@ function Ex.process(order, orderId)
     local usedServer = row and (row.total[currency] or 0) or 0
     if usedAccount + order.amount > ex.perAccountDaily then return fail("daily_cap", { scope = "account", cap = ex.perAccountDaily, used = usedAccount }) end
     if usedServer + order.amount > ex.serverDaily then return fail("daily_cap", { scope = "server", cap = ex.serverDaily, used = usedServer }) end
+    asked.account = account
     local res = L.credit(account, currency, order.amount, EC.externalAccount(source, currency), {
-        kind = "exchange_deposit", requestId = requestId, reasonCode = "exchange_deposit",
+        kind = "exchange_deposit", requestId = requestId, reasonCode = "exchange_deposit", idemMeta = asked,
         payload = { orderId = orderId, points = order.points, rateSnapshot = order.rateSnapshot, rateVersion = order.rateVersion, sourceMod = source },
     })
     if not res.ok then return fail(res.error) end
@@ -267,7 +290,7 @@ function Ex.process(order, orderId)
     if type(row.total) ~= "table" then row.total = {} end
     row.total[currency] = (row.total[currency] or 0) + order.amount
     row.accounts[account .. "\1" .. currency] = usedAccount + order.amount
-    settled(res)
+    settled(res.txId, account)
     local sourceName = noteSource(source, order.sourceName)
     EC.log("deposit " .. orderId .. " [" .. source .. "]: " .. account .. " +" .. tostring(order.amount) .. " " .. currency)
     -- the player hears about it when online; offline, the statement shows the receipt at the next login
@@ -292,7 +315,7 @@ local function listInbox()
         for i = 0, list:size() - 1 do
             local name = tostring(list:get(i))
             if name == PROBE then visible = true
-            elseif string.match(name, "^[A-Za-z0-9_%-]+%.json$") and EC.Storage.here(Ex.DIR .. "/" .. name) then names[#names + 1] = name end
+            elseif string.match(name, "^[A-Za-z0-9_%-]+%.json$") then names[#names + 1] = name end
         end
     end)
     if not walked then return nil end
@@ -346,8 +369,7 @@ function Ex.poll()
         local gone = {}
         for orderId in pairs(md.exchange.tombstones) do
             if not present[orderId] then
-                local ok, exists = pcall(cacheFileExists, Ex.DIR .. "/" .. orderId .. ".json")
-                if ok and exists == false then gone[#gone + 1] = orderId end
+                if EC.Storage.exists(Ex.DIR .. "/" .. orderId .. ".json") == false then gone[#gone + 1] = orderId end
             end
         end
         for _, orderId in ipairs(gone) do md.exchange.tombstones[orderId] = nil end

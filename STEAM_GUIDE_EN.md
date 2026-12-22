@@ -522,7 +522,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [h3]Upgrading from 42.22[/h3]
 [list]
 [*] [b]Most owners do nothing[/b]: this mod needs Build 42.23.0. On the first start after the update the server copies the economy files from the old folder, Zomboid/Lua/MinidoracatEconomy, to the new one, Zomboid/mod_storage/minidoracateconomyfor42/MinidoracatEconomy, checks them and only then turns the economy on.
-[*] [b]The old folder is never changed or deleted[/b]: you can leave it there. To clear it, stop the server and move the whole folder to a backup; do not delete single files in it.
+[*] [b]The old folder is never changed or deleted[/b]: leave it there if you can, and do not delete single files in it. An account this world no longer remembers gets its old statement brought over at its next transaction. If you must clear the folder, stop the server, move all of it to a backup and keep that backup.
 [*] [b]That start takes a little longer[/b]: about 6 seconds per 1,000 files. If it is cut short, the next start does it again by itself.
 [*] [b]Back up first[/b]: stop the server and back up the world save together with the old folder. From then on, back up and restore the world save together with the new folder.
 [*] [b]Stay under 24 hours of downtime[/b]: after more than that, all running auctions are cancelled and refunded.

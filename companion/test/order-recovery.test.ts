@@ -733,6 +733,53 @@ test("terminal index protection: newer-epoch conflicting event without tombstone
   }
 });
 
+test("a settled order file that comes back after a restart is answered with the payment's own epoch and seq, and settles again", () => {
+  const dir = tmpdir("eco-term-again-");
+  try {
+    const stateDir = path.join(dir, "state");
+    const inbox = path.join(dir, "inbox");
+    const modDataBin = path.join(dir, "save", "global_mod_data.bin");
+    const { log, errors } = makeLogger();
+    const paid = { epoch: E1, seq: 6, txId: `${E1}:6`, username: "alice", account: "alice", currency: "cat", amount: 100, source: "discord" };
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.mkdirSync(inbox, { recursive: true });
+    const hash = payloadHash(goodOrder);
+    fs.writeFileSync(path.join(stateDir, "orders.json"),
+      JSON.stringify({ "ord-1": { hash, at: 1, outcome: "deposited", settledAt: 10, epoch: E1, seq: 6, txId: paid.txId } }));
+    fs.writeFileSync(path.join(inbox, "ord-1.json"), JSON.stringify({ ...goodOrder, payloadHash: hash, createdAt: 1 }));
+    // ECExchange writes the second answer in epoch E2, long after seq 6.
+    writeEvents(dir, "events-20261213.json", [
+      { type: "file.header", schemaVersion: 1, realmId: "realm-a", epoch: E2, ts: 20 },
+      { type: "server.started", realmId: "realm-a", epoch: E2, seq: 9, loadedSeq: 9, ts: 21 },
+      { type: "exchange.deposited", realmId: "realm-a", ts: 22, orderId: "ord-1", creditSeq: 6, ...paid },
+    ]);
+    const store = new EventStore({ economyDir: dir, stateDir, log });
+    const orders = new Orders({ inboxDir: inbox, stateDir, store, accounts: accountsStub, log });
+    orders.loadIndex();
+    store.poll();
+    assert.equal(orders.status("ord-1").held, undefined);
+    const poller = new ModDataPoller({
+      modDataBin, modDataTag: "MinidoracatEconomy", economyDir: dir, expectedRealmId: () => store.authoritativeRealmId, log,
+      onSettled: (snap) => {
+        store.setDurable(snap.watermark, { history: snap.history });
+        orders.setBinSnapshot(snap);
+      },
+    });
+    writeBin(modDataBin, { realmId: "realm-a", epoch: E2, seq: 12, loadedSeq: 9, history: { 1: { epoch: E1, loadedSeq: 9 } }, archive: {} },
+      { tombstones: { "ord-1": { status: "deposited", ts: 22, ...paid } } });
+    poller.poll();
+    poller.poll();
+
+    const view = orders.status("ord-1");
+    assert.deepEqual([view.status, view.durable, view.held, view.conflict], ["deposited", true, undefined, undefined]);
+    assert.equal(orders.sweep(), 1);
+    assert.equal(fs.existsSync(path.join(inbox, "ord-1.json")), false);
+    assert.deepEqual(errors, []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // ============================================================================
 // 5. Lingering inbox verification (content + payloadHash) & legacy inbox support
 // ============================================================================

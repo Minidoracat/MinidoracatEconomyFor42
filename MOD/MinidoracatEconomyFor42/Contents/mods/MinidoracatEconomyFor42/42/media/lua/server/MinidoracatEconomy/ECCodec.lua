@@ -218,8 +218,7 @@ end
 function Codec.load()
     local text = readFile()
     if text == nil then
-        local checked, exists = pcall(cacheFileExists, Codec.FILE)
-        if not checked or exists ~= false then return reject({ code = "unavailable" }) end
+        if EC.Storage.exists(Codec.FILE) ~= false then return reject({ code = "unavailable" }) end
         if not writeDoc(Codec.DEFAULT) then return reject({ code = "unavailable" }) end
         text = readFile() or ""
     end

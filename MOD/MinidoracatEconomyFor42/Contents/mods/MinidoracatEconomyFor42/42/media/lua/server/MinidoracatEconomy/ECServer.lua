@@ -297,8 +297,11 @@ end
 -- carries the same number (S.startIndex). Trimming drops only the oldest lines and keeps their
 -- numbers, so a reader can prove an epoch missing from this file is older than its first line
 -- (trimmed) and not a lost line in between; old lines without `n` are pre-counter history.
+-- `realm`: the world that start belongs to (lines from before 42.23 have none).
 S.EPOCHS_FILE = "MinidoracatEconomy/epochs.json"
 S.EPOCHS_KEEP = 60
+-- What an owner may prepare for a world that has no history yet; any other file is a history.
+local PREPARED = { ["catalog.json"] = true, ["whitelist.json"] = true, ["buyback-seed.txt"] = true }
 
 local function readEpochLines()
     if not EC.Storage.clear(S.EPOCHS_FILE) then return nil end
@@ -351,14 +354,15 @@ end
 -- for every start so ids from a rolled-back branch never collide (spec 19.7 rule four).
 -- nil when Economy must stay off; S.off then says why.
 function S.initModData()
+    if not S.AUTHORITY then return nil end      -- off already; S.off keeps its reason
     md, S.off = nil, nil
-    if not S.AUTHORITY then return nil end
     local root = ModData.getOrCreate(EC.MODDATA_KEY)
     local fileLines
     -- Every start writes its epoch to the file before the world may keep it. A world whose last start
     -- the file does not know belongs to other files: the folder was lost, swapped, or 42.22 ran again.
-    -- `moving`: the 42.22 tree is about to be copied for this world. Returns nil or why not.
-    local function mismatch(moving)
+    -- `...`: the paths about to be copied from the 42.22 tree, if any. Returns nil or why not.
+    local function mismatch(...)
+        local moving = ...
         fileLines = readEpochLines()
         if not fileLines then
             EC.log(S.EPOCHS_FILE .. " is unreadable or incomplete; look at " .. S.EPOCHS_FILE .. ".pending.json too")
@@ -366,30 +370,42 @@ function S.initModData()
         end
         local seen = type(root.meta) == "table" and root.meta.epoch
         -- A world Economy has never been saved in takes no history another world left behind.
-        if not tonumber(seen) then return moving and #fileLines > 0 and "fresh" or nil end
-        local oldest
+        if not tonumber(seen) then
+            for _, path in ipairs(moving or {}) do
+                local name = string.sub(path, #"MinidoracatEconomy/" + 1)
+                if not PREPARED[name] and not string.find(name, "^icons/") then return "fresh" end
+            end
+            return nil
+        end
+        local oldest, realm
         for _, h in ipairs(fileLines) do
             if h.epoch == seen then return nil end
             local n = tonumber(h.epoch)
             if n and (not oldest or n < oldest) then oldest = n end
+            realm = h.realm or realm
         end
-        -- a trimmed file has forgotten its first starts
+        -- A trimmed file has forgotten its first starts: an older save of this world, or a long
+        -- run of starts that crashed before a save. An age alone would fit any world.
         local trimmed = fileLines[1] and (fileLines[1].n or 1) > 1
-        if trimmed and oldest and tonumber(seen) < oldest then return nil end
+        if trimmed and oldest and tonumber(seen) < oldest and realm and realm == root.meta.realmId then return nil end
         EC.log(S.EPOCHS_FILE .. " does not know this world's last start " .. seen)
         return "files"
     end
     local ok, state = pcall(EC.Storage.state)
     local why = not ok and "unknown" or state ~= "ready" and state ~= "old" and state or nil
     if state == "old" then
-        local ran, done = pcall(EC.Storage.migrate, root, function()
-            why = mismatch(true)
+        local ran, done = pcall(EC.Storage.migrate, root, function(paths)
+            why = mismatch(paths)
             return why == nil
         end)
         if not ran then EC.log("migration failed: " .. tostring(done)) end
-        if not ran or not done then why = why or "migration" end
+        if not why and not (ran and done) then
+            -- a pause marker set meanwhile says so; everything else is the copy's own failure
+            ok, state = pcall(EC.Storage.state)
+            why = ok and state ~= "old" and state ~= "ready" and state or "migration"
+        end
     end
-    why = why or mismatch(false)
+    why = why or mismatch()
     if why then turnOff(why); return nil end
     -- A new process has confirmed nothing yet, and neither has a harness restart.
     durableSeq, durableAt, durableState, durablePolledAt, durableConfirmed = nil, nil, "idle", 0, false
@@ -436,7 +452,8 @@ function S.initModData()
         if h.n and h.n > lastN then lastN = h.n end
     end
     local epoch = tostring(EC.now())
-    local mine = { epoch = epoch, loadedSeq = prevSeq, n = lastN + 1, flagged = #flagged > 0 and flagged or nil }
+    local realmId = type(prevMeta.realmId) == "string" and prevMeta.realmId or ("realm-" .. epoch)
+    local mine = { epoch = epoch, loadedSeq = prevSeq, n = lastN + 1, flagged = #flagged > 0 and flagged or nil, realm = realmId }
     if not writeEpochLines(fileLines, mine) then
         EC.log(S.EPOCHS_FILE .. " cannot be written")
         turnOff("unknown")
@@ -456,7 +473,7 @@ function S.initModData()
     end
     trimArchive(archive)
     md.meta = {
-        realmId = type(prevMeta.realmId) == "string" and prevMeta.realmId or ("realm-" .. tostring(EC.now())),
+        realmId = realmId,
         epoch = epoch,
         seq = prevSeq,
         loadedSeq = prevSeq,
@@ -1303,8 +1320,7 @@ function S.pollWatched()
         local text = w.read()
         if text == nil then
             w.pending = nil
-            local checked, exists = pcall(cacheFileExists, w.path)
-            local blind = checked and exists == true
+            local blind = EC.Storage.exists(w.path) == true
             if blind and not w.blind then
                 EC.log(w.path .. " exists but cannot be read: hand edits wait until it can")
             end

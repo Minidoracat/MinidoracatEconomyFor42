@@ -1284,7 +1284,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 16   -- +16: dual roots, interrupted
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: damaged memo, missing LF, failed read-back, blocked restarts and live cutover
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: reserved account segments on RC4
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: large PNG cache verification across ticks
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 39   -- +39: the 42.22 folder comes along on the first start, and why Economy is off (scripts/test_migration.lua M and OFF, scenario RC OFF-1..4)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 57   -- +57: the 42.22 folder comes along on the first start, and why Economy is off (scripts/test_migration.lua M and OFF, scenario RC OFF-1..4)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: unknown existence, torn append and undecodable cache
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: inaccessible inbox masquerading as empty
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: pending clear denied and legacy device paths
@@ -5329,7 +5329,7 @@ for _, e in ipairs(events("exchange.failed")) do reasons[e.orderId] = e.reason e
 check(reasons.p5 == "currency_disabled" and bal("zed") == 250, "a disabled currency refuses deposits")
 Cfg.setEnabled("cat", true, "boss", "r")
 -- pruning: tombstones whose file is gone are dropped
-local before = Ex.stats().tombstones
+local before, paid = Ex.stats().tombstones, Ex.order("p1")
 files[INBOX .. "p1.json"] = nil
 files[INBOX .. "p3.json"] = nil
 nowMs = nowMs + Ex.PRUNE_EVERY_MS
@@ -5348,6 +5348,8 @@ do
         nowMs = nowMs + Ex.PRUNE_EVERY_MS
         tick()
         return tomb and tomb.status == "deposited" and #ev == 1 and ev[1].orderId == "p1" and ev[1].txId == tomb.txId and ev[1].amount == 100
+            -- the companion matches an outcome by epoch, seq and txId: another stamp would be a second one
+            and tomb.txId == paid.txId and tomb.seq == paid.seq and tomb.epoch == paid.epoch and ev[1].seq == paid.seq and ev[1].epoch == paid.epoch
             and #events("exchange.failed") == 0 and lastSent("exchange.notice") == nil and bal("zed") == 250 and Ex.order("p1") == nil
     end
     local today = Ex.stats().depositedToday.cat
@@ -5355,6 +5357,26 @@ do
     Cfg.setEnabled("cat", false, "boss", "r")
     check(again(), "and never refused for a rule that changed since: the caller would refund a paid order")
     Cfg.setEnabled("cat", true, "boss", "r")
+    -- the id of a paid order with anything else in it: neither vouched for nor refused
+    local function kept(change)
+        for path in pairs(files) do if string.match(path, "/events%-%d+%.json$") then files[path] = nil end end
+        local o = {}
+        for k, v in pairs(p1) do o[k] = v end
+        change(o)
+        order(o)
+        tick()
+        local still = files[INBOX .. "p1.json"] ~= nil and Ex.order("p1") == nil
+        files[INBOX .. "p1.json"] = nil
+        tick()
+        return still and #events("exchange.deposited") == 0 and #events("exchange.failed") == 0 and bal("zed") == 250 and bal("cid") == 0
+    end
+    check(kept(function(o) o.amount = 99 end) and kept(function(o) o.username = "cid" end) and kept(function(o) o.points = nil end)
+        and kept(function(o) o.rateVersion = 2 end), "a paid id that comes back with another order in it is held: no outcome, no money, the file stays")
+    local ring = ModData.getOrCreate(EC.MODDATA_KEY).idempotency.map[EC.EXCHANGE_SOURCE_DEFAULT .. ":p1"]
+    local meta = ring.meta
+    ring.meta = nil
+    check(kept(function() end), "and so is one paid before the contents were kept with it")
+    ring.meta = meta
 end
 -- a failed directory listing is not an empty inbox: nothing is pruned, nothing replayed
 do
