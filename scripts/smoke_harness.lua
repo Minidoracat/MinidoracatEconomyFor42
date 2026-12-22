@@ -1316,7 +1316,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 19   -- +19: the monthly spending bo
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: an older options snapshot never replaces a newer one (RC-14)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a deposit order sent again after it was settled (scenario 34)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: a paid id noticed at the tombstone cap, one under another source, held past the ledger's memory and a restart; the first answer kept after one (scenario 34)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 23   -- +23: the integration sources' daily mint caps in source-caps.json (SC, SCC): first file, hand edits, refusals, panel writes, waiting rows, restarts (scripts/test_source_caps.lua) and the admin panel's side
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 28   -- +28: the integration sources' daily mint caps in source-caps.json (SC, SCC): first file, hand edits, refusals, panel writes, waiting rows, restarts (scripts/test_source_caps.lua) and the admin panel's side
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -23591,8 +23591,8 @@ do
         and type(textQ) == "string" and string.sub(textQ, 1, #word) == word
         and (other.cells or {})[2] == say("Kind_mod") and (xfer.cells or {})[2] == say("Kind_transfer"),
         "TX-2c: the admin's player receipts name an integration posting by its translated reason in the table, card and detail text; untranslated codes and transfers keep the kind's word")
-    -- SCC: the admin panel's side of source-caps.json. A caps dialog sends only the boxes the admin
-    -- changed, so a cap the file moved while the dialog was open is not put back.
+    -- SCC: the admin panel's side of source-caps.json. A caps dialog sends both boxes with the caps
+    -- they opened on; when the server says those changed, the boxes take the ones in force.
     local function submit(src, mint, burn)
         local function box() return { setText = function(b, v) b.t = v end, getInternalText = function(b) return b.t end } end
         local dlg = { mode = "sourceCaps", modId = src.modId, boxes = { reason = box(), mintCap = box(), burnCap = box() } }
@@ -23611,14 +23611,35 @@ do
         sendClientCommand, getPlayer = savedSend, savedPlayer
         EC.Client.handlers["admin.sources"]({})     -- the reply frees the command for the next one
         if not ok then io.write("  SCC-1 ", tostring(err), "\n") end
-        return sent or {}
+        return ok and sent or {}, dlg, desk
     end
     local limited, open = { modId = "M", dailyMintCap = 5000, dailyBurnCap = 20 }, { modId = "M", dailyMintCap = 0 }
-    local submitted = { submit(limited, nil, "30"), submit(limited, "10", nil), submit(limited, nil, ""), submit(open, "0", "0"), submit(open, nil, nil) }
+    local submitted = { submit(limited, nil, "30"), submit(limited, "10", nil), submit(limited, nil, ""), submit(open, "0", "0"), (submit(open, nil, nil)) }
     local say5 = {}
-    for i, r in ipairs(submitted) do say5[i] = tostring(r.modId) .. ":" .. tostring(r.dailyMintCap) .. "/" .. tostring(r.dailyBurnCap) end
-    check(table.concat(say5, " ") == "M:nil/30 M:10/nil M:nil/false M:nil/0 M:nil/nil",
-        "SCC-1: the caps dialog sends only a box the admin changed; clearing the take cap sends no limit (" .. table.concat(say5, " ") .. ")")
+    for i, r in ipairs(submitted) do
+        say5[i] = tostring(r.dailyMintCap) .. "/" .. tostring(r.dailyBurnCap) .. "<" .. tostring(r.mintWas) .. "/" .. tostring(r.burnWas)
+    end
+    check(table.concat(say5, " ") == "5000/30<5000/20 10/20<5000/20 5000/false<5000/20 0/0<0/false 0/false<0/false",
+        "SCC-1: the caps dialog sends both caps with the ones it opened on; clearing the take cap sends no limit (" .. table.concat(say5, " ") .. ")")
+    local req, opened, desk1 = submit(limited, "0", "")
+    desk1.dialog, desk1.rebuildSources, desk1.layoutDialog = opened, function() end, function() end
+    local savedPlayer, savedRead = getPlayer, EC.Client.AdminPanel.canRead
+    getPlayer, EC.Client.AdminPanel.canRead = function() return nil end, function() return true end
+    local okC1, errC1 = pcall(Admin.onReply, desk1, "sources", { ok = false, error = "source_changed", requestId = req.requestId,
+        sources = { { modId = "Other", dailyMintCap = 1 }, { modId = "M", dailyMintCap = 50000 } } })
+    getPlayer, EC.Client.AdminPanel.canRead = savedPlayer, savedRead
+    if not okC1 then io.write("  SCC-1b ", tostring(errC1), "\n") end
+    check(okC1 and req.requestId ~= nil and opened.boxes.mintCap.t == "50000" and opened.boxes.burnCap.t == "" and opened.mintWas == 50000 and opened.burnWas == false
+        and (opened.message or {}).text == say("Admin_Error_source_changed") and say("Admin_Error_source_changed") ~= nil,
+        "SCC-1b: when the caps changed under the open dialog it stays open, says so and shows the ones in force")
+    local mute = {}
+    for _, d in ipairs({ { code = "json", line = 4 }, { code = "not_object", field = "dailyMintCap" }, { code = "bad_id", field = "a b", max = 64 },
+        { code = "duplicate_key", field = "MinidoracatQuestFor42" }, { code = "too_many", field = "dailyMintCap", max = 1000 }, { code = "unavailable" } }) do
+        local s = tostring(call(U.fileErrorText, "source_caps_invalid", d))
+        local head = say("Admin_Error_source_caps_invalid")
+        if #s <= #head + 3 or string.find(s, "IGUI_", 1, true) or not string.find(s, tostring(d.line or d.field or ""), 1, true) then mute[#mute + 1] = d.code end
+    end
+    check(#mute == 0, "SCC-1c: every reason source-caps.json can be refused for reads as a sentence that names the place (" .. table.concat(mute, ", ") .. ")")
     local fault = { code = "range", field = "MinidoracatQuestFor42", min = 0, max = 1000000000 }
     local function worded(s)
         s = tostring(s)
@@ -23634,7 +23655,7 @@ do
     local okL, errL = pcall(Admin.rebuildAudit, desk)
     if not okL then io.write("  SCC-2 ", tostring(errL), "\n") end
     local refusedRow, capRow = ((shownRows or {})[1] or {}).cells or {}, ((shownRows or {})[2] or {}).cells or {}
-    check(refusedRow[2] == "source-caps.json" and worded(refusedRow[6]) and refusedRow[4] == say("Admin_Audit_Field_reload") and refusedRow[4] ~= "file" and capRow[2] == "source-caps.json" and capRow[4] == "M"
+    check(okL and refusedRow[2] == "source-caps.json" and worded(refusedRow[6]) and refusedRow[4] == say("Admin_Audit_Field_reload") and refusedRow[4] ~= "file" and capRow[2] == "source-caps.json" and capRow[4] == "M"
         and string.find(tostring(capRow[6]), "1,000", 1, true) ~= nil,
         "SCC-2: the audit page says why the file was refused and names the file on a cap it set (" .. tostring(refusedRow[6]) .. ")")
     local home = setmetatable({ subTabButtons = {}, attButtons = {}, system = { durable = {}, sourceCaps = { errorCode = "source_caps_invalid", errorDetail = fault } } }, { __index = Admin })
@@ -23643,7 +23664,7 @@ do
     local alarm = (home.attentionItems or {})[1] or {}
     home.system.sourceCaps = {}
     local okN = pcall(Admin.rebuildAttention, home)
-    check(alarm.title == say("Admin_Tab_Sources") and worded(alarm.detail) and alarm.go == "Sources" and okN and #home.attentionItems == 0
+    check(okO and alarm.title == say("Admin_Tab_Sources") and worded(alarm.detail) and alarm.go == "Sources" and okN and #home.attentionItems == 0
         and call(U.adminErrorText, "source_caps_stale") == say("Admin_Error_source_caps_stale") and say("Admin_Error_source_caps_stale") ~= nil,
         "SCC-3: the overview shows a refused file with its reason and the page to go to, and nothing while the file is in force")
 end

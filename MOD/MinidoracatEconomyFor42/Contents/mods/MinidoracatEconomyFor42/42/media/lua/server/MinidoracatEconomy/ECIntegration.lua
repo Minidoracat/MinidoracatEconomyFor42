@@ -195,6 +195,8 @@ end
 
 G.CAPS_FILE = X.ROOT .. "/source-caps.json"
 G.CAPS_ACTOR = "source-caps.json"    -- who the audit names when a cap came from the file
+-- Rows one file may name. It is written back one per line with the known sources it leaves out.
+G.CAPS_ROWS_MAX = 1000
 local CAPS_LINES_MAX = 2000
 -- rows: modId -> cap of the last file taken in; seen: the last text taken in or refused; error
 local caps = { rows = {} }
@@ -204,7 +206,10 @@ local function readCaps()
     local F = EC.Storage
     local lines = F.clear(G.CAPS_FILE) and F.read(G.CAPS_FILE, CAPS_LINES_MAX)
     if not lines then return nil end
-    if #lines == 0 and F.exists(G.CAPS_FILE) == false then return nil, lines end
+    if #lines == 0 and F.exists(G.CAPS_FILE) == false then
+        caps = { rows = {} }        -- what a deleted file said is gone with it, the rows still waiting too
+        return nil, lines
+    end
     return table.concat(lines, "\n"), lines
 end
 
@@ -212,38 +217,40 @@ end
 -- it keeps the last of two equal keys, reads [] as {} and rounds, and here each of those would
 -- grant a cap the host did not write.
 local function parseCaps(text)
-    local rows, more = {}, false
+    local rows, count, more = {}, 0, false
+    local W = "[ \t\r\n]*"          -- JSON's own white space: %s takes more
     local pos = string.byte(text, 1) == 65279 and 2 or string.sub(text, 1, 3) == "\239\187\191" and 4 or 1
     local function broken()
         local _, breaks = string.gsub(string.sub(text, 1, pos - 1), "\n", "")
         return nil, { code = "json", line = breaks + 1 }
     end
-    local _, stop = string.find(text, '^%s*{%s*"dailyMintCap"%s*:%s*{%s*', pos)
+    local _, stop = string.find(text, "^" .. W .. "{" .. W .. '"dailyMintCap"' .. W .. ":" .. W .. "{" .. W, pos)
     if not stop then return nil, { code = "not_object", field = "dailyMintCap" } end
     pos = stop + 1
     while more or string.sub(text, pos, pos) ~= "}" do
-        local _, last, modId, value = string.find(text, '^"([^"]*)"%s*:%s*([^%s,}]+)%s*', pos)
+        local _, last, modId, value = string.find(text, '^"([^"]*)"' .. W .. ":" .. W .. "([^%s,}]+)" .. W, pos)
         if not last then return broken() end
         if not validModId(modId) then
             return nil, { code = "bad_id", field = string.sub(modId, 1, G.MOD_ID_MAX), max = G.MOD_ID_MAX }
         end
-        if rows[modId] then return nil, { code = "duplicate_id", field = modId } end
+        if rows[modId] then return nil, { code = "duplicate_key", field = modId } end
+        count = count + 1
+        if count > G.CAPS_ROWS_MAX then return nil, { code = "too_many", field = "dailyMintCap", max = G.CAPS_ROWS_MAX } end
         local cap = (value == "0" or string.match(value, "^[1-9]%d*$")) and tonumber(value)
         if not cap or cap > G.CAP_MAX then
             return nil, { code = "range", field = modId, min = 0, max = G.CAP_MAX }
         end
         rows[modId] = cap
         pos = last + 1
-        _, last = string.find(text, "^,%s*", pos)
+        _, last = string.find(text, "^," .. W, pos)
         more = last ~= nil
         if more then pos = last + 1 elseif string.sub(text, pos, pos) ~= "}" then return broken() end
     end
-    if not string.find(text, "^}%s*}%s*$", pos) then return broken() end
+    if not string.find(text, "^}" .. W .. "}" .. W .. "$", pos) then return broken() end
     return rows
 end
 
 local function refuseCaps(text, failure)
-    if S.off then return end        -- Economy stopped, not a bad file
     caps.seen, caps.error = text, failure
     EC.log("source-caps.json not taken in, the caps in force stay: " .. EC.jsonEncode(failure))
     if text then
@@ -269,8 +276,13 @@ local function saveCaps(modId, cap)
     end
     out[#out + 1] = "  }"
     out[#out + 1] = "}"
-    if not EC.Storage.commit(G.CAPS_FILE, out, CAPS_LINES_MAX, false, lines) then return false, "file_write_failed" end
-    caps = { rows = rows, seen = table.concat(out, "\n") }
+    text = table.concat(out, "\n")
+    -- a commit can fail with the new text in place, its last look alone gone wrong: look once more,
+    -- or a cap refused here would come into force as if the host had written it
+    if not EC.Storage.commit(G.CAPS_FILE, out, CAPS_LINES_MAX, false, lines) and readCaps() ~= text then
+        return false, "file_write_failed"
+    end
+    caps = { rows = rows, seen = text }
     return true
 end
 
@@ -280,6 +292,9 @@ local function changeSource(modId, values, actor, reason, fromFile)
     if not md or not validModId(modId) or type(values) ~= "table" then return false, "invalid_args" end
     local cfg = configRow(modId, false)
     if not cfg then return false, "unknown_source" end
+    if values.mintWas ~= nil and (values.mintWas ~= (cfg.dailyMintCap or 0) or values.burnWas ~= (cfg.dailyBurnCap or false)) then
+        return false, "source_changed"
+    end
     local changes = {}
     if values.dailyMintCap ~= nil then
         local v = values.dailyMintCap
@@ -343,7 +358,7 @@ end
 S.watchFile(G.CAPS_FILE, function()
     local text, lines = readCaps()
     -- forget what was seen: the same text must be judged again once it can be read
-    if not lines and caps.seen then refuseCaps(nil, { code = "unavailable" }) end
+    if not lines and (caps.seen or not caps.error) then refuseCaps(nil, { code = "unavailable" }) end
     return text
 end, function() return caps.seen end, takeCaps)
 
@@ -703,6 +718,8 @@ end
 
 -- values = { dailyMintCap?, dailyBurnCap? (false = unlimited), enabled?, allowTransfer? }; each change is
 -- audited. A new dailyMintCap is written to source-caps.json first (source_caps_stale / file_write_failed).
+-- mintWas, burnWas (false = unlimited): the caps the caller was looking at; source_changed when they
+-- are no longer the ones in force.
 function G.setSource(modId, values, actor, reason)
     return changeSource(modId, values, actor, reason, false)
 end

@@ -329,8 +329,8 @@ A server option.
 [h3]Shop catalog and Listing whitelist[/h3]
 [list]
 [*] [b]Files[/b]: catalog.json (shop) and whitelist.json (Listing whitelist) live in the server economy data folder (see Root folder on the System page); panel edits are written back and pushed to online players.
+[*] [b]Hand edits[/b]: the server takes a saved file in by itself within about half a minute, no restart needed; for the catalog and the whitelist, press Reload on the matching page to apply it at once. A file with a mistake leaves the current settings in place and the page shows why.
 [*] [b]Daily issue cap of other mods[/b]: change it on the Integration sources page, or edit source-caps.json in the same folder; it applies about half a minute after you save, without a restart. If the file has a mistake the caps in force stay and the overview page says why.
-[*] [b]Hand edits[/b]: the server takes a saved file in by itself within about half a minute, no restart needed; press Reload on the matching page to apply it at once. A file with a mistake leaves the current settings in place and the page shows why.
 [*] [b]Independent[/b]: adding a shop entry does not loosen the player market's listing rules.
 [*] [b]Drag and right-click[/b]: drag an item from your bag onto the admin Shop page to create an entry, or onto the Listing whitelist page to pick it for a rule; the item right-click "Economy" menu has "Add as a shop item" and "Add a whitelist rule" too.
 [/list]
@@ -533,7 +533,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 The window says why, and the server console prints Economy is OFF with the next step. Neither folder is written while it is off. Restart the server after fixing it.
 [list]
 [*] [b]Pause marker[/b]: when the files are ready, delete MinidoracatEconomy.switch from the Zomboid folder.
-[*] [b]Old records of another world[/b]: a new world does not take over an old world's records. Stop the server and move both the old and the new folder to a backup; skip one that is not there. To keep your shop catalog, whitelist or icons, copy catalog.json, whitelist.json and icons from that backup to the new folder.
+[*] [b]Old records of another world[/b]: a new world does not take over an old world's records. Stop the server and move both the old and the new folder to a backup; skip one that is not there. To keep your shop catalog, whitelist, the daily issue caps of other mods or icons, copy catalog.json, whitelist.json, source-caps.json and icons from that backup to the new folder.
 [*] [b]Folder and world do not match[/b]: stop the server and restore the world save and the economy folder from backups taken at the same time. If you went back to 42.22 for a while and are upgrading again, move the new folder to a backup instead; the copy is made again.
 [*] [b]Half copied, old folder gone[/b]: put the old folder back; the copy starts over by itself.
 [*] [b]Copying, reading or writing failed[/b]: look for the file named in the console, then check disk space and folder permissions.

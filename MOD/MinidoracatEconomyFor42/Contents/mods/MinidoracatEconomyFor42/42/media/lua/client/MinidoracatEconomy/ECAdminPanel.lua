@@ -4119,6 +4119,14 @@ function Admin:onRateClick()
     end
 end
 
+-- Puts the caps in force into the box, and keeps them (mintWas, burnWas) for the server: it refuses
+-- a change made over caps that are no longer these.
+local function fillSourceCaps(dlg, src)
+    dlg.mintWas, dlg.burnWas = src.dailyMintCap or 0, src.dailyBurnCap or false
+    setEntryText(dlg.boxes.mintCap, tostring(src.dailyMintCap or 0))
+    setEntryText(dlg.boxes.burnCap, src.dailyBurnCap ~= nil and tostring(src.dailyBurnCap) or "")
+end
+
 function Admin:onSourceCapsClick()
     local src = self:selectedSource()
     if not src then return end
@@ -4126,13 +4134,7 @@ function Admin:onSourceCapsClick()
         modId = src.modId, title = getText(T .. "Admin_Src_CapsTitle", tostring(src.modId)),
         confirm = tr("Admin_Src_CapsConfirm"),
     })
-    if dlg then
-        -- what the boxes opened with: only a cap the admin changed is sent, so a value that moved
-        -- meanwhile (source-caps.json, another admin) is not written back
-        dlg.mintWas, dlg.burnWas = src.dailyMintCap or 0, src.dailyBurnCap or false
-        setEntryText(dlg.boxes.mintCap, tostring(src.dailyMintCap or 0))
-        setEntryText(dlg.boxes.burnCap, src.dailyBurnCap ~= nil and tostring(src.dailyBurnCap) or "")
-    end
+    if dlg then fillSourceCaps(dlg, src) end
 end
 
 function Admin:onSourceToggleClick()
@@ -5548,7 +5550,7 @@ function Admin:submitDialog(dlg)
             if not mint or mint < 0 then
                 return self:dialogError(dlg, tr("Admin_Src_BadCap"))
             end
-            if mint ~= dlg.mintWas then payload.dailyMintCap = mint end
+            payload.dailyMintCap, payload.mintWas = mint, dlg.mintWas
             -- an empty burn field is an explicit "no limit": the server only clears the stored
             -- cap when it is told `false` (nil would mean "leave it alone")
             local raw = string.match(entryText(dlg.boxes.burnCap), "^%s*(.-)%s*$")
@@ -5559,7 +5561,7 @@ function Admin:submitDialog(dlg)
                     return self:dialogError(dlg, tr("Admin_Src_BadCap"))
                 end
             end
-            if burn ~= dlg.burnWas then payload.dailyBurnCap = burn end
+            payload.dailyBurnCap, payload.burnWas = burn, dlg.burnWas
         elseif dlg.mode == "sourceTransfer" then
             payload.allowTransfer = dlg.enabledTarget == true
         else
@@ -6167,7 +6169,13 @@ function Admin:onReply(kind, args)
                 self.message = { text = tr("Admin_Src_Saved") }
                 self:closeDialog()
             else
-                self:dialogError(self.dialog, errorText(args.error))
+                local dlg = self.dialog
+                if args.error == "source_changed" and dlg and dlg.mode == "sourceCaps" and dlg.modId == req.modId then
+                    for _, src in ipairs(self.sources or EMPTY_ROW) do
+                        if src.modId == dlg.modId then fillSourceCaps(dlg, src) end
+                    end
+                end
+                self:dialogError(dlg, errorText(args.error))
             end
         elseif args.ok == false then
             self.message = { text = errorText(args.error), error = true }

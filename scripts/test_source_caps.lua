@@ -37,6 +37,7 @@ local function ask(who, command, args)
     serial = serial + 1
     ctx.setNow(ctx.now() + 700)
     args.requestId = "sc-" .. serial
+    ctx.clearSent()                 -- only the answer to this question counts
     fire("OnClientCommand", EC.COMMAND_MODULE, command, who, args)
     local sent = ctx.sent()
     for i = #sent, 1, -1 do if sent[i].command == command then return sent[i].args end end
@@ -140,13 +141,15 @@ local BAD = {
     { "a mod id with a space", 'bad_id', '{"dailyMintCap":{"ScQuest":7,"Sc Cleaner":5}}' },
     { "a mod id over 64 characters", 'bad_id', '{"dailyMintCap":{"ScQuest":7,"' .. string.rep("x", 65) .. '":5}}' },
     { "an empty mod id", 'bad_id', '{"dailyMintCap":{"ScQuest":7,"":5}}' },
-    { "the same mod twice", 'duplicate_id', '{"dailyMintCap":{"ScQuest":7,"ScQuest":8}}' },
+    { "the same mod twice", 'duplicate_key', '{"dailyMintCap":{"ScQuest":7,"ScQuest":8}}' },
     { "a missing comma", 'json', '{"dailyMintCap":{"ScQuest":7 "ScCleaner":5}}' },
     { "a comma after the last cap", 'json', '{"dailyMintCap":{"ScQuest":7,}}' },
     { "a missing bracket", 'json', '{"dailyMintCap":{"ScQuest":7}' },
     { "text after the end", 'json', '{"dailyMintCap":{"ScQuest":7}} x' },
     { "another setting", 'json', '{"dailyMintCap":{"ScQuest":7},"dailyBurnCap":{"ScQuest":1}}' },
     { "the setting twice", 'json', '{"dailyMintCap":{"ScQuest":7},"dailyMintCap":{"ScQuest":8}}' },
+    { "a form feed, no white space in JSON", 'json', '{"dailyMintCap":{"ScQuest":7,\012"ScCleaner":5}}' },
+    { "a vertical tab after a cap", 'json', '{"dailyMintCap":{"ScQuest":7\011}}' },
     { "a list", 'not_object', '{"dailyMintCap":[]}' },
     { "null instead of the caps", 'not_object', '{"dailyMintCap":null}' },
     { "an empty object", 'not_object', '{}' },
@@ -164,6 +167,17 @@ for _, b in ipairs(BAD) do
     end
 end
 check(#wrong == 0, "SC-5: a file with anything wrong is refused whole, audited once and left as the owner wrote it; no cap moves (" .. table.concat(wrong, ", ") .. ")")
+
+local crowd = {}
+for i = 1, G.CAPS_ROWS_MAX do crowd[i] = '"ScCrowd' .. i .. '":1' end
+caps(table.concat(crowd, ",") .. ',"ScQuest":7'); settle()
+local tooMany = cap(QUEST) == 5000 and G.capsStatus().errorDetail.code == "too_many"
+caps(table.concat(crowd, ",")); settle()
+local full = set({ modId = CLEANER, dailyMintCap = 11 })
+check(tooMany and G.capsStatus().errorCode == nil and full.ok == true and cap(CLEANER) == 11
+    and select(2, string.gsub(text(), '"ScCrowd%d+": 1[,\n]', "")) == G.CAPS_ROWS_MAX,
+    "SC-5b: the most rows a file may name can still be written back with a cap changed in the panel; one more is refused with that reason")
+caps('"ScQuest":5000,"ScCleaner":10'); settle()
 
 put("{", '  "dailyMintCap": {', '    "ScQuest": 7,', '    "ScCleaner" 5', "  }", "}"); settle()
 local d = G.capsStatus().errorDetail
@@ -258,15 +272,73 @@ check(failed.error == "file_write_failed" and cap(CLEANER) == 900 and sources()[
     and sources()[CLEANER].enabled ~= false and text() == '{"dailyMintCap":{"ScQuest":5000,"ScCleaner":900}}',
     "SC-14: a cap that could not be written changes nothing, neither the cap nor what was sent with it")
 
+-- the text is in place and only the last look at the guard file goes wrong: once, then for longer
+local function blindGuard(mint, times)
+    getFileReader = function(path, ...)
+        if path == PENDING and times > 0 and string.find(text(), '"ScCleaner": ' .. mint, 1, true) and #ctx.files()[PENDING].lines == 0 then
+            times = times - 1
+            return nil
+        end
+        return realReader(path, ...)
+    end
+end
+before = #audits()
+blindGuard(400, 1)
+local kept1 = set({ modId = CLEANER, dailyMintCap = 400, dailyBurnCap = 99 })
+local by = audits()[1].admin
+settle()
+local whole = kept1.ok == true and cap(CLEANER) == 400 and sources()[CLEANER].dailyBurnCap == 99 and by == "sc-boss" and #audits() == before + 2
+blindGuard(401, 1000)
+local unsure = set({ modId = CLEANER, dailyMintCap = 401, dailyBurnCap = 98 })
+settle()
+local still = cap(CLEANER) == 400 and sources()[CLEANER].dailyBurnCap == 99 and G.capsStatus().errorDetail.code == "unavailable"
+getFileReader = realReader
+settle()
+check(whole and unsure.error == "file_write_failed" and still and cap(CLEANER) == 401 and G.capsStatus().errorCode == nil,
+    "SC-14b: a save whose last look fails once is a save, under the administrator's name; while nothing can be confirmed no cap moves and the overview says so")
+caps('"ScQuest":5000,"ScCleaner":900'); settle()
+
+-- the dialog was opened on caps that have changed since
+local seenAt = { modId = CLEANER, dailyMintCap = 0, dailyBurnCap = 5, mintWas = 0, burnWas = 99 }
+before = #audits()
+local moved = set(seenAt)
+local shown
+for _, src in ipairs(moved.sources) do if src.modId == CLEANER then shown = src.dailyMintCap end end
+local untouched = cap(CLEANER) == 900 and sources()[CLEANER].dailyBurnCap == 99 and #audits() == before
+seenAt.mintWas, seenAt.burnWas = 900, 1
+untouched = untouched and set(seenAt).error == "source_changed" and cap(CLEANER) == 900
+seenAt.burnWas = 99
+local now = set(seenAt)
+local cleared = cap(CLEANER) == 0 and sources()[CLEANER].dailyBurnCap == 5
+local unlimited = set({ modId = CLEANER, dailyMintCap = 900, dailyBurnCap = false, mintWas = 0, burnWas = 5 }).ok
+    and set({ modId = CLEANER, dailyMintCap = 900, dailyBurnCap = 12, mintWas = 900, burnWas = false }).ok
+check(moved.ok == false and moved.error == "source_changed" and shown == 900 and untouched and now.ok == true and cleared and unlimited,
+    "SC-14c: caps that changed after the dialog opened are not written over, nor is taking them back reported as saved: refused whole with the caps in force, and accepted once those were seen")
+
 local denied = ask(reader, "admin.sources", { action = "set", modId = CLEANER, dailyMintCap = 1, reason = "x" })
 check(denied.error == "forbidden" and cap(CLEANER) == 900, "SC-15: a read-only role cannot change a cap")
 
 ctx.files()[FILE] = nil                        -- the owner deleted it while the server runs
 settle()
 local gone = text() == nil and cap(CLEANER) == 900 and G.capsStatus().errorCode == nil
+put("{"); settle()
+gone = gone and G.capsStatus().errorCode ~= nil
+ctx.files()[FILE] = nil; settle()               -- a broken one deleted
+gone = gone and G.capsStatus().errorCode == nil
+getFileReader = function(path, ...) if path == FILE then return nil end return realReader(path, ...) end
+put("{"); settle()
+gone = gone and G.capsStatus().errorDetail.code == "unavailable"
+getFileReader = realReader
+ctx.files()[FILE] = nil; settle()               -- one that could not be read deleted
+gone = gone and G.capsStatus().errorCode == nil
+caps('"ScQuest":5000,"ScCleaner":900,"ScEarly":7'); settle()
+ctx.files()[FILE] = nil; settle()               -- ScEarly was only ever promised by this file
 local back = set({ modId = CLEANER, dailyMintCap = 901 })
-check(gone and back.ok == true and written() == "ScCleaner=901 ScGone=70 ScQuest=5000",
-    "SC-16: deleting the file while the server runs changes no cap; the next cap saved in the panel writes it whole again")
+gone = gone and written() == "ScCleaner=901 ScGone=70 ScQuest=5000"
+register("ScEarly")
+check(gone and back.ok == true and cap("ScEarly") == 0,
+    "SC-16: deleting the file while the server runs changes no cap and clears its error; the next cap changed in the panel writes it whole again, without what only the deleted file promised")
+sources().ScEarly = nil
 
 -- ---------- a mod named before it ever registered ----------
 

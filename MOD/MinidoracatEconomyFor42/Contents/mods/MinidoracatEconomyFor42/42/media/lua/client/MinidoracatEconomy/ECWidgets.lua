@@ -169,7 +169,7 @@ end
 -- field names, the item id and an unregistered currency id stay as written - they are what the
 -- host goes and finds in the file; the two currencies of an arbitrage pair are named.
 local FILE_ERR_ARGS = {
-    json = {}, unavailable = {}, row_not_object = {}, no_price = {}, duplicate_id = {},
+    json = {}, unavailable = {}, row_not_object = {}, no_price = {}, duplicate_id = {}, duplicate_key = { "field" },
     json_line = { "line" }, not_array = { "field" }, not_object = { "field" }, bad_scope = { "field" },
     invalid_schedule = { "field" },
     not_boolean = { "field" }, mixed_prices = { "field" }, buyback_needs_bid = { "field" },
