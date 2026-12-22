@@ -5571,6 +5571,7 @@ function Admin:submitDialog(dlg)
         if not send("admin.sources", payload) then
             return self:dialogError(dlg, tr("Admin_Throttled"))
         end
+        self.srcRequestId = payload.requestId
         self.pendingSource = { requestId = payload.requestId, modId = dlg.modId, dialog = dlg }
     elseif dlg.mode == "delist" then
         if dlg.listingId == nil then
@@ -5718,9 +5719,10 @@ function Admin:matchesReply(kind, args)
         local req = self.pendingListings
         return req ~= nil and req.requestId == args.requestId
     end
+    -- The list and the write share one slot: it belongs to whichever was sent last, so the late
+    -- answer to a list that timed out cannot free the button while a write is still open.
     if kind == "sources" then
-        local req = self.pendingSource
-        return args.requestId == nil or req ~= nil and req.requestId == args.requestId
+        return self.srcRequestId ~= nil and args.requestId == self.srcRequestId
     end
     if kind == "auctions" then
         if args.requestId == nil or args.requestId == self.aucRequestId
@@ -9569,7 +9571,8 @@ function Admin:refresh()
         self:requestCurrency()
         if self.icons == nil then send("admin.icons", { action = "status" }) end
     elseif self.tab == "Sources" then
-        send("admin.sources", { action = "list" })
+        local id = newRequestId()
+        if send("admin.sources", { action = "list", requestId = id }) then self.srcRequestId = id end
     elseif self.tab == "Shop" then
         self.shopPage:refresh()
     elseif self.tab == "Listings" then

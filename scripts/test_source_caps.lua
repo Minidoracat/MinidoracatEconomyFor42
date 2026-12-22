@@ -351,7 +351,10 @@ check(moved.ok == false and moved.error == "source_changed" and shown == 900 and
     "SC-14c: caps that changed after the dialog opened are not written over, nor is taking them back reported as saved: refused whole with the caps in force, and accepted once those were seen; a cap sent without the one it replaces is refused too")
 
 local denied = ask(reader, "admin.sources", { action = "set", modId = CLEANER, dailyMintCap = 1, reason = "x" })
-check(denied.error == "forbidden" and cap(CLEANER) == 900, "SC-15: a read-only role cannot change a cap")
+local named = denied.requestId == "sc-" .. serial
+named = ask(reader, "admin.sources", { action = "list" }).requestId == "sc-" .. serial and named
+check(denied.error == "forbidden" and named and cap(CLEANER) == 900,
+    "SC-15: a read-only role cannot change a cap; a refusal and a list name the request they answer")
 
 ctx.files()[FILE] = nil                        -- the owner deleted it while the server runs
 settle()

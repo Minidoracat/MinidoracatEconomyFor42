@@ -934,8 +934,9 @@ end
 -- A cap comes with the one the sender was looking at: mintWas, burnWas (G.setSource).
 S.handlers["admin.sources"] = function(player, args)
     local set = type(args) == "table" and args.action == "set"
-    if not gate(player, "admin.sources", set) then return end
-    local res = { ok = true, perms = { read = true, write = A.isAdmin(player) } }
+    local requestId = type(args) == "table" and args.requestId or nil
+    if not gate(player, "admin.sources", set, requestId, nil) then return end
+    local res = { ok = true, requestId = requestId, perms = { read = true, write = A.isAdmin(player) } }
     if set then
         local reason = args.reason
         if type(reason) ~= "string" or charCount((string.gsub(reason, "^%s*(.-)%s*$", "%1"))) < 1 or #reason > A.REASON_MAX * 3 then
@@ -948,7 +949,7 @@ S.handlers["admin.sources"] = function(player, args)
                 S.principal(player), reason)
             if not ok then res = { ok = false, error = err } end
         end
-        if type(args) == "table" then res.requestId = args.requestId end
+        res.requestId = requestId
     end
     res.sources = G.sources()
     S.reply(player, "admin.sources", res)

@@ -23646,10 +23646,27 @@ do
     check(okLate and okDone and not shutLate and not shutDone and draft.boxes.mintCap.t == "7" and draft.boxes.burnCap.t == "8"
         and draft.mintWas == 5000 and draft.message == nil and (deskLate.message or {}).text == moved,
         "SCC-1d: a late answer to a dialog closed since does not touch or close the one open now")
-    local waiting = { pendingSource = { requestId = "new" } }
-    check(Admin.matchesReply(waiting, "sources", { requestId = "new" }) and not Admin.matchesReply(waiting, "sources", { requestId = "old" })
-        and Admin.matchesReply(waiting, "sources", {}),
-        "SCC-1e: nor does it free the button while the newer change still waits for its answer")
+    -- a list, a change and another list share the button: only the last one sent frees it
+    local order, sentIds = {}, {}
+    do
+        local _, dlg, desk = submit(limited, "1", "2")
+        desk.tab, desk.dirty, desk.readAllowed = "Sources", {}, function() return true end
+        local savedSend, savedPlayer = sendClientCommand, getPlayer
+        sendClientCommand, getPlayer = function(_, _, _, args) sentIds[#sentIds + 1] = args.requestId end, function() return {} end
+        local done, err = pcall(function()
+            for i, ask in ipairs({ Admin.refresh, function(d) Admin.submitDialog(d, dlg) end, Admin.refresh }) do
+                nowMs = nowMs + 60000
+                ask(desk)
+                order[i] = tostring(Admin.matchesReply(desk, "sources", {}))
+                for _, id in ipairs(sentIds) do order[i] = order[i] .. "/" .. tostring(Admin.matchesReply(desk, "sources", { requestId = id })) end
+                EC.Client.handlers["admin.sources"]({})     -- timed out
+            end
+        end)
+        sendClientCommand, getPlayer = savedSend, savedPlayer
+        if not done then io.write("  SCC-1e ", tostring(err), "\n") end
+    end
+    check(#sentIds == 3 and table.concat(order, " ") == "false/true false/false/true false/false/false/true",
+        "SCC-1e: the late answer to a list or change sent before does not free the button of the one still waiting (" .. table.concat(order, " ") .. ")")
     local mute = {}
     for _, d in ipairs({ { code = "json", line = 4 }, { code = "not_object", field = "dailyMintCap" }, { code = "bad_id", field = "a b", max = 64 },
         { code = "duplicate_key", field = "MinidoracatQuestFor42" }, { code = "too_many", field = "dailyMintCap", max = 1000 }, { code = "unavailable" } }) do
