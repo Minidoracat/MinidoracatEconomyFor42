@@ -2271,7 +2271,7 @@ end)()
     local function boot()
         local init, ticks = {}, {}
         local server = setmetatable({ handlers = {}, onInit = function(f) init[#init + 1] = f end,
-            addTick = function(f) ticks[#ticks + 1] = f end }, { __index = S })
+            addTick = function(f) ticks[#ticks + 1] = f end, watchFile = function() end }, { __index = S })
         local ec = setmetatable({ Server = server, Integration = {}, EntitlementPlans = {}, Entitlements = {} }, { __index = EC })
         local env = setmetatable({ MinidoracatEconomy = ec }, { __index = _G })
         for _, name in ipairs({ "ECIntegration", "ECEntitlementPlans", "ECEntitlements" }) do

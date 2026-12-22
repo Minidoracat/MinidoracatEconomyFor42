@@ -112,6 +112,23 @@
 - **收購的物品狀態**：系統只收跟全新一樣的物品：耐久全滿、沒用過、沒修過、沒改名，衣物沒有破洞或髒汙。食物只看還剩多少：沒吃過、沒腐爛就收，煮過、燒焦、冷凍、解凍中、加熱過或不新鮮都照收；吃過或切開只剩一部分的不收。出售視窗會寫出背包裡另外有幾件不收、各是什麼原因（吃過、耐久沒滿、設為最愛、袋子裡還有東西等）。
 - **上架白名單**：「分類規則」管理可上架分類；方向鍵只選列，Enter／Space 切換核取狀態。「指定物品規則」提供允許、排除或依分類，搜尋只找已設定規則，其他物品以「新增物品規則」尋找；失去物品資料的舊規則也可移除。物品的分類就是原版背包「型別」欄顯示的那一個；MOD 物品沒寫分類時依物品類型歸類（食物歸「食物」、衣物歸「衣物」，其他多半歸「物品」），伺服器、「上架白名單」頁和玩家的選物視窗都用同一個規則。玩家選物時會看到物品的分類；不能上架時寫明是分類未開放（可申請開放單品）、管理員排除了這項物品，還是一律不能交易的物品。一律不能交易的只剩活的動物。地圖（分類 `Cartography`，預設白名單沒有開）開放後可上架、拍賣、在求購單交貨或付款，帶著區域與耐久過去，但玩家自己畫的記號帶不走（對方拿到乾淨的地圖），送出前會提醒、要再按一次確認；有標記的地圖（藏寶圖）一律拒絕。背包等容器（要先清空，鑰匙圈也是）、鑰匙與掛鎖（連同鑰匙編號與掛鎖附的鑰匙數）、家具（撿起來的家具與燈具，連同燈泡、電池與燈色）、擺放式鬧鐘與懷錶都依所屬分類開放（分類的中文名依語言包而異，以下用分類 ID）：背包在 `Bag`、`Container`，鑰匙在 `Security`，撿起來的家具在 `Furniture`，懷錶在 `Memento`，預設白名單沒有開這幾類；擺放式鬧鐘在 `Household`、中空書在 `Literature`、少數可搬動物件在 `Camping`、`Gardening`、`Material`，預設已開放。
 - **手動改檔**：直接改伺服器上的 `catalog.json` 或 `whitelist.json`，存檔後約半分鐘內伺服器自己套用（每 30 秒看一次，內容變了且 2 秒後再讀仍相同才套用），不用重啟；管理台的「重新載入」可立刻套用。檔案有錯時沿用原本的設定並在該頁顯示原因；每次自動套用或拒收都有稽核紀錄。
+- **別的 MOD 每天能發多少錢（`source-caps.json`）**：會發錢給玩家的 MOD 都要先有每日發放額度，預設是 0（不發）。可以在管理台「整合來源」頁改，也可以不登入遊戲，直接改伺服器經濟資料夾裡的 `source-caps.json`：
+  ```json
+  {
+    "dailyMintCap": {
+      "MinidoracatCleanerFor42": 1000,
+      "MinidoracatQuestFor42": 5000
+    }
+  }
+  ```
+  - 左邊是那個 MOD 的 Mod ID（`mod.info` 的 `id`，「整合來源」頁也看得到），右邊是一天最多發多少，0 到 1,000,000,000 的整數，不加引號、小數點或千分位逗號。
+  - 存檔後約半分鐘套用，不用重啟，已經發出去的照樣計入當天。每個改變都有稽核紀錄，操作者寫 `source-caps.json`。
+  - 第一次開服找不到這個檔案時，伺服器用目前的額度產生一份，不會改動任何數字。之後在管理台改額度，檔案會跟著更新；那時整份會重新排列。
+  - **檔案有寫的以檔案為準**，每次開服都會重新套用，世界還原到舊存檔也一樣。檔案沒寫的 MOD 維持原本的額度，不會歸零；要停發請寫 0。
+  - 還沒裝或還沒跟經濟系統連上的 MOD 可以先寫好，連上時自動生效；之後新加入的 MOD 不會自己出現在檔案裡，要自己加一行，或在管理台改一次。
+  - 有任何一處寫錯，整份都不套用、沿用原本的額度，並在管理台總覽說明原因。這段期間管理台不能改發放額度，避免蓋掉你寫到一半的內容；把檔案改對，或刪掉它再到管理台存一次額度，就會恢復。
+  - 不要一邊用編輯器開著檔案、一邊在管理台改額度，後存的會蓋掉先存的。
+  - 這個檔案只管每日發放額度。每日回收額度、來源的開關和「允許轉帳」仍在管理台設定，跟著世界存檔走；換新世界時只有這裡的額度會沿用，被停用的來源要重新停用。
 - **不同清單互不連動**：商店商品由 `catalog.json` 管理，上架白名單由 `whitelist.json` 管理；新增商店商品不會自動放寬玩家市場的上架規則。
 - **其他 MOD 指定的物品**：整合 API rev 5 的 `blockItemType` 讓別的 MOD 把物品類型擋在所有交易外；rev 6 的 `registerUniqueItemType` 讓「每一件都不同」的物品（例如已裝載車輛的膠囊）連同內容物在市場與拍賣一件一件交易，不受分類規則限制，但管理員的「排除」規則仍然有效；這類物品不能求購、不能用來付款，也不能賣給商店。介面規格寫在 `ECIntegration.lua` 檔頭。
 - **商品上限**：預設 200 項，可在「設定 → 系統商店 → 系統商店商品上限」調整為 1–1000；目錄頁的件數旁會顯示目前上限。每次改動目錄都會把整份目錄推送給所有在線玩家，商品越多每次推送越大；1000 是單一回覆能容納的上限。調低不會刪除既有商品，只是在數量降到上限以下之前不能再新增；已下架的商品也佔名額。
@@ -249,7 +266,7 @@
 - 升級後又退回 42.22 玩過一陣子，現在再次升級：最新紀錄在舊資料夾。停服，把新資料夾整個移到備份位置再開服，會重新搬一次。
 - 沒有可用的備份，只能接受紀錄遺失：玩家餘額、上架物品和信箱在世界存檔裡，不受影響，但交易明細、收據和對帳紀錄會從這時候重新開始。步驟：
   1. 停服，把舊資料夾和新資料夾都移到備份位置，再建立空的新資料夾。
-  2. 確認哪一份備份是這個世界最後在用的那一份，只從那一份複製，不要兩份混著拿；分不出來就先不要繼續，請到 GitHub 開 issue。要複製的有這幾樣，沒有的略過：`identity/`、`listing-private-*.json`、`listing/`、`entitlements-journal.json`、`wanted-memos.json`、`catalog.json`、`whitelist.json`、`buyback-seed.txt`、`icons/`。旁邊同名的 `.pending.json` 也一起複製，不是空檔的照「檔案覆寫保護」核對完再開服。這個世界曾經有 `identity/bindings.json` 卻找不回來的話，所有玩家都會停在「身分未確認」，也請先開 issue。
+  2. 確認哪一份備份是這個世界最後在用的那一份，只從那一份複製，不要兩份混著拿；分不出來就先不要繼續，請到 GitHub 開 issue。要複製的有這幾樣，沒有的略過：`identity/`、`listing-private-*.json`、`listing/`、`entitlements-journal.json`、`wanted-memos.json`、`catalog.json`、`whitelist.json`、`source-caps.json`、`buyback-seed.txt`、`icons/`。旁邊同名的 `.pending.json` 也一起複製，不是空檔的照「檔案覆寫保護」核對完再開服。這個世界曾經有 `identity/bindings.json` 卻找不回來的話，所有玩家都會停在「身分未確認」，也請先開 issue。
   3. 在新資料夾放一個 `epochs.json`，內容只有一行 `{"epoch":"數字","loadedSeq":0}`，數字用主控台 `does not know this world's last start` 後面那一串，然後開服。
 
 ### 用過 companion 的伺服器：手動搬移
@@ -304,7 +321,7 @@
 - [ ] 遊戲伺服器主控台印出 `server ready version=...`，無儲存根衝突、`MinidoracatEconomy.switch`、`epochs.json` 或 `.pending.json` 錯誤。
 - [ ] 管理台「系統」頁的「資料路徑 → 根目錄」顯示新根路徑，存檔確認正常、`durable.json` 水位持續前進。
 - [ ] 核對「歷史帳號」的共用與保留狀態、管理稽核和原帳戶餘額。
-- [ ] 商店目錄（`catalog.json`）、上架白名單（`whitelist.json`）、求購還價留言（`wanted-memos.json`）、權益日誌（`entitlements-journal.json`）與自訂貨幣圖示皆能正常讀取與顯示。
+- [ ] 商店目錄（`catalog.json`）、上架白名單（`whitelist.json`）、整合來源發放額度（`source-caps.json`）、求購還價留言（`wanted-memos.json`）、權益日誌（`entitlements-journal.json`）與自訂貨幣圖示皆能正常讀取與顯示。
 - [ ] companion 簽章 `/health` 回 200，無事件重播、無舊訂單重複入帳或 `inbox/` 滯留。
 - [ ] `{cachedir}/MinidoracatEconomy.switch` 不存在。手動搬移或有 companion 的伺服器：舊根 `{cachedir}/Lua/MinidoracatEconomy` 也不存在，且 `COMPANION_STATE_DIR` 位於經濟交換目錄之外的獨立私有路徑。
 - [ ] 舊日報目錄中的 `pending` 日期已妥善記錄或核對，新 `REPORT_OUTPUT_DIR` 可正常產生日報。
@@ -319,7 +336,7 @@
 
 ### 檔案覆寫保護、零長檔案與訂單安全邊界
 
-- **寫入中斷**：`epochs.json`、`identity/bindings.json`、`catalog.json`、`buyback-seed.txt`、`whitelist.json`、`wanted-memos.json`、`entitlements-journal.json`、`listing-private-<世界識別碼>.json` 與 `listing/settings.json`、`listing/receipts/<批號>.json` 新增紀錄或改寫時有「原檔名＋`.pending.json`」保護檔。`previous-lines=<N>` 後面是重寫前的 N 行；`0` 指原檔不存在或原本就是空檔。`previous-bytes=<N>` 則表示只追加一筆，主檔前 N 位元組是原始內容，保護檔第二行是預定追加的內容，**不是整份備份**。主檔寫入且讀回核對成功後，保護檔會清成 0 位元組。
+- **寫入中斷**：`epochs.json`、`identity/bindings.json`、`catalog.json`、`buyback-seed.txt`、`whitelist.json`、`source-caps.json`、`wanted-memos.json`、`entitlements-journal.json`、`listing-private-<世界識別碼>.json` 與 `listing/settings.json`、`listing/receipts/<批號>.json` 新增紀錄或改寫時有「原檔名＋`.pending.json`」保護檔。`previous-lines=<N>` 後面是重寫前的 N 行；`0` 指原檔不存在或原本就是空檔。`previous-bytes=<N>` 則表示只追加一筆，主檔前 N 位元組是原始內容，保護檔第二行是預定追加的內容，**不是整份備份**。主檔寫入且讀回核對成功後，保護檔會清成 0 位元組。
 - **保護檔非空或讀不到**：該檔尚未確認，先不要重試或刪除保護檔。若是 `epochs.json.pending.json`，經濟系統不會啟動。請停服備份，比對冷備份、主檔、保護檔內容和行數；保護檔本身也可能沒寫完。確認交易、修妥主檔後才清除保護檔，重新啟動驗收。
 - **合法空檔**：權益結清後的 `entitlements-journal.json`、清除留言後的 `wanted-memos.json` 可以是 0 位元組，不代表損毀。這不適用於 `epochs.json` 或已建立的歷史帳號紀錄檔。
 - **收件目錄**：`inbox/ec-listing.txt` 是伺服器用來確認目錄可列舉的檔案，不是訂單。若伺服器看不到它，會保留已處理的訂單記錄。請檢查目錄權限，修復後重開，勿清空收件匣。

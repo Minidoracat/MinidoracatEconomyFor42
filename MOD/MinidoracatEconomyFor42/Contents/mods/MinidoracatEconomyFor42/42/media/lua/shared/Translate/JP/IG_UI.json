@@ -627,6 +627,8 @@
   "IGUI_MinidoracatEconomy_Admin_Error_unknown_item": "アイテムが存在しません",
   "IGUI_MinidoracatEconomy_Admin_Error_unknown_listing": "この出品は存在しません",
   "IGUI_MinidoracatEconomy_Admin_Error_whitelist_invalid": "ホワイトリストを読み込めません",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_invalid": "発行上限ファイルを読み込めません。現在の上限をそのまま使います",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_stale": "上限は保存されていません。発行上限ファイルが変更された直後か、内容に誤りがあるか、読み込めません。ファイルを確認してからもう一度変更してください",
   "IGUI_MinidoracatEconomy_Admin_Cmd_listings": "マーケット出品",
   "IGUI_MinidoracatEconomy_Admin_Cmd_whitelist": "出品ホワイトリスト",
   "IGUI_MinidoracatEconomy_Admin_Cmd_marketHistory": "プレイヤーのマーケット履歴",

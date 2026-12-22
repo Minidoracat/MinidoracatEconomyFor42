@@ -627,6 +627,8 @@
   "IGUI_MinidoracatEconomy_Admin_Error_unknown_item": "物品不存在",
   "IGUI_MinidoracatEconomy_Admin_Error_unknown_listing": "这笔刊登已不存在",
   "IGUI_MinidoracatEconomy_Admin_Error_whitelist_invalid": "白名单档无法加载",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_invalid": "发放额度文件无法加载，沿用原本的额度",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_stale": "额度没有保存：发放额度文件刚被修改、内容有误或读不到，请确认文件后再改一次",
   "IGUI_MinidoracatEconomy_Admin_Cmd_listings": "市场刊登",
   "IGUI_MinidoracatEconomy_Admin_Cmd_whitelist": "上架白名单",
   "IGUI_MinidoracatEconomy_Admin_Cmd_marketHistory": "玩家市场记录",

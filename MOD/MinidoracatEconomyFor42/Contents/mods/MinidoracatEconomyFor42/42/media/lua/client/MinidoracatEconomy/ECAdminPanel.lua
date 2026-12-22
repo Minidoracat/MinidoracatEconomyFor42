@@ -1071,7 +1071,7 @@ local function auditTargetText(action, field, target, count)
     local raw = tostring(target or "-")
     -- an account merge pass is about the identity table as a whole, not one target
     if action == "ACCOUNT_MERGE_PASS" and raw == "identity" then return tr("Admin_Tab_Identity") end
-    if (action == "whitelist" or action == "catalog") and field == "reload" then return auditFieldText("reload") end
+    if (action == "whitelist" or action == "catalog" or action == "source") and field == "reload" then return auditFieldText("reload") end
     if action == "whitelist" then
         -- the listing requests' switches and decisions, and the whitelist's own batches (a count)
         local own = C.AdminRequests.auditTarget(field, target, count)
@@ -1171,6 +1171,7 @@ local function structuredChangeText(action, e)
             currency = spec.currency == true
         end
     elseif action == "source" then
+        if field == "reload" then return U.fileErrorText(e.errorCode, e.errorDetail) end    -- only a refusal is audited
         local key = SOURCE_FIELD[field]
         label = key and tr(key) or U.unknownText("source field", field)
         unlimited = field == "dailyBurnCap"
@@ -2675,6 +2676,10 @@ function Admin:rebuildAttention()
         if type(wl.errorCode) == "string" and wl.errorCode ~= "" then
             add("errorText", tr("Admin_Ov_Whitelist"), U.fileErrorText(wl.errorCode, wl.errorDetail), "Whitelist")
         end
+        local sourceCaps = type(sys.sourceCaps) == "table" and sys.sourceCaps or EMPTY_ROW
+        if type(sourceCaps.errorCode) == "string" then
+            add("errorText", tr("Admin_Tab_Sources"), U.fileErrorText(sourceCaps.errorCode, sourceCaps.errorDetail), "Sources")
+        end
         local reqs = type(self.requestsInfo) == "table" and self.requestsInfo or EMPTY_ROW
         if reqs.settingsError == true then
             add("warn", tr("RequestAdmin_OvSettings"), tr("RequestAdmin_SettingsError"), "Whitelist", "requests")
@@ -4122,6 +4127,9 @@ function Admin:onSourceCapsClick()
         confirm = tr("Admin_Src_CapsConfirm"),
     })
     if dlg then
+        -- what the boxes opened with: only a cap the admin changed is sent, so a value that moved
+        -- meanwhile (source-caps.json, another admin) is not written back
+        dlg.mintWas, dlg.burnWas = src.dailyMintCap or 0, src.dailyBurnCap or false
         setEntryText(dlg.boxes.mintCap, tostring(src.dailyMintCap or 0))
         setEntryText(dlg.boxes.burnCap, src.dailyBurnCap ~= nil and tostring(src.dailyBurnCap) or "")
     end
@@ -5540,19 +5548,18 @@ function Admin:submitDialog(dlg)
             if not mint or mint < 0 then
                 return self:dialogError(dlg, tr("Admin_Src_BadCap"))
             end
-            payload.dailyMintCap = mint
+            if mint ~= dlg.mintWas then payload.dailyMintCap = mint end
             -- an empty burn field is an explicit "no limit": the server only clears the stored
             -- cap when it is told `false` (nil would mean "leave it alone")
             local raw = string.match(entryText(dlg.boxes.burnCap), "^%s*(.-)%s*$")
-            if raw == "" then
-                payload.dailyBurnCap = false
-            else
-                local burn = parseInt(raw)
+            local burn = false
+            if raw ~= "" then
+                burn = parseInt(raw)
                 if not burn or burn < 0 then
                     return self:dialogError(dlg, tr("Admin_Src_BadCap"))
                 end
-                payload.dailyBurnCap = burn
             end
+            if burn ~= dlg.burnWas then payload.dailyBurnCap = burn end
         elseif dlg.mode == "sourceTransfer" then
             payload.allowTransfer = dlg.enabledTarget == true
         else

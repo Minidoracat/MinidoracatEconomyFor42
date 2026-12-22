@@ -627,6 +627,8 @@
   "IGUI_MinidoracatEconomy_Admin_Error_unknown_item": "物品不存在",
   "IGUI_MinidoracatEconomy_Admin_Error_unknown_listing": "這筆刊登已不存在",
   "IGUI_MinidoracatEconomy_Admin_Error_whitelist_invalid": "白名單檔無法載入",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_invalid": "發放額度檔案無法載入，沿用原本的額度",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_stale": "額度沒有儲存：發放額度檔案剛被修改、內容有誤或讀不到，請確認檔案後再改一次",
   "IGUI_MinidoracatEconomy_Admin_Cmd_listings": "市場刊登",
   "IGUI_MinidoracatEconomy_Admin_Cmd_whitelist": "上架白名單",
   "IGUI_MinidoracatEconomy_Admin_Cmd_marketHistory": "玩家市場紀錄",

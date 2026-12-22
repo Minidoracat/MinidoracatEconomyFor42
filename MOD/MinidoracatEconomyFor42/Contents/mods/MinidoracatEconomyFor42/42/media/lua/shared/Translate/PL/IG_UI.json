@@ -627,6 +627,8 @@
   "IGUI_MinidoracatEconomy_Admin_Error_unknown_item": "Nieznany przedmiot",
   "IGUI_MinidoracatEconomy_Admin_Error_unknown_listing": "Ta oferta już nie istnieje",
   "IGUI_MinidoracatEconomy_Admin_Error_whitelist_invalid": "Nie udało się wczytać pliku białej listy",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_invalid": "Nie udało się wczytać pliku limitów emisji; obowiązują dotychczasowe limity",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_stale": "Limit nie został zapisany: plik limitów emisji właśnie się zmienił, zawiera błąd lub nie można go odczytać. Sprawdź plik i spróbuj ponownie",
   "IGUI_MinidoracatEconomy_Admin_Cmd_listings": "Oferty na rynku",
   "IGUI_MinidoracatEconomy_Admin_Cmd_whitelist": "Biała lista ofert",
   "IGUI_MinidoracatEconomy_Admin_Cmd_marketHistory": "Historia rynku gracza",

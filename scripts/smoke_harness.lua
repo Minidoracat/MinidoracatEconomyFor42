@@ -1316,6 +1316,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 19   -- +19: the monthly spending bo
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: an older options snapshot never replaces a newer one (RC-14)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a deposit order sent again after it was settled (scenario 34)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: a paid id noticed at the tombstone cap, one under another source, held past the ledger's memory and a restart; the first answer kept after one (scenario 34)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 23   -- +23: the integration sources' daily mint caps in source-caps.json (SC, SCC): first file, hand edits, refusals, panel writes, waiting rows, restarts (scripts/test_source_caps.lua) and the admin panel's side
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -23590,6 +23591,63 @@ do
         and type(textQ) == "string" and string.sub(textQ, 1, #word) == word
         and (other.cells or {})[2] == say("Kind_mod") and (xfer.cells or {})[2] == say("Kind_transfer"),
         "TX-2c: the admin's player receipts name an integration posting by its translated reason in the table, card and detail text; untranslated codes and transfers keep the kind's word")
+    -- SCC: the admin panel's side of source-caps.json. A caps dialog sends only the boxes the admin
+    -- changed, so a cap the file moved while the dialog was open is not put back.
+    local function submit(src, mint, burn)
+        local function box() return { setText = function(b, v) b.t = v end, getInternalText = function(b) return b.t end } end
+        local dlg = { mode = "sourceCaps", modId = src.modId, boxes = { reason = box(), mintCap = box(), burnCap = box() } }
+        local desk = setmetatable({ selectedSource = function() return src end, openDialog = function() return dlg end,
+            closeDialog = function() end, updateEnabled = function() end }, { __index = Admin })
+        local savedSend, savedPlayer, sent = sendClientCommand, getPlayer, nil
+        sendClientCommand, getPlayer = function(_, _, command, args) sent = command == "admin.sources" and args or nil end,
+            function() return {} end
+        nowMs = nowMs + 60000
+        local ok, err = pcall(function()
+            desk:onSourceCapsClick()
+            dlg.boxes.reason.t = "why"
+            dlg.boxes.mintCap.t, dlg.boxes.burnCap.t = mint or dlg.boxes.mintCap.t, burn or dlg.boxes.burnCap.t
+            Admin.submitDialog(desk, dlg)
+        end)
+        sendClientCommand, getPlayer = savedSend, savedPlayer
+        EC.Client.handlers["admin.sources"]({})     -- the reply frees the command for the next one
+        if not ok then io.write("  SCC-1 ", tostring(err), "\n") end
+        return sent or {}
+    end
+    local limited, open = { modId = "M", dailyMintCap = 5000, dailyBurnCap = 20 }, { modId = "M", dailyMintCap = 0 }
+    local submitted = { submit(limited, nil, "30"), submit(limited, "10", nil), submit(limited, nil, ""), submit(open, "0", "0"), submit(open, nil, nil) }
+    local say5 = {}
+    for i, r in ipairs(submitted) do say5[i] = tostring(r.modId) .. ":" .. tostring(r.dailyMintCap) .. "/" .. tostring(r.dailyBurnCap) end
+    check(table.concat(say5, " ") == "M:nil/30 M:10/nil M:nil/false M:nil/0 M:nil/nil",
+        "SCC-1: the caps dialog sends only a box the admin changed; clearing the take cap sends no limit (" .. table.concat(say5, " ") .. ")")
+    local fault = { code = "range", field = "MinidoracatQuestFor42", min = 0, max = 1000000000 }
+    local function worded(s)
+        s = tostring(s)
+        return string.find(s, say("Admin_Error_source_caps_invalid"), 1, true) == 1
+            and string.find(s, "MinidoracatQuestFor42", 1, true) ~= nil and string.find(s, "1000000000", 1, true) ~= nil
+    end
+    local shownRows
+    local desk = setmetatable({ offsetMin = 0, reselect = function() end, auditSnapshotKey = "\1\1", audit = {
+            { action = "source", target = "file", field = "reload", ok = false, errorCode = "source_caps_invalid", errorDetail = fault, admin = "source-caps.json", ts = 5 },
+            { action = "source", field = "dailyMintCap", target = "M", before = 0, after = 1000, admin = "source-caps.json", ts = 4 } },
+        auditF = { getKind = function() return "all" end, setKinds = function() end, dateRange = function() end, apply = function(_, rows) return rows end },
+        auditList = { setItems = function(_, rows) shownRows = rows end } }, { __index = Admin })
+    local okL, errL = pcall(Admin.rebuildAudit, desk)
+    if not okL then io.write("  SCC-2 ", tostring(errL), "\n") end
+    local refusedRow, capRow = ((shownRows or {})[1] or {}).cells or {}, ((shownRows or {})[2] or {}).cells or {}
+    check(refusedRow[2] == "source-caps.json" and worded(refusedRow[6]) and refusedRow[4] == say("Admin_Audit_Field_reload") and refusedRow[4] ~= "file" and capRow[2] == "source-caps.json" and capRow[4] == "M"
+        and string.find(tostring(capRow[6]), "1,000", 1, true) ~= nil,
+        "SCC-2: the audit page says why the file was refused and names the file on a cap it set (" .. tostring(refusedRow[6]) .. ")")
+    local home = setmetatable({ subTabButtons = {}, attButtons = {}, system = { durable = {}, sourceCaps = { errorCode = "source_caps_invalid", errorDetail = fault } } }, { __index = Admin })
+    local okO, errO = pcall(Admin.rebuildAttention, home)
+    if not okO then io.write("  SCC-3 ", tostring(errO), "\n") end
+    local alarm = (home.attentionItems or {})[1] or {}
+    home.system.sourceCaps = {}
+    local okN = pcall(Admin.rebuildAttention, home)
+    check(alarm.title == say("Admin_Tab_Sources") and worded(alarm.detail) and alarm.go == "Sources" and okN and #home.attentionItems == 0
+        and call(U.adminErrorText, "source_caps_stale") == say("Admin_Error_source_caps_stale") and say("Admin_Error_source_caps_stale") ~= nil,
+        "SCC-3: the overview shows a refused file with its reason and the page to go to, and nothing while the file is in force")
+end
+do
 end
 dict[T .. "Reason_mq_exchange"] = nil
 -- TX-3: an unknown code reads as the translated generic word and lands in the log, not on screen
@@ -26961,6 +27019,16 @@ assert(loadfile("scripts/test_buyback_schedule.lua"))({
 -- ===== 上架白名單申請（情境在 scripts/test_listing_requests.lua；共用本檔的假全域與 check）=====
 io.write("scenario LQ: listing requests\n")
 assert(loadfile("scripts/test_listing_requests.lua"))({
+    check = check, fire = fire, fakePlayer = fakePlayer,
+    now = function() return nowMs end, setNow = function(v) nowMs = v end,
+    files = function() return files end, clearFiles = function() files = {} end,
+    sent = function() return sentCommands end, clearSent = function() sentCommands = {} end,
+    setOnline = function(list) onlinePlayers = list end, store = function() return modDataStore end,
+})
+
+-- ===== 整合來源額度檔 source-caps.json（情境在 scripts/test_source_caps.lua；共用本檔的假全域與 check）=====
+io.write("scenario SC: the integration sources' daily mint caps in a file the host can edit\n")
+assert(loadfile("scripts/test_source_caps.lua"))({
     check = check, fire = fire, fakePlayer = fakePlayer,
     now = function() return nowMs end, setNow = function(v) nowMs = v end,
     files = function() return files end, clearFiles = function() files = {} end,

@@ -627,6 +627,8 @@
   "IGUI_MinidoracatEconomy_Admin_Error_unknown_item": "Item desconhecido",
   "IGUI_MinidoracatEconomy_Admin_Error_unknown_listing": "Esse anúncio não existe mais",
   "IGUI_MinidoracatEconomy_Admin_Error_whitelist_invalid": "Não foi possível carregar o arquivo da lista de permissões",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_invalid": "Não foi possível carregar o arquivo de limites de emissão; os limites atuais continuam valendo",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_stale": "Limite não salvo: o arquivo de limites de emissão acabou de mudar, tem um erro ou não pode ser lido. Verifique-o e tente de novo",
   "IGUI_MinidoracatEconomy_Admin_Cmd_listings": "Anúncios do mercado",
   "IGUI_MinidoracatEconomy_Admin_Cmd_whitelist": "Lista de permissões de anúncio",
   "IGUI_MinidoracatEconomy_Admin_Cmd_marketHistory": "Histórico de mercado do jogador",

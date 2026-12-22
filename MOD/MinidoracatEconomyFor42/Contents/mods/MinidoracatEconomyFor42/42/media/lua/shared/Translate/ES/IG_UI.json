@@ -627,6 +627,8 @@
   "IGUI_MinidoracatEconomy_Admin_Error_unknown_item": "Objeto desconocido",
   "IGUI_MinidoracatEconomy_Admin_Error_unknown_listing": "Ese anuncio ya no existe",
   "IGUI_MinidoracatEconomy_Admin_Error_whitelist_invalid": "No se pudo cargar el archivo de lista blanca",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_invalid": "No se pudo cargar el archivo de topes de emisión; se mantienen los topes vigentes",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_stale": "Tope no guardado: el archivo de topes de emisión acaba de cambiar, tiene un error o no se puede leer. Revísalo y vuelve a intentarlo",
   "IGUI_MinidoracatEconomy_Admin_Cmd_listings": "Anuncios del mercado",
   "IGUI_MinidoracatEconomy_Admin_Cmd_whitelist": "Lista blanca de publicación",
   "IGUI_MinidoracatEconomy_Admin_Cmd_marketHistory": "Historial del mercado del jugador",

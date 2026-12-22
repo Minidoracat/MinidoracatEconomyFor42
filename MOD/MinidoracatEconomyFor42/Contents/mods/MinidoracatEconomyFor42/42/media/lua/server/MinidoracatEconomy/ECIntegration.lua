@@ -14,8 +14,8 @@
 --
 -- Money model: credit = MOD:<modId> -> player (mint), debit = player -> MOD:<modId> (burn); the
 -- MOD account balance is what that mod has issued net. Each source has its own daily mint / burn
--- caps in ModData (config.sources[modId]; mint defaults to 0 = the host must grant it), a per
--- tick call budget, mandatory requestId + reasonCode, and idempotency keyed by
+-- caps in ModData (config.sources[modId]; mint defaults to 0 = the host must grant it, in the admin
+-- panel or in source-caps.json), a per tick call budget, mandatory requestId + reasonCode, and idempotency keyed by
 -- mod:<len>:<modId>:<requestId> (a resend returns the first result, consumes no cap).
 --
 -- Rev 2 (ECEntitlements, which raises API_REVISION and adds CAPABILITIES.entitlements /
@@ -185,6 +185,173 @@ local function dailyRow(day, modId, create)
     return row
 end
 
+-- ---------- source-caps.json: the daily mint caps in a file the host can edit ----------
+--
+-- { "dailyMintCap": { "<modId>": <whole number>, ... } }. A cap written there is the one in force:
+-- it is taken in at every start and after a hand edit (S.watchFile), so it also outlives a world
+-- that was rolled back or replaced. A known source the file leaves out keeps its cap; a source it
+-- names before that source ever registered waits in caps.rows. The file is written only when it
+-- does not exist at a start, and when an administrator changes a cap: whole, and before the cap.
+
+G.CAPS_FILE = X.ROOT .. "/source-caps.json"
+G.CAPS_ACTOR = "source-caps.json"    -- who the audit names when a cap came from the file
+local CAPS_LINES_MAX = 2000
+-- rows: modId -> cap of the last file taken in; seen: the last text taken in or refused; error
+local caps = { rows = {} }
+
+-- text, lines; nil, {} when there is no file; nil when it cannot be read or a write is unconfirmed.
+local function readCaps()
+    local F = EC.Storage
+    local lines = F.clear(G.CAPS_FILE) and F.read(G.CAPS_FILE, CAPS_LINES_MAX)
+    if not lines then return nil end
+    if #lines == 0 and F.exists(G.CAPS_FILE) == false then return nil, lines end
+    return table.concat(lines, "\n"), lines
+end
+
+-- modId -> cap, or nil and the failure (the codes of ECWidgets U.fileErrorText). Not EC.jsonDecode:
+-- it keeps the last of two equal keys, reads [] as {} and rounds, and here each of those would
+-- grant a cap the host did not write.
+local function parseCaps(text)
+    local rows, more = {}, false
+    local pos = string.byte(text, 1) == 65279 and 2 or string.sub(text, 1, 3) == "\239\187\191" and 4 or 1
+    local function broken()
+        local _, breaks = string.gsub(string.sub(text, 1, pos - 1), "\n", "")
+        return nil, { code = "json", line = breaks + 1 }
+    end
+    local _, stop = string.find(text, '^%s*{%s*"dailyMintCap"%s*:%s*{%s*', pos)
+    if not stop then return nil, { code = "not_object", field = "dailyMintCap" } end
+    pos = stop + 1
+    while more or string.sub(text, pos, pos) ~= "}" do
+        local _, last, modId, value = string.find(text, '^"([^"]*)"%s*:%s*([^%s,}]+)%s*', pos)
+        if not last then return broken() end
+        if not validModId(modId) then
+            return nil, { code = "bad_id", field = string.sub(modId, 1, G.MOD_ID_MAX), max = G.MOD_ID_MAX }
+        end
+        if rows[modId] then return nil, { code = "duplicate_id", field = modId } end
+        local cap = (value == "0" or string.match(value, "^[1-9]%d*$")) and tonumber(value)
+        if not cap or cap > G.CAP_MAX then
+            return nil, { code = "range", field = modId, min = 0, max = G.CAP_MAX }
+        end
+        rows[modId] = cap
+        pos = last + 1
+        _, last = string.find(text, "^,%s*", pos)
+        more = last ~= nil
+        if more then pos = last + 1 elseif string.sub(text, pos, pos) ~= "}" then return broken() end
+    end
+    if not string.find(text, "^}%s*}%s*$", pos) then return broken() end
+    return rows
+end
+
+local function refuseCaps(text, failure)
+    if S.off then return end        -- Economy stopped, not a bad file
+    caps.seen, caps.error = text, failure
+    EC.log("source-caps.json not taken in, the caps in force stay: " .. EC.jsonEncode(failure))
+    if text then
+        X.audit({ action = "source", target = "file", field = "reload", admin = G.CAPS_ACTOR, ok = false,
+            errorCode = "source_caps_invalid", errorDetail = failure })
+    end
+end
+
+-- Writes every known source's cap plus the rows still waiting; modId gets `cap`. Refused while the
+-- file holds something the server has not taken in: that text would be lost.
+local function saveCaps(modId, cap)
+    local text, lines = readCaps()
+    if not lines or text and (caps.error or text ~= caps.seen) then return false, "source_caps_stale" end
+    local rows, ids = {}, {}
+    for id, waiting in pairs(caps.rows) do rows[id] = waiting end
+    for id, cfg in pairs(md.config.sources) do rows[id] = cfg.dailyMintCap or 0 end
+    if modId then rows[modId] = cap end
+    for id in pairs(rows) do ids[#ids + 1] = id end
+    EC.sortSafe(ids, function(a, b) return a < b end)
+    local out = { "{", '  "dailyMintCap": {' }
+    for i, id in ipairs(ids) do
+        out[#out + 1] = string.format('    "%s": %.0f%s', id, rows[id], i < #ids and "," or "")
+    end
+    out[#out + 1] = "  }"
+    out[#out + 1] = "}"
+    if not EC.Storage.commit(G.CAPS_FILE, out, CAPS_LINES_MAX, false, lines) then return false, "file_write_failed" end
+    caps = { rows = rows, seen = table.concat(out, "\n") }
+    return true
+end
+
+-- The one place a source's settings change; every changed value is audited. fromFile: the cap is
+-- already what source-caps.json says. Nothing changes unless all of it can.
+local function changeSource(modId, values, actor, reason, fromFile)
+    if not md or not validModId(modId) or type(values) ~= "table" then return false, "invalid_args" end
+    local cfg = configRow(modId, false)
+    if not cfg then return false, "unknown_source" end
+    local changes = {}
+    if values.dailyMintCap ~= nil then
+        local v = values.dailyMintCap
+        if not isInteger(v) or v < 0 or v > G.CAP_MAX then return false, "invalid_args" end
+        changes[#changes + 1] = { "dailyMintCap", cfg.dailyMintCap or 0, v }
+    end
+    if values.dailyBurnCap ~= nil then
+        local v = values.dailyBurnCap
+        if v == false then
+            v = nil
+        elseif not isInteger(v) or v < 0 or v > G.CAP_MAX then
+            return false, "invalid_args"
+        end
+        changes[#changes + 1] = { "dailyBurnCap", cfg.dailyBurnCap, v, true }
+    end
+    if values.enabled ~= nil then
+        if type(values.enabled) ~= "boolean" then return false, "invalid_args" end
+        changes[#changes + 1] = { "enabled", cfg.enabled ~= false, values.enabled }
+    end
+    if values.allowTransfer ~= nil then
+        if type(values.allowTransfer) ~= "boolean" then return false, "invalid_args" end
+        changes[#changes + 1] = { "allowTransfer", cfg.allowTransfer == true, values.allowTransfer }
+    end
+    if not fromFile and values.dailyMintCap ~= nil and values.dailyMintCap ~= (cfg.dailyMintCap or 0) then
+        local ok, err = saveCaps(modId, values.dailyMintCap)
+        if not ok then return false, err end
+    end
+    for _, c in ipairs(changes) do
+        local field, before, after = c[1], c[2], c[3]
+        if before ~= after then
+            cfg[field] = after
+            X.emit("admin.source", { sourceMod = modId, field = field, before = before, after = after, actor = actor, reason = reason })
+            X.audit({ action = "source", target = modId, field = field, before = before, after = after, admin = actor, reason = reason })
+        end
+    end
+    return true
+end
+
+local function takeCaps(text)
+    local rows, failure = parseCaps(text)
+    if not rows then return refuseCaps(text, failure) end
+    caps = { rows = rows, seen = text }
+    local waiting = {}
+    for modId, cap in pairs(rows) do
+        if not changeSource(modId, { dailyMintCap = cap }, G.CAPS_ACTOR, nil, true) then waiting[#waiting + 1] = modId end
+    end
+    EC.log("source-caps.json taken in" .. (#waiting > 0
+        and "; not registered yet: " .. string.sub(table.concat(waiting, ", "), 1, 300) or ""))
+end
+
+local function loadCaps()
+    caps = { rows = {} }
+    local text, lines = readCaps()
+    if text then
+        takeCaps(text)
+    elseif not lines or not saveCaps(nil, nil) then
+        refuseCaps(nil, { code = "unavailable" })
+    end
+end
+
+S.watchFile(G.CAPS_FILE, function()
+    local text, lines = readCaps()
+    -- forget what was seen: the same text must be judged again once it can be read
+    if not lines and caps.seen then refuseCaps(nil, { code = "unavailable" }) end
+    return text
+end, function() return caps.seen end, takeCaps)
+
+-- What the overview's "needs attention" says about the file; empty while it is in force.
+function G.capsStatus()
+    return { errorCode = caps.error and "source_caps_invalid" or nil, errorDetail = caps.error }
+end
+
 -- Entitlement methods every handle carries (rev 2; setPlan / getPlan / setPlanSource with
 -- CAPABILITIES.setPlan; previewPlan without a revision of its own - probe type(src.previewPlan)).
 -- Resolved at call time, so a handle made before ECEntitlements finished loading still reaches it;
@@ -245,7 +412,13 @@ function G.registerSource(spec)
     local modId = spec.modId
     registry[modId] = { modId = modId, displayName = displayName, nameKey = nameKey, currencies = currencies,
         reasonCodes = reasonCodes, registeredAt = EC.now() }
-    if md then configRow(modId, true) end
+    if md then
+        configRow(modId, true)
+        -- the file may have named it before it first registered; for a source already known this is
+        -- the cap it has
+        local cap = caps.rows[modId]
+        if cap then changeSource(modId, { dailyMintCap = cap }, G.CAPS_ACTOR, nil, true) end
+    end
     EC.log("integration source registered: " .. modId)
     local function bind(fn)
         return function(a, b, c, opts)
@@ -528,43 +701,10 @@ function G.sources()
     return out
 end
 
--- values = { dailyMintCap?, dailyBurnCap? (false = unlimited), enabled?, allowTransfer? }; each change is audited.
+-- values = { dailyMintCap?, dailyBurnCap? (false = unlimited), enabled?, allowTransfer? }; each change is
+-- audited. A new dailyMintCap is written to source-caps.json first (source_caps_stale / file_write_failed).
 function G.setSource(modId, values, actor, reason)
-    if not md or not validModId(modId) or type(values) ~= "table" then return false, "invalid_args" end
-    local cfg = configRow(modId, false)
-    if not cfg then return false, "unknown_source" end
-    local changes = {}
-    if values.dailyMintCap ~= nil then
-        local v = values.dailyMintCap
-        if not isInteger(v) or v < 0 or v > G.CAP_MAX then return false, "invalid_args" end
-        changes[#changes + 1] = { "dailyMintCap", cfg.dailyMintCap or 0, v }
-    end
-    if values.dailyBurnCap ~= nil then
-        local v = values.dailyBurnCap
-        if v == false then
-            v = nil
-        elseif not isInteger(v) or v < 0 or v > G.CAP_MAX then
-            return false, "invalid_args"
-        end
-        changes[#changes + 1] = { "dailyBurnCap", cfg.dailyBurnCap, v, true }
-    end
-    if values.enabled ~= nil then
-        if type(values.enabled) ~= "boolean" then return false, "invalid_args" end
-        changes[#changes + 1] = { "enabled", cfg.enabled ~= false, values.enabled }
-    end
-    if values.allowTransfer ~= nil then
-        if type(values.allowTransfer) ~= "boolean" then return false, "invalid_args" end
-        changes[#changes + 1] = { "allowTransfer", cfg.allowTransfer == true, values.allowTransfer }
-    end
-    for _, c in ipairs(changes) do
-        local field, before, after = c[1], c[2], c[3]
-        if before ~= after then
-            cfg[field] = after
-            X.emit("admin.source", { sourceMod = modId, field = field, before = before, after = after, actor = actor, reason = reason })
-            X.audit({ action = "source", target = modId, field = field, before = before, after = after, admin = actor, reason = reason })
-        end
-    end
-    return true
+    return changeSource(modId, values, actor, reason, false)
 end
 
 function G.onTick()
@@ -609,6 +749,7 @@ function G.init(root)
     md.config.sources = md.config.sources or {}
     md.sourceDaily = md.sourceDaily or {}
     for modId in pairs(registry) do configRow(modId, true) end
+    loadCaps()
     tickCalls = {}
 end
 

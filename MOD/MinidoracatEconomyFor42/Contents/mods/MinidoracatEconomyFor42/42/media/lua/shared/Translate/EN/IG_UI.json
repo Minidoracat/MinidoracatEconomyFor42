@@ -627,6 +627,8 @@
   "IGUI_MinidoracatEconomy_Admin_Error_unknown_item": "Unknown item",
   "IGUI_MinidoracatEconomy_Admin_Error_unknown_listing": "That listing is gone",
   "IGUI_MinidoracatEconomy_Admin_Error_whitelist_invalid": "The whitelist file could not be loaded",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_invalid": "The issue cap file could not be loaded; the caps in force stay",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_stale": "Cap not saved: the issue cap file was just changed, has an error or cannot be read. Check the file, then try again",
   "IGUI_MinidoracatEconomy_Admin_Cmd_listings": "Market listings",
   "IGUI_MinidoracatEconomy_Admin_Cmd_whitelist": "Listing whitelist",
   "IGUI_MinidoracatEconomy_Admin_Cmd_marketHistory": "Player market history",

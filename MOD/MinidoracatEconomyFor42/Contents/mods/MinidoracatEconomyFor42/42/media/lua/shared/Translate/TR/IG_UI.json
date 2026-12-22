@@ -627,6 +627,8 @@
   "IGUI_MinidoracatEconomy_Admin_Error_unknown_item": "Bilinmeyen eşya",
   "IGUI_MinidoracatEconomy_Admin_Error_unknown_listing": "Bu ilan artık yok",
   "IGUI_MinidoracatEconomy_Admin_Error_whitelist_invalid": "Beyaz liste dosyası yüklenemedi",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_invalid": "Verme sınırı dosyası yüklenemedi; geçerli sınırlar korunuyor",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_stale": "Sınır kaydedilmedi: verme sınırı dosyası az önce değişti, hatalı veya okunamıyor. Dosyayı kontrol edip yeniden deneyin",
   "IGUI_MinidoracatEconomy_Admin_Cmd_listings": "Pazar ilanları",
   "IGUI_MinidoracatEconomy_Admin_Cmd_whitelist": "İlan beyaz listesi",
   "IGUI_MinidoracatEconomy_Admin_Cmd_marketHistory": "Oyuncu pazar geçmişi",

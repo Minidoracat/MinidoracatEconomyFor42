@@ -627,6 +627,8 @@
   "IGUI_MinidoracatEconomy_Admin_Error_unknown_item": "Objet inconnu",
   "IGUI_MinidoracatEconomy_Admin_Error_unknown_listing": "Cette annonce n'existe plus",
   "IGUI_MinidoracatEconomy_Admin_Error_whitelist_invalid": "Le fichier de liste blanche n'a pas pu être chargé",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_invalid": "Le fichier des plafonds d'émission n'a pas pu être chargé ; les plafonds en vigueur sont conservés",
+  "IGUI_MinidoracatEconomy_Admin_Error_source_caps_stale": "Plafond non enregistré : le fichier des plafonds d'émission vient d'être modifié, contient une erreur ou est illisible. Vérifiez-le, puis réessayez",
   "IGUI_MinidoracatEconomy_Admin_Cmd_listings": "Annonces du marché",
   "IGUI_MinidoracatEconomy_Admin_Cmd_whitelist": "Liste blanche des annonces",
   "IGUI_MinidoracatEconomy_Admin_Cmd_marketHistory": "Historique du marché d'un joueur",
