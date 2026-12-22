@@ -116,7 +116,7 @@ end
 -- For a world Economy was never saved in: did files come over from the 42.22 tree, or are they
 -- (`paths`) about to, that another world wrote? "fresh", "unknown" when the disk does not say, or nil.
 -- What an owner prepares for a new world is no history.
-local PREPARED = { ["catalog.json"] = true, ["whitelist.json"] = true, ["buyback-seed.txt"] = true }
+local PREPARED = { ["catalog.json"] = true, ["whitelist.json"] = true, ["buyback-seed.txt"] = true, ["source-caps.json"] = true }
 function F.foreign(paths, epochs)
     if not paths and not moved then return nil end          -- nothing of 42.22 here
     if history then return "fresh" end

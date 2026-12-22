@@ -164,8 +164,8 @@ tree("catalog.json"); world(nil)
 check(not boot() and S.off == "fresh" and next(files) == nil, "M: a new world never takes over another world's history, and nothing is copied")
 old[S.EPOCHS_FILE] = nil; old[R .. "receipts/bob/202611.json"] = nil
 check(not boot() and S.off == "fresh" and next(files) == nil, "M: events alone are a history too")
-wipe(old); old[R .. "catalog.json"] = f("{}"); old[R .. "icons/cat.png"] = f("png")
-check(boot() and files[R .. "catalog.json"] and files[R .. "icons/cat.png"] and #files[S.EPOCHS_FILE].lines == 1,
+wipe(old); old[R .. "catalog.json"] = f("{}"); old[R .. "icons/cat.png"] = f("png"); old[R .. "source-caps.json"] = f('{"dailyMintCap":{}}')
+check(boot() and files[R .. "catalog.json"] and files[R .. "icons/cat.png"] and files[R .. "source-caps.json"] and #files[S.EPOCHS_FILE].lines == 1,
     "M: settings prepared by hand, with no history, do come along to a new world")
 world(nil)
 check(boot() and #files[S.EPOCHS_FILE].lines == 2, "M: nor is that world stopped when its first run ended before a save")
