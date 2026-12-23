@@ -457,15 +457,22 @@ local function rowDocument(row)
 end
 
 -- Canonical serialisation: one SKU per line so a host can still hand-edit the file.
-local function writeCatalog(rows)
+local function catalogLines(rows)
     local lines = { "{", '  "items": [' }
     for i, row in ipairs(rows) do
         lines[#lines + 1] = "    " .. EC.jsonEncode(rowDocument(row)) .. (i < #rows and "," or "")
     end
     lines[#lines + 1] = "  ]"
     lines[#lines + 1] = "}"
-    return EC.Storage.commit(Shop.FILE, lines, Shop.FILE_LINES_MAX)
+    return lines
 end
+
+local function writeCatalog(rows)
+    return EC.Storage.commit(Shop.FILE, catalogLines(rows), Shop.FILE_LINES_MAX)
+end
+
+-- What the file looks like while the host has never changed it (ECStorageJoin).
+function Shop.defaultLines() return catalogLines(Shop.DEFAULT_ITEMS) end
 
 local function hashOf(text)
     return EC.hashHex(EC.hashUpdate(EC.hashInit(), text))

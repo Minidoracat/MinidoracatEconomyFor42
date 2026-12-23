@@ -2753,7 +2753,7 @@
   "IGUI_MinidoracatEconomy_Ent_Wait_journal_blocked": "存檔日誌目前無法使用，恢復後才會確認。請不要重複付款。",
   "IGUI_MinidoracatEconomy_Off": "經濟系統未啟用",
   "IGUI_MinidoracatEconomy_Off_switch": "服主放了暫停記號，正在整理資料。整理好之後，刪除 Zomboid 資料夾裡的 MinidoracatEconomy.switch 再開服。",
-  "IGUI_MinidoracatEconomy_Off_both": "新舊兩個資料夾都有經濟資料，系統不敢自己挑一份。請服主停服，照 MOD 說明頁的「兩個資料夾都有檔」合併後再開服，兩邊都不要刪。",
+  "IGUI_MinidoracatEconomy_Off_both": "新舊兩個資料夾都有經濟資料，系統無法確定接起來是對的，所以沒有動任何檔案。請服主停服，先看伺服器紀錄檔寫的原因，再照 MOD 說明頁的「兩個資料夾都有檔」處理，兩邊都不要刪。",
   "IGUI_MinidoracatEconomy_Off_companion": "這台伺服器用過外部存入服務（companion），資料不能自動搬。請服主停服，照 MOD 說明頁的步驟手動搬好再開服。",
   "IGUI_MinidoracatEconomy_Off_fresh": "這個世界還沒有經濟紀錄，經濟資料卻是另一個世界的。請服主停服，把 Zomboid/Lua/MinidoracatEconomy 和 Zomboid/mod_storage/minidoracateconomyfor42/MinidoracatEconomy 整個移到備份位置（沒有的那個略過），再開服。",
   "IGUI_MinidoracatEconomy_Off_files": "經濟資料夾和這個世界的存檔對不上，可能遺失、損壞或拿錯備份。請服主停服，用同一時間的備份一起還原世界存檔和經濟資料夾。",

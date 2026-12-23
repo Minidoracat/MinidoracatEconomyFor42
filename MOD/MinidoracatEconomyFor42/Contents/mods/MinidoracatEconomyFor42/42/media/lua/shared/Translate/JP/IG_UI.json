@@ -2753,7 +2753,7 @@
   "IGUI_MinidoracatEconomy_Ent_Wait_journal_blocked": "保存ジャーナルが使えません。復旧後に確認されます。再度支払わないでください。",
   "IGUI_MinidoracatEconomy_Off": "経済システムは停止中です",
   "IGUI_MinidoracatEconomy_Off_switch": "サーバー主が一時停止の目印を置いてファイルを整理しています。整理が終わったら、Zomboid フォルダー内の MinidoracatEconomy.switch を削除してサーバーを再起動してください。",
-  "IGUI_MinidoracatEconomy_Off_both": "新旧両方のフォルダーに経済データがあり、自動では選べません。サーバー主の方へ：サーバーを停止し、MOD 説明ページの「両方のフォルダーにファイルがある場合」に従って統合してから再起動してください。どちらも削除しないでください。",
+  "IGUI_MinidoracatEconomy_Off_both": "新旧両方のフォルダーに経済データがあり、正しくつながるか確認できないため、何も変更していません。サーバー主の方へ：サーバーを停止し、サーバーログに出ている理由を確認してから、MOD 説明ページの「両方のフォルダーにファイルがある場合」に従ってください。どちらも削除しないでください。",
   "IGUI_MinidoracatEconomy_Off_companion": "このサーバーは入金サービス（companion）を使用していたため、データを自動で移動できません。サーバー主の方へ：サーバーを停止し、MOD 説明ページの手順で手動で移動してから再起動してください。",
   "IGUI_MinidoracatEconomy_Off_fresh": "このワールドにはまだ経済記録がありませんが、経済データは別のワールドのものです。サーバー主の方へ：サーバーを停止し、Zomboid/Lua/MinidoracatEconomy と Zomboid/mod_storage/minidoracateconomyfor42/MinidoracatEconomy をフォルダーごとバックアップ先へ移動してから（ない方は不要）、再起動してください。",
   "IGUI_MinidoracatEconomy_Off_files": "経済フォルダーがこのワールドのセーブと一致しません。紛失、破損、または別のバックアップの可能性があります。サーバー主の方へ：サーバーを停止し、同じ時点のバックアップからワールドのセーブと経済フォルダーを一緒に復元してください。",

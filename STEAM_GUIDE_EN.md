@@ -527,19 +527,20 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [*] [b]That start takes a little longer[/b]: about 10 seconds for 1,812 files (47 MB) and 33 seconds for 30,000 small files (66 MB) on our test machine, more on a slow disk. If it is cut short, the next start does it again by itself.
 [*] [b]Back up first[/b]: stop the server and back up the world save together with the old folder. From then on, back up and restore the world save together with the new folder.
 [*] [b]Stay under 24 hours of downtime[/b]: after more than that, all running auctions are cancelled: the items go back to the seller and the bids are refunded.
+[*] [b]Already ran 42.23 with an older version of this mod[/b]: each folder holds part of the history. The same start joins them and turns the economy on. Until the console prints migration done, do not go back to an older version and leave both folders alone. If it is cut short, the next start finishes it.
 [*] [b]companion[/b]: before adding it later, stop the server and move the old folder to a backup; it does not start while that folder exists.
 [/list]
 [h3]Players see "Economy is off"[/h3]
-The window says why, and the server console prints Economy is OFF with the next step. Neither folder is written while it is off. Restart the server after fixing it.
+The window says why, and the server console prints Economy is OFF with the next step. No economy records are written while it is off. Restart the server after fixing it.
 [list]
 [*] [b]Pause marker[/b]: when the files are ready, delete MinidoracatEconomy.switch from the Zomboid folder.
 [*] [b]Old records of another world[/b]: a new world does not take over an old world's records. Stop the server and move both the old and the new folder to a backup; skip one that is not there. To keep your shop catalog, whitelist, the daily issue caps of other mods or icons, copy catalog.json, whitelist.json, source-caps.json and icons from that backup to the new folder.
 [*] [b]Folder and world do not match[/b]: stop the server and restore the world save and the economy folder from backups taken at the same time. If you went back to 42.22 for a while and are upgrading again, move the new folder to a backup instead; the copy is made again.
-[*] [b]Half copied, old folder gone[/b]: put the old folder back; the copy starts over by itself.
+[*] [b]Half copied or joined, old folder gone[/b]: put the old folder back; the next start finishes the job.
 [*] [b]Copying, reading or writing failed[/b]: look for the file named in the console, then check disk space and folder permissions.
 [/list]
 [h3]Both folders hold files[/h3]
-If the server ran on 42.23 before this mod was updated, each folder holds part of the history. The mod does not pick one: [b]delete neither[/b]. Merge them offline with the companion folder from the GitHub source (Node.js 24 or later):
+A server that never used companion joins them by itself. The economy only stays off when the mod cannot be sure the two parts fit: the console gives the reason after migration stopped, neither folder was changed, and you should [b]delete neither[/b]. To merge by hand, use the companion folder from the GitHub source (Node.js 24 or later):
 [olist]
 [*] Block automatic restarts, stop outside deposits, the server and companion, and create an empty file MinidoracatEconomy.switch in the Zomboid folder.
 [*] Back up the world save, both folders and the companion state folder if you have one.

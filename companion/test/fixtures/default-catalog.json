@@ -1,0 +1,17 @@
+{
+  "items": [
+    {"buybackCap":0,"category":"medical","dailyCap":5,"enabled":true,"id":"bandage","item":"Base.Bandage","prices":{"survivor":{"bidPrice":5,"buyback":false,"enabled":true,"price":12}},"qty":1},
+    {"buybackCap":0,"category":"medical","dailyCap":2,"dailyCapScope":"global","enabled":true,"id":"antibiotics","item":"Base.Antibiotics","prices":{"survivor":{"bidPrice":25,"buyback":false,"enabled":true,"price":60}},"qty":1},
+    {"buybackCap":0,"category":"medical","dailyCap":5,"enabled":true,"id":"ripped_sheets","item":"Base.RippedSheets","prices":{"survivor":{"bidPrice":4,"buyback":false,"enabled":true,"price":10}},"qty":5},
+    {"buybackCap":0,"category":"food","dailyCap":5,"enabled":true,"id":"canned_corn","item":"Base.CannedCorn","prices":{"survivor":{"bidPrice":8,"buyback":false,"enabled":true,"price":20}},"qty":2},
+    {"buybackCap":0,"category":"material","dailyCap":5,"enabled":true,"id":"nails","item":"Base.Nails","prices":{"survivor":{"bidPrice":10,"buyback":false,"enabled":true,"price":25}},"qty":20},
+    {"buybackCap":0,"category":"material","dailyCap":5,"enabled":true,"id":"screws","item":"Base.Screws","prices":{"survivor":{"bidPrice":10,"buyback":false,"enabled":true,"price":25}},"qty":20},
+    {"buybackCap":0,"category":"material","dailyCap":5,"enabled":true,"id":"plank","item":"Base.Plank","prices":{"survivor":{"bidPrice":12,"buyback":false,"enabled":true,"price":30}},"qty":5},
+    {"buybackCap":0,"category":"material","dailyCap":5,"enabled":true,"id":"rope","item":"Base.Rope","prices":{"survivor":{"bidPrice":10,"buyback":false,"enabled":true,"price":24}},"qty":2},
+    {"buybackCap":0,"category":"material","dailyCap":5,"enabled":true,"id":"twine","item":"Base.Twine","prices":{"survivor":{"bidPrice":5,"buyback":false,"enabled":true,"price":12}},"qty":1},
+    {"buybackCap":0,"category":"tool","dailyCap":2,"enabled":true,"id":"lighter","item":"Base.Lighter","prices":{"survivor":{"bidPrice":6,"buyback":false,"enabled":true,"price":15}},"qty":1},
+    {"buybackCap":0,"category":"tool","dailyCap":1,"enabled":true,"id":"hammer","item":"Base.Hammer","prices":{"survivor":{"bidPrice":30,"buyback":false,"enabled":true,"price":80}},"qty":1},
+    {"buybackCap":0,"category":"tool","dailyCap":1,"enabled":true,"id":"saw","item":"Base.Saw","prices":{"survivor":{"bidPrice":35,"buyback":false,"enabled":true,"price":90}},"qty":1},
+    {"buybackCap":0,"category":"tool","dailyCap":1,"dailyCapScope":"global","enabled":true,"id":"axe","item":"Base.Axe","prices":{"survivor":{"bidPrice":60,"buyback":false,"enabled":true,"price":150}},"qty":1}
+  ]
+}

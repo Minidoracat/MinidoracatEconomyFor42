@@ -2753,7 +2753,7 @@
   "IGUI_MinidoracatEconomy_Ent_Wait_journal_blocked": "저장 저널을 사용할 수 없습니다. 복구되면 확인됩니다. 다시 결제하지 마세요.",
   "IGUI_MinidoracatEconomy_Off": "경제 시스템이 꺼져 있습니다",
   "IGUI_MinidoracatEconomy_Off_switch": "서버 주인이 일시 정지 표시를 두고 파일을 정리하고 있습니다. 정리가 끝나면 Zomboid 폴더의 MinidoracatEconomy.switch를 삭제하고 서버를 다시 시작하세요.",
-  "IGUI_MinidoracatEconomy_Off_both": "이전 폴더와 새 폴더에 모두 경제 데이터가 있어 자동으로 고를 수 없습니다. 서버 주인: 서버를 끄고 모드 설명 페이지의 \"두 폴더에 모두 파일이 있을 때\"에 따라 합친 뒤 다시 시작하세요. 어느 쪽도 삭제하지 마세요.",
+  "IGUI_MinidoracatEconomy_Off_both": "이전 폴더와 새 폴더에 모두 경제 데이터가 있지만 올바르게 이어지는지 확인할 수 없어 아무것도 바꾸지 않았습니다. 서버 주인: 서버를 끄고 서버 로그에 나온 이유를 확인한 뒤 모드 설명 페이지의 \"두 폴더에 모두 파일이 있을 때\"를 따르세요. 어느 쪽도 삭제하지 마세요.",
   "IGUI_MinidoracatEconomy_Off_companion": "이 서버는 입금 서비스(companion)를 사용한 적이 있어 데이터를 자동으로 옮길 수 없습니다. 서버 주인: 서버를 끄고 모드 설명 페이지의 순서대로 직접 옮긴 뒤 다시 시작하세요.",
   "IGUI_MinidoracatEconomy_Off_fresh": "이 월드에는 아직 경제 기록이 없는데 경제 파일은 다른 월드의 것입니다. 서버 주인: 서버를 끄고 Zomboid/Lua/MinidoracatEconomy 폴더와 Zomboid/mod_storage/minidoracateconomyfor42/MinidoracatEconomy 폴더를 통째로 백업 위치로 옮긴 뒤(없는 폴더는 건너뛰기) 다시 시작하세요.",
   "IGUI_MinidoracatEconomy_Off_files": "경제 폴더가 이 월드의 저장 파일과 맞지 않습니다. 없어졌거나 손상되었거나 다른 백업일 수 있습니다. 서버 주인: 서버를 끄고 같은 시점의 백업으로 월드 저장 파일과 경제 폴더를 함께 복원하세요.",

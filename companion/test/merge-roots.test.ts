@@ -216,6 +216,68 @@ test("T7 older new heartbeat, newer old catalog, new-root durable.json and unkno
   assertHold(unknown, /unknown file/);
 });
 
+test("T7a the default list the server wrote by itself never replaces the host's own", () => {
+  for (const name of ["catalog.json", "whitelist.json"]) {
+    const text = fs.readFileSync(new URL(`fixtures/default-${name}`, import.meta.url), "utf8");
+    for (const written of [text, text.replaceAll("\n", "\r\n")]) {
+      const f = fixture();
+      f.put(f.oldRoot, name, "{\"items\":[1]}\n");
+      f.put(f.newRoot, name, written);
+      assert.equal(f.run().code, 0, name);
+      assert.equal(f.output(name).toString(), "{\"items\":[1]}\n");
+    }
+    const edited = fixture();
+    edited.put(edited.oldRoot, name, text);
+    edited.put(edited.newRoot, name, "{\"items\":[2]}\n");
+    assert.equal(edited.run().code, 0, name);
+    assert.equal(edited.output(name).toString(), "{\"items\":[2]}\n");
+  }
+});
+
+test("T7e a default list an admin chose after the split stays; reading it again is no choice", () => {
+  for (const [name, type] of [["catalog.json", "admin.catalog"], ["whitelist.json", "admin.whitelist"]] as const) {
+    const text = fs.readFileSync(new URL(`fixtures/default-${name}`, import.meta.url), "utf8");
+    for (const field of ["price", "reload"]) {
+      const f = fixture();
+      f.put(f.oldRoot, name, "{\"items\":[1]}\n");
+      f.put(f.newRoot, name, text);
+      f.put(f.newRoot, "events-20260702.json", ev("2000", type, { field }));
+      assert.equal(f.run().code, 0, name);
+      assert.equal(f.output(name).toString(), field === "price" ? text : "{\"items\":[1]}\n");
+    }
+  }
+});
+
+test("T7f a start that epochs.json does not list is a HOLD", () => {
+  const byLedger = fixture();
+  byLedger.put(byLedger.newRoot, "recovery/ledger/2050000.json", "{}\n");
+  assertHold(byLedger, /2050000.*does not list/);
+  const byEvent = fixture();
+  byEvent.put(byEvent.newRoot, "events-20260702.json", ev("2050", "server.started", { loadedSeq: 9 }));
+  assertHold(byEvent, /2050.*does not list/);
+});
+
+test("T7c source-caps.json in both roots follows the new root, unless the old one was edited later", () => {
+  const f = fixture();
+  const old = f.put(f.oldRoot, "source-caps.json", "{\"v\":1}\n");
+  f.put(f.newRoot, "source-caps.json", "{\"v\":2}\n");
+  assert.equal(f.run().code, 0);
+  assert.equal(f.output("source-caps.json").toString(), "{\"v\":2}\n");
+  fs.rmSync(f.out, { recursive: true });
+  fs.utimesSync(old, new Date(), new Date(Date.now() + 60_000));
+  assertHold(f, /source-caps\.json.*modified after/);
+});
+
+test("T7d a merge the MOD itself left unfinished is a HOLD", () => {
+  const marked = fixture();
+  marked.put(marked.newRoot, "migration-merge.json", "{\"end\":true}\n");
+  marked.put(marked.newRoot, "merge/1.json", "x\n");
+  assertHold(marked, /start the server once/);
+  const copies = fixture();
+  copies.put(copies.newRoot, "merge/1.json", "x\n");
+  assertHold(copies, /delete the folder/);
+});
+
 test("T7b a HOLD is resolved on copies of the roots, which go through every check again", () => {
   const f = fixture();
   f.put(f.oldRoot, "mystery.json", "a\n");

@@ -14,6 +14,7 @@ end
 function fileExists(path)
     if path == base .. "/MinidoracatEconomy.switch" then return blocked end
     if path == legacy then return old ~= nil end
+    if string.sub(path, 1, #legacy + 1) == legacy .. "/" then return old ~= nil and old["MinidoracatEconomy" .. string.sub(path, #legacy + 1)] ~= nil end
     return path == current or string.sub(path, 1, #current) == current and files["MinidoracatEconomy" .. string.sub(path, #current + 1)] ~= nil
 end
 function getFileReader(path, create)
@@ -152,7 +153,7 @@ getFileWriter = writer
 check(unconfirmed and files[p].lines[1] == "verified" and not F.clear(p) and not F.commit(p, { "again" }, 10),
     "a failed pending clear blocks another write even when the new main file is complete")
 check(F.ready(), "the new tree alone, with no old tree or switch marker, opens")
-old = {}
+old = { [S.EPOCHS_FILE] = { lines = {} } }
 check(not F.ready(), "an old tree that reappears beside the new one closes it again")
 old = nil
 check(EC.safeName("con") == "acct.con" and EC.safeName("Lpt9") == "acct.Lpt9"

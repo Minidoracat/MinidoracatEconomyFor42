@@ -126,6 +126,9 @@ local function docLines(lists)
     lines[#lines + 1] = "}"
     return lines
 end
+-- What the file looks like while the host has never changed it (ECStorageJoin).
+function Codec.defaultLines() return docLines(Codec.DEFAULT) end
+
 local function writeDoc(lists)
     return EC.Storage.commit(Codec.FILE, docLines(lists), Codec.FILE_LINES_MAX)
 end

@@ -1318,6 +1318,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a deposit order sent aga
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: a paid id noticed at the tombstone cap, one under another source, held past the ledger's memory and a restart; the first answer kept after one (scenario 34)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 32   -- +32: the integration sources' daily mint caps in source-caps.json (SC, SCC): first file, hand edits, refusals, panel writes, waiting rows, restarts (scripts/test_source_caps.lua) and the admin panel's side
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: standing bids after more than a day of downtime (scenario DT: refunded in the same start, by a process that has read nothing yet; a bid in another currency than its auction stays held)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 164  -- +164: two folders of one server joined at the start, everything that keeps them apart, and every interruption, refused file call and wrong answer on the way (scenario SM, scripts/test_split_merge.lua)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -27148,6 +27149,9 @@ assert(loadfile("scripts/test_migration.lua"))({
         return assert(EC.jsonDecode(text))
     end,
 })
+
+io.write("scenario SM: one history in two folders is joined at the start, or both stay as they are\n")
+assert(loadfile("scripts/test_split_merge.lua"))({ check = check, media = MEDIA })
 
 -- Keep last: this fixture replaces the server's file API with client image storage.
 files = {}

@@ -1,7 +1,9 @@
 -- Where Economy's files live. 42.23 reads a missing file from the 42.22 tree but writes only to the
 -- new one, so a history left behind would be cut in two at its first append. The first start on 42.23
--- therefore copies the old tree over (F.migrate); two trees that both hold a history are never merged.
+-- therefore copies the old tree over (F.migrate). Where an earlier release has already cut it in two, the
+-- same start joins the halves, if ECStorageJoin finds that they belong together.
 require "MinidoracatEconomy/ECCore"
+require "MinidoracatEconomy/ECStorageJoin"
 local EC = MinidoracatEconomy
 local F = {}
 EC.Storage = F
@@ -14,9 +16,24 @@ local EPOCHS = NAME .. "/epochs.json"
 local PLAN = NAME .. "/migration-plan.json"     -- every path about to be copied; gone once DONE stands
 local DONE = NAME .. "/migration.json"          -- {"v":1,"state":"done","at":ms,"files":n,"bytes":n,"history":bool}
 local LATE = NAME .. "/migration-late.json"     -- the one file F.adopt is copying right now
-local mark                              -- none / copying / done / bad, read once per process
+-- Joining two halves: the new half of each file is set aside first, then JOIN names every file to build.
+-- Until JOIN ends with "end" nothing else has changed; from then on both halves of each file exist apart
+-- from the file itself, so an interrupted start can build all of them again.
+local CAPS = NAME .. "/source-caps.json"
+-- Files looked up by name as well: a folder that cannot be listed answers like an empty one.
+local FIXED = { EPOCHS, NAME .. "/heartbeat.json", NAME .. "/identity/bindings.json", NAME .. "/entitlements-journal.json",
+    NAME .. "/wanted-memos.json", NAME .. "/catalog.json", NAME .. "/whitelist.json", NAME .. "/buyback-seed.txt", CAPS }
+local FRAMEWORK = "/mod_storage/minidoracatuifor42/"
+-- {v=1,realm=,rows=the whole epochs.json,old=trace()}, then rows of {p=path} (from the old folder) or
+-- {p=path,i=half,s=its bytes,n=its rows,o=old rows,c=their characters}, then "end"
+local JOIN = NAME .. "/migration-merge.json"
+local HALVES = NAME .. "/merge"
+local MANY = 1000000
+local mark                              -- none / copying / joining / done / bad, read once per process
 local moved = false                     -- it said "done" and nothing spoke against it
 local history = false                   -- and that a world with Economy's records in its save took part
+local unlisted = false                  -- JOIN was not there when it was looked for
+local alone = false                     -- the old folder is there but holds nothing of Economy's
 local stuck = false                     -- LATE could not be cleared: see F.adopt
 local lateFailed = {}                   -- path -> ms of its last late copy that failed; its next one waits a while
 
@@ -27,10 +44,16 @@ local function at(root, path)
     if ok then return there end
 end
 
+-- The same, asked twice: the engine answers "not there" for whatever it fails to look up, too. nil: no telling.
+local function sure(root, path)
+    local there = at(root, path)
+    if at(root, path) == there then return there end
+end
+
 local function drop(path)
-    if at(NEW, path) == false then return true end
+    if sure(NEW, path) == false then return true end
     pcall(function() getModStorage():delete(path) end)
-    return at(NEW, path) == false
+    return sure(NEW, path) == false
 end
 
 -- true, and "unknown" when the disk does not say
@@ -49,39 +72,68 @@ local function undoLate()
     return drop(LATE)
 end
 
-local function marker()
-    if at(NEW, DONE) == true then
-        local rows = F.read(DONE, 1)
-        local row = rows and rows[1] and EC.jsonDecode(rows[1])
-        -- The plan must go before Economy runs: beside a lost DONE it would have the copy made again.
-        if type(row) == "table" and row.v == 1 and row.state == "done" and drop(PLAN) and undoLate() then
-            history = row.history == true
-            return "done"
-        end
-    end
-    local plan, done = at(NEW, PLAN), at(NEW, DONE)
-    if plan == true then return "copying" end   -- Economy never ran here, whatever DONE looks like
-    return plan == false and done == false and "none" or "bad"
-end
-
 local function filesIn(dir, out)
     local list = getModStorage():list(dir)
     for i = 0, list:size() - 1 do out[#out + 1] = dir .. "/" .. list:get(i) end
     return out
 end
 
+-- The list of halves, then the halves, once they are not needed (or were never complete). Anything else in
+-- that folder is not ours. False while the list stands; halves without one are only in a new try's way.
+local function clean(all)
+    if not drop(JOIN) then return false end
+    for _, path in ipairs(filesIn(HALVES, {})) do
+        if string.find(path, "/%d+%.json$") and at(NEW, path) ~= false and not drop(path) then return not all end
+    end
+    pcall(function() getModStorage():delete(HALVES) end)        -- the empty folder is in nobody's way
+    return true
+end
+
+local function marker()
+    if at(NEW, DONE) == true then
+        local rows = F.read(DONE, 1)
+        local row = rows and rows[1] and EC.jsonDecode(rows[1])
+        -- The plan must go before Economy runs: beside a lost DONE it would have the copy made again.
+        if type(row) == "table" and row.v == 1 and row.state == "done" and drop(PLAN) and undoLate() and clean(false) then
+            history = row.history == true
+            return "done"
+        end
+    end
+    local plan, done = at(NEW, PLAN), at(NEW, DONE)
+    if plan == true then return "copying" end   -- Economy never ran here, whatever DONE looks like
+    local join = at(NEW, JOIN)
+    unlisted = join == false
+    if join ~= false then
+        local rows = join and F.read(JOIN, MANY)
+        if not rows then return "bad" end
+        if rows[#rows] == "end" then return "joining" end       -- else it was cut short: as if never written
+    end
+    return plan == false and done == false and "none" or "bad"
+end
+
 -- An old companion keeps writing orders to the 42.22 tree and never reads the new one.
-local function companion()
+local function companion(root)
     for _, trace in ipairs({ "/durable.json", "/identity/whitelist.json", "/companion-state" }) do
-        if at(OLD, NAME .. trace) ~= false then return true end
+        if at(root, NAME .. trace) ~= false then return true end
     end
     for _, path in ipairs(filesIn(NAME .. "/inbox", {})) do
-        if at(OLD, path) ~= false then return true end
+        -- in the new folder Economy itself keeps one file there to see whether it can list it
+        if at(root, path) ~= false and (root == OLD or path ~= NAME .. "/inbox/ec-listing.txt") then return true end
     end
     return false
 end
 
--- "ready", "old" (only the 42.22 tree holds data: F.migrate may run) or why Economy stays off
+-- An old folder without one record or setting: emptied by hand, or only a client's icon cache.
+local function hollow()
+    for _, name in ipairs({ "/epochs.json", "/receipts", "/market", "/recovery", "/audit", "/identity", "/icons" }) do
+        if at(OLD, NAME .. name) ~= false then return false end
+    end
+    for _, path in ipairs(filesIn(NAME, {})) do if at(OLD, path) ~= false then return false end end
+    return true
+end
+
+-- "ready", "old" (the 42.22 tree is to be carried over), "both" (each tree holds records: F.migrate may
+-- run for either, "both" remains when the halves cannot be joined safely) or why Economy stays off
 -- (the reasons are the keys of OFF_HELP in ECServer and of the client's IGUI_..._Off_* texts).
 function F.state()
     local base = getMyDocumentFolder()
@@ -95,18 +147,25 @@ function F.state()
         if there == false then EC.log("migration.json is gone from the new folder") end
         return there and "ready" or there == nil and "unknown" or "files"
     end
+    if alone and at(OLD, EPOCHS) == false and at(OLD, NAME .. "/durable.json") == false then return "ready" end
     mark = mark or marker()
     if mark == "bad" then
         EC.log("migration.json is damaged or cannot be cleaned up after")
         return "files"
     end
     -- An unfinished copy is only ever finished from its source.
-    if old == false and mark == "copying" then return "unfinished" end
-    if old == true and companion() then return "companion" end
+    if old == false and (mark == "copying" or mark == "joining") then return "unfinished" end
+    if old == true and companion(OLD) then return "companion" end
     if mark == "done" then moved = true; return "ready" end
     if old == false then return "ready" end
-    if mark == "none" and at(NEW, EPOCHS) ~= false then return "both" end
-    return "old"
+    local both = mark == "none" and at(NEW, EPOCHS) ~= false
+    if both and hollow() then alone = true; return "ready" end
+    -- Joining begins by clearing what is left of an earlier try; a list that only looks gone must not go with it.
+    for _, path in ipairs(both and unlisted and filesIn(NAME, {}) or {}) do
+        if path == JOIN and at(NEW, JOIN) ~= false then mark = nil; return "unknown" end
+    end
+    if companion(NEW) then return "companion" end
+    return both and "both" or "old"
 end
 
 function F.ready()
@@ -138,18 +197,28 @@ function F.foreign(paths, epochs)
     return unsure
 end
 
--- One native byte copy. The input is opened while only the old file has this name.
-local function copy(path)
+-- Writes a file that is not in the new tree yet: the bytes of `source`, then those of `more` if given;
+-- where rows follow, now or at the next append, each closed with a LF so that none runs into the next.
+-- The inputs are opened first, while only the old file has this name.
+local function copy(path, source, more)
     if at(NEW, path) ~= false then return nil, "the new folder has this name already, or cannot tell" end
-    local input, output, check
+    local inputs, sizes, open, output, check = {}, {}, {}, nil, nil
     local ok, size = pcall(function()
-        input = getFileInput(path)
-        local n = input:available()
+        for i, from in ipairs({ source, more }) do
+            inputs[i] = getFileInput(from)
+            sizes[i] = inputs[i]:available()
+            open[i] = (more or EC.StorageJoin.appended(string.sub(path, #NAME + 2))) and sizes[i] > 0 and not F.terminatedSize(from)
+        end
         output = getFileOutput(path)
-        if input:transferTo(output) ~= n then error("short copy") end
+        local n = 0
+        for i, input in ipairs(inputs) do
+            if input:transferTo(output) ~= sizes[i] then error("short copy") end
+            n = n + sizes[i]
+            if open[i] then output:writeByte(10); n = n + 1 end
+        end
         return n
     end)
-    if input then pcall(function() input:close() end) end
+    for _, input in ipairs(inputs) do pcall(function() input:close() end) end
     if output and not pcall(function() output:close() end) and ok then ok, size = false, "close failed" end
     if ok then
         local read, got = pcall(function() check = getFileInput(path); return check:available() end)
@@ -161,13 +230,22 @@ local function copy(path)
     return nil, size
 end
 
+-- Will the storage take this name? It has none for "a..b.png" or "con.png".
+local function nameable(path)
+    local ok, list = pcall(function() return getModStorage():list(path) end)
+    return ok and list ~= nil
+end
+
 -- Every path once, or nil and why the tree cannot be carried over by name. list() names files only,
--- so account folders are looked up by every name the world and the identity journal still hold.
-local function known(root)
-    local all, names = {}, {}
+-- so account folders are looked up by every name the world and the identity journal still hold (or
+-- `names`, collected by a caller that has read the journals itself).
+local function known(root, names)
+    local all, own = {}, names == nil
+    names = names or {}
     for _, dir in ipairs({ "", "/audit", "/identity", "/icons", "/recovery/ledger", "/recovery/parts" }) do
         filesIn(NAME .. dir, all)
     end
+    for _, path in ipairs(FIXED) do if at(OLD, path) ~= false or at(NEW, path) ~= false then all[#all + 1] = path end end
     for _, key in ipairs({ "firstSeen", "wallets", "claims", "receipts", "frozen" }) do
         for name in pairs(type(root[key]) == "table" and root[key] or {}) do names[name] = true end
     end
@@ -176,7 +254,7 @@ local function known(root)
         names[alias] = true
         if type(rec) == "table" and rec.into then names[rec.into] = true end
     end
-    local rows = F.read(NAME .. "/identity/bindings.json", 1000000)
+    local rows = own and F.read(NAME .. "/identity/bindings.json", MANY) or not own and {}
     if not rows then return nil, "identity/bindings.json is unreadable" end
     for _, line in ipairs(rows) do
         local row = EC.jsonDecode(line)
@@ -194,8 +272,10 @@ local function known(root)
     for _, path in ipairs(all) do
         -- Economy writes nothing else, and one name the storage refuses (.bat, .lnk) would stop the copy
         local ours = string.match(path, "%.json$") or string.match(path, "%.txt$") or string.match(path, "%.png$")
+        -- nor one it lists but will not open; the names of account folders were looked at above
+        ours = ours and (string.find(path, "/.*/.*/") or nameable(path))
         if not ours then EC.log("migration leaves " .. path .. " in the old folder")
-        elseif not seen[path] and path ~= DONE and path ~= PLAN then seen[path] = true; out[#out + 1] = path end
+        elseif not seen[path] and path ~= DONE and path ~= PLAN and path ~= JOIN then seen[path] = true; out[#out + 1] = path end
     end
     return out
 end
@@ -212,12 +292,148 @@ local function put(path, lines)
     return true
 end
 
--- Runs before anything of Economy reads or writes; true once DONE stands. `current(paths)`: do the
--- old files belong to this world? Asked before the first write.
+-- The engine hides an old file behind its new half. The UI framework's reader works in that mod's own
+-- folder: a name it does not have there is read from the 42.22 tree. nil: missing, or not read whole.
+local function older(path)
+    if at(OLD, path) ~= true or at(FRAMEWORK, NAME) ~= false then return nil end
+    local ok, rows = pcall(function()
+        local Files = require "MinidoracatUI/IniFiles"
+        local lines = Files.read(path)
+        return lines ~= Files.MISSING and lines or nil
+    end)
+    if ok and type(rows) == "table" then return rows end
+end
+
+-- Does the file hold the rows of `a`, then those of `b`, and nothing else?
+local function rowsAre(path, a, b)
+    local got, n = F.read(path, MANY), #a
+    if not got or #got ~= n + #b then return false end
+    for i, line in ipairs(a) do if got[i] ~= line then return false end end
+    for i, line in ipairs(b) do if got[n + i] ~= line then return false end end
+    return true
+end
+
+-- What one more start of 42.22 would leave different in the old tree; nil: cannot be read.
+local function trace()
+    local days, epochs, beat = 0, older(EPOCHS), {}
+    for _, path in ipairs(filesIn(NAME .. "/recovery/ledger", filesIn(NAME, {}))) do
+        if (string.find(path, "/events%-%d+%.json$") or string.find(path, "/ledger/")) and at(OLD, path) ~= false then days = days + 1 end
+    end
+    if at(OLD, NAME .. "/heartbeat.json") ~= false then beat = older(NAME .. "/heartbeat.json") end
+    return epochs and beat and days .. " " .. #epochs .. " " .. EC.StorageJoin.chars(epochs) .. " " .. table.concat(beat, " ")
+end
+
+-- Judges the two halves without a write, sets the new half of each file to join aside, then commits
+-- the list of files to build. False leaves every file where it was; `stop` has said why.
+local function split(root, current, fail)
+    local function stop(text) clean(false); return fail(text) end
+    if not clean(true) then return stop(HALVES .. " of an earlier start cannot be cleared") end
+    local before = trace()
+    local items, whole = EC.StorageJoin.plan(root, {
+        older = older, read = function(path) return F.read(path, MANY) end,
+        inOld = function(path) return sure(OLD, path) end, inNew = function(path) return sure(NEW, path) end,
+        paths = function(names) return known(root, names) end,
+    }, current)
+    if not items then return whole and stop(whole) end
+    local lines = { EC.jsonEncode({ v = 1, realm = root.meta.realmId, rows = whole, old = before }) }
+    for i, item in ipairs(items) do
+        if item.n then
+            if paused() then return false end
+            local half = HALVES .. "/" .. i .. ".json"
+            local rows = F.read(item.p, MANY)
+            local size, err = copy(half, item.p, nil)
+            if not size or not rows or #rows ~= item.n or not rowsAre(half, rows, {}) then
+                return stop(item.p .. " cannot be set aside: " .. tostring(err or "its rows do not read back"))
+            end
+            item.i, item.s = i, size
+        elseif not item.w and at(NEW, item.p) ~= false then
+            -- about to be made from the old file alone
+            return stop(item.p .. " is in the new folder after all")
+        end
+        lines[i + 1] = EC.jsonEncode(item)
+    end
+    lines[#lines + 1] = "end"
+    if not before or trace() ~= before then return stop("the old folder cannot be read whole, or something is changing it") end
+    if paused() then return false end
+    if not put(JOIN, lines) then return stop("the list cannot be written") end
+    mark = "joining"
+    return true
+end
+
+-- The files a committed list names, once this world and both halves are found to be the ones it was made for.
+local function listed(root, current, stop)
+    local rows, items = F.read(JOIN, MANY), {}
+    local head = rows and rows[#rows] == "end" and EC.jsonDecode(rows[1])
+    if type(head) ~= "table" or head.v ~= 1 or type(head.rows) ~= "table" then return stop(JOIN .. " is unreadable") end
+    if type(root.meta) ~= "table" or root.meta.realmId ~= head.realm then return stop(JOIN .. " was made for another world") end
+    if not current({}, head.rows) then return nil end
+    if trace() ~= head.old then return stop("the old folder is not as it was when the joining began, 42.22 may have run since; put that folder back as it was") end
+    for i = 1, #rows - 2 do
+        local item = EC.jsonDecode(rows[i + 1])
+        if type(item) ~= "table" or type(item.p) ~= "string" then return stop(JOIN .. " row " .. (i + 1) .. " is damaged") end
+        if at(OLD, item.p) ~= true then return stop(item.p .. " is gone from the old folder") end
+        if item.i then
+            item.half = HALVES .. "/" .. string.format("%.0f", item.i) .. ".json"
+            local half, size = F.read(item.half, MANY), nil
+            pcall(function() local input = getFileInput(item.half); size = input:available(); input:close() end)
+            if at(NEW, item.half) ~= true or not half or #half ~= item.n or size ~= item.s then return stop(item.half .. " is not whole") end
+            local rest = older(item.p)
+            if not rest or #rest ~= item.o or EC.StorageJoin.chars(rest) ~= item.c then
+                return stop(item.p .. " of the old folder is not the file the joining began with; put that folder back as it was")
+            end
+        end
+        items[i] = item
+    end
+    return items
+end
+
+-- Builds every file of `items` in the new tree, then says so in DONE.
+local function carry(items, root, t0, resumed, stop)
+    local count, bytes, joined, t1 = 0, 0, 0, EC.now()
+    for _, item in ipairs(items) do
+        if paused() then return false end
+        -- Joining makes each file again from its two sources, whatever an earlier start left of it.
+        if mark == "joining" and not drop(item.p) then return stop("cannot start over: " .. item.p) end
+        -- where case is ignored two names can be one folder: copied already
+        if mark == "joining" or at(NEW, item.p) ~= true then
+            local size, err = copy(item.p, item.p, item.half)
+            if not size then return stop(item.p .. ": " .. tostring(err)) end
+            if item.half then
+                local a, b = older(item.p), F.read(item.half, MANY)
+                if not a or not b or #a ~= item.o or #b ~= item.n or not rowsAre(item.p, a, b) then return stop(item.p .. ": the joined file does not hold every row") end
+                joined = joined + 1
+            end
+            count, bytes = count + 1, bytes + size
+            if count % 500 == 0 then EC.log("migration " .. count .. "/" .. #items) end
+        end
+    end
+    if paused() then return false end       -- the owner may be changing the old files: copy them again
+    local saved = type(root.meta) == "table" and tonumber(root.meta.epoch) ~= nil
+    if not put(DONE, { EC.jsonEncode({ v = 1, state = "done", at = EC.now(), files = count, bytes = bytes, history = saved }) }) then return stop("cannot write " .. DONE) end
+    mark = nil          -- read back as the next start would
+    local now = F.state()
+    if now == "old" then return stop((mark == "joining" and JOIN .. " or " .. HALVES or PLAN) .. " cannot be deleted") end
+    if now ~= "ready" then return false end
+    EC.log("migration done files=" .. count .. " joined=" .. joined .. " bytes=" .. bytes .. " ms=" .. (EC.now() - t0) .. " copy=" .. (EC.now() - t1)
+        .. " resumed=" .. tostring(resumed))
+    return true
+end
+
+-- Runs before anything of Economy reads or writes; true once DONE stands. `current(paths, epochs)`: do
+-- these files belong to this world? Asked before the first write.
 function F.migrate(root, current)
-    if F.state() ~= "old" then return false end
+    local state = F.state()
+    if state ~= "old" and state ~= "both" then return false end
     local t0 = EC.now()
     local function stop(text) EC.log("migration stopped: " .. text); return false end
+    if state == "both" and not split(root, current, stop) then return false end
+    if mark == "joining" then
+        local items = listed(root, current, stop)
+        if not items then return false end
+        -- a DONE that was cut short goes before the files it would vouch for
+        if not drop(DONE) then return stop("cannot start over: " .. DONE) end
+        return carry(items, root, t0, state == "old", stop)
+    end
     -- What an interrupted start left behind goes first: a half name list would find too few files.
     -- DONE before all of it, or a second interruption would leave it standing beside half a copy.
     local before = {}
@@ -232,8 +448,12 @@ function F.migrate(root, current)
             if at(OLD, before[i]) ~= true or not drop(before[i]) then return stop("cannot start over: " .. before[i]) end
         end
     end
-    local paths, why = known(root)
+    local paths, why = known(root, nil)
     if not paths then return stop(tostring(why)) end
+    for i = #paths, 1, -1 do
+        -- a file the host prepares, maybe before the first start on 42.23: that one stays
+        if paths[i] == CAPS and at(NEW, CAPS) == true then table.remove(paths, i) end
+    end
     for _, path in ipairs(paths) do
         if at(NEW, path) ~= false then return stop(path .. " is already in the new folder; move the new folder to a backup first") end
     end
@@ -241,28 +461,10 @@ function F.migrate(root, current)
     paths[#paths + 1] = "end"
     if not put(PLAN, paths) then return stop("the plan cannot be written") end
     paths[#paths] = nil
-    local resumed
-    resumed, mark = mark == "copying", "copying"
-    local count, bytes, t1 = 0, 0, EC.now()
-    for _, path in ipairs(paths) do
-        if paused() then return false end
-        if at(NEW, path) ~= true then       -- where case is ignored two names can be one folder: copied already
-            local size, err = copy(path)
-            if not size then return stop(path .. ": " .. tostring(err)) end
-            count, bytes = count + 1, bytes + size
-            if count % 500 == 0 then EC.log("migration " .. count .. "/" .. #paths) end
-        end
-    end
-    if paused() then return false end       -- the owner may be changing the old files: copy them again
-    local saved = type(root.meta) == "table" and tonumber(root.meta.epoch) ~= nil
-    if not put(DONE, { EC.jsonEncode({ v = 1, state = "done", at = EC.now(), files = count, bytes = bytes, history = saved }) }) then return stop("cannot write " .. DONE) end
-    mark = nil          -- read back as the next start would
-    local now = F.state()
-    if now == "old" then return stop(PLAN .. " cannot be deleted") end
-    if now ~= "ready" then return false end
-    EC.log("migration done files=" .. count .. " bytes=" .. bytes .. " ms=" .. (EC.now() - t0) .. " copy=" .. (EC.now() - t1)
-        .. " resumed=" .. tostring(resumed))
-    return true
+    local resumed, items = mark == "copying", {}
+    mark = "copying"
+    for i, path in ipairs(paths) do items[i] = { p = path } end
+    return carry(items, root, t0, resumed, stop)
 end
 
 -- Before an append: a file no list knew brings its old rows over first, or they would be hidden.
@@ -279,7 +481,7 @@ function F.adopt(path)
     if paused() then return false end
     lateFailed[path] = now
     if not put(LATE, { path, "end" }) then EC.log("cannot write " .. LATE); return false end
-    local size, err = copy(path)
+    local size, err = copy(path, path, nil)
     EC.log("late copy of " .. path .. ": " .. tostring(size or err))
     -- A stump hides old rows, and a note left standing would take back rows appended since: stop
     -- here and leave both to the next start.
@@ -339,7 +541,7 @@ function F.clear(path)
 end
 
 -- A text reader loses the final line terminator. Only append in place after seeing the LF.
-local function terminatedSize(path)
+function F.terminatedSize(path)
     local input
     local ok, bytes = pcall(function()
         input = getFileInput(path)
@@ -381,7 +583,7 @@ function F.commit(path, lines, limit, ...)
         for i, line in ipairs(expected) do if old[i] ~= line then return false end end
     elseif expected and #old ~= expected then return false end
     local pending = path .. PENDING
-    local bytes = append and #lines == 1 and #old > 0 and terminatedSize(path)
+    local bytes = append and #lines == 1 and #old > 0 and F.terminatedSize(path)
     if bytes then
         -- The verified prefix stays on disk. A partial tail can be isolated at this byte offset.
         if not F.write(pending, { "previous-bytes=" .. tostring(bytes), lines[1] }) then return false end
