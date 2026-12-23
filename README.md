@@ -240,7 +240,7 @@
 **先前在 42.23 用舊版 MOD 開過服**：新舊兩個資料夾會各有一段紀錄。同一次開服就會自動接成一份並啟用，不用另外裝工具，也不用再開一次服。
 
 - 帳目、事件、收據和歷史帳號名單，把舊的一段接在新的一段前面。
-- 商品表（`catalog.json`）、物品白名單（`whitelist.json`）和其他 MOD 的發放額度（`source-caps.json`）用新資料夾的那一份。新的商品表或白名單只是 MOD 自己產生的預設內容時，改用舊的。用了哪一份，主控台會以 `both folders hold settings:` 開頭逐項寫出。
+- 商品表（`catalog.json`）、物品白名單（`whitelist.json`）和其他 MOD 的發放額度（`source-caps.json`）用新資料夾的那一份。新的商品表或白名單只是 MOD 自己產生的預設內容、也沒有在管理台改過時，改用舊的。用了哪一份，主控台會以 `both folders hold settings:` 開頭逐項寫出。
 - 完成時主控台會印 `migration done`，`joined=` 後面是接起來的檔案數。**看到這一行之前不要換回舊版 MOD 或 42.22，也不要動兩個資料夾**；中途斷電或被關掉，直接再開服就會接著做完。
 - 舊資料夾在接起來之前就被移走的話，經濟系統仍會啟用，但主控台會印一行 `WARNING: the records from before 42.23 ... are missing`：商店價格和白名單可能回到預設值，保留給舊玩家的帳號名稱也可能被別人用掉。請盡快停服，把舊資料夾放回原位再開服，就會自動接起來。
 - 只要有一處無法確定安全，就不會動任何檔案，改為停用並在主控台寫明原因，見下一節。
@@ -265,7 +265,7 @@
 **`migration` 常見原因**
 
 - `... is already in the new folder`：新資料夾裡先有了同名檔案。停服，把新資料夾整個移到備份位置再開服；裡面若有要保留的設定，搬完再放回去。
-- `... is a name this game version cannot open`：有玩家的帳號名稱是 Windows 保留名（`CON`、`AUX`、`NUL`、`COM1` 之類），新版遊戲讀不到那個資料夾。停服備份後改用手動搬：確認新資料夾不存在，把舊資料夾整個移到新資料夾的位置，再把 `receipts/`、`market/`、`recovery/` 裡那個名稱前面加上 `acct.`（例如 `CON` 改成 `acct.CON`），然後開服。
+- `... is a name this game version cannot open`：有玩家的帳號名稱是 Windows 保留名（`CON`、`AUX`、`NUL`、`COM1` 之類），新版遊戲讀不到那個資料夾。停服並備份舊資料夾，再把舊資料夾 `receipts/`、`market/`、`recovery/` 裡那個名稱前面加上 `acct.`（例如 `CON` 改成 `acct.CON`，大小寫照舊），然後開服，就會自動搬完或接起來。只有舊資料夾、或兩個資料夾都有檔時都這樣做，不要移走新資料夾。
 - `the old folder is not as it was when the joining began`、`... is not the file the joining began with`：兩個資料夾接到一半時，舊資料夾被換掉，或又用 42.22 開過服。停服，把接起來之前備份的舊資料夾和世界存檔放回原位再開服，會接著做完。
 - `epochs.json is not in the old folder, but other files or folders are`（代碼是 `both`）：舊資料夾被清過，但還留著檔案或空的子資料夾。確定裡面沒有要保留的紀錄，就停服把它整個移到備份位置再開服。
 - `... is not whole`、`migration-merge.json ...`：接到一半的暫存檔被改動或刪掉了。停服，用同一個時間點的備份還原世界存檔和兩個資料夾再開服；沒有備份就先不要動任何檔案，請到 GitHub 開 issue。

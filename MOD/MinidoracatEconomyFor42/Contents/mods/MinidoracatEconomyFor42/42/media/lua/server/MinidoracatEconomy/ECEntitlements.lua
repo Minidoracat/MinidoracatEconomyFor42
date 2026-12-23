@@ -342,28 +342,11 @@ end
 -- ---------- journal ----------
 
 -- All lines, or nil + "unreadable" | "full". A missing file is an empty journal; a file that
--- exists but cannot be opened is not (getFileReader returns nil for both, LuaManager.java:5949-5960).
+-- exists but cannot be opened is not.
 local function readJournal()
-    if not EC.Storage.clear(E.JOURNAL_FILE) then return nil, "unreadable" end
-    local reader = nil
-    local ok = pcall(function() reader = getFileReader(E.JOURNAL_FILE, false) end)
-    if not ok or not reader then
-        local checked, exists = pcall(cacheFileExists, E.JOURNAL_FILE)
-        if ok and checked and exists == false then return {} end
-        return nil, "unreadable"
-    end
-    local lines, over = {}, false
-    local readOk = pcall(function()
-        for _ = 1, E.JOURNAL_MAX_LINES + 1 do
-            local line = EC.Storage.line(reader:readLine())
-            if line == nil then return end
-            lines[#lines + 1] = line
-        end
-        over = true
-    end)
-    pcall(function() reader:close() end)
-    if not readOk then return nil, "unreadable" end
-    if over then return nil, "full" end
+    local lines = EC.Storage.clear(E.JOURNAL_FILE) and EC.Storage.read(E.JOURNAL_FILE, 1000000)
+    if not lines then return nil, "unreadable" end
+    if #lines > E.JOURNAL_MAX_LINES then return nil, "full" end
     return lines
 end
 

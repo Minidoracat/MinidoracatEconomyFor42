@@ -37,6 +37,14 @@ local function same(a, b)
     for i, line in ipairs(a) do if b[i] ~= line then return false end end
     return true
 end
+J.same = same
+
+-- The rows as one number, by Java's own rule for a list of strings: the same at every start.
+function J.hash(lines)
+    local list = ArrayList.new()
+    for _, line in ipairs(lines) do list:add(line) end
+    return list:hashCode()
+end
 
 -- Each start once, later than the one before it and numbered one higher. Rows without a number can only
 -- lead, and only a file long enough to have been trimmed starts above 1. Returns nil or what is wrong.
@@ -54,7 +62,8 @@ local function chainProblem(rows)
 end
 
 -- `old`, `new`: the decoded rows of both epochs.json. Returns the rows of the whole file, the first
--- start that wrote to the new folder, and whether the new file is the whole one already.
+-- start that wrote to the new folder, and whether the new file is the whole one already. Whatever wrote to
+-- the new folder numbered its starts; only the 42.22 file can have rows from before that.
 local function starts(old, new)
     for _, rows in ipairs({ old, new }) do
         for _, h in ipairs(rows) do
@@ -67,7 +76,10 @@ local function starts(old, new)
     if #old == 0 or not new[k + 1] then return nil, "epochs.json: one of the folders has no start of its own" end
     local whole = {}
     for _, h in ipairs(old) do whole[#whole + 1] = h end
-    for i = k + 1, #new do whole[#whole + 1] = new[i] end
+    for i = k + 1, #new do
+        if new[i].n == nil then return nil, "epochs.json: start " .. new[i].epoch .. " of the new folder has no number" end
+        whole[#whole + 1] = new[i]
+    end
     local why = chainProblem(whole)
     if why then return nil, "epochs.json: " .. why end
     local first = tonumber(new[k + 1].epoch)
@@ -88,6 +100,20 @@ end
 local function strayStart(facts, epoch)
     local at = tonumber(epoch)
     return at and at >= facts.oldest and not facts.known[at]
+end
+
+-- What `rows` list, for strayStart, and the first start the world's save remembers that they do not.
+local function listing(root, rows)
+    local facts = { oldest = tonumber(rows[1].epoch), known = {} }
+    for _, h in ipairs(rows) do facts.known[tonumber(h.epoch)] = true end
+    for _, h in ipairs(type(root.meta) == "table" and type(root.meta.history) == "table" and root.meta.history or {}) do
+        if strayStart(facts, h.epoch) then return facts, h.epoch end
+    end
+    return facts
+end
+function J.forgotten(root, rows)
+    local _, epoch = listing(root, rows)
+    return epoch
 end
 
 -- heartbeat.json as ECAuction reads it: one row, of this world.
@@ -206,20 +232,18 @@ local function decide(name, old, new, facts)
     return nil, name .. " differs between the folders"
 end
 
-function J.chars(lines)
-    local n = 0
-    for _, line in ipairs(lines) do n = n + #line end
-    return n
-end
+-- What the paid slots, the memos and the logins of a server hang on: kept by content, not by size.
+local JOURNALS = { [BINDINGS] = true, [ROOT .. "entitlements-journal.json"] = true, [ROOT .. "wanted-memos.json"] = true }
 
 -- disk: read(path) and older(path) give the rows of the new and of the 42.22 file or nil, inNew(path) and
--- inOld(path) say whether it exists (nil: unknown), paths(names) lists every path of both folders.
--- `current(paths, epochs)`: do these files belong to the world being loaded?
--- Returns the files to build, { p = path } from the old folder (w: instead of the new one) and { p, o, c, n } from o old rows of c
--- characters and n new ones, then the rows the whole epochs.json has; or nil and why not (no reason:
--- `current` gave its own).
+-- inOld(path) say whether it exists (nil: unknown), paths(names) lists every path of both folders (false:
+-- all but the account folders). `current(paths, epochs)`: do these files belong to the world being loaded?
+-- Returns the files to build, { p = path } from the old folder (w: instead of the new one) and { p, n, g }
+-- from its old rows and n new ones of hash g, both with o old rows of hash h where they were read, and
+-- { p, k = true, n, g } for new files that stay; then the rows the whole epochs.json has. Or nil and why
+-- not (no reason: `current` gave its own).
 function J.plan(root, disk, current)
-    local halves, facts = {}, { notes = {}, edited = {}, known = {} }
+    local halves = {}
     for i, read in ipairs({ disk.older, disk.read }) do
         local lines = read(EPOCHS)
         halves[i] = lines and EC.Server.epochRows(lines)
@@ -231,13 +255,10 @@ function J.plan(root, disk, current)
     local whole, first, trimmed = starts(halves[1], halves[2])
     if not whole then return nil, first end
     if not current({}, whole) then return nil end
-    facts.first, facts.trimmed = first, trimmed
+    local facts, lost = listing(root, whole)
+    if lost then return nil, "epochs.json: this world's save remembers a start neither folder lists: " .. lost end
+    facts.first, facts.trimmed, facts.notes, facts.edited = first, trimmed, {}, {}
     facts.realm = type(root.meta) == "table" and root.meta.realmId
-    facts.oldest = tonumber(whole[1].epoch)
-    for _, h in ipairs(whole) do facts.known[tonumber(h.epoch)] = true end
-    for _, h in ipairs(type(root.meta) == "table" and type(root.meta.history) == "table" and root.meta.history or {}) do
-        if strayStart(facts, h.epoch) then return nil, "epochs.json: this world's save remembers a start neither folder lists: " .. h.epoch end
-    end
 
     -- Names of every account the new folder can have written for: files are looked up by name only.
     local names, oldLines, newLines = {}, nil, nil
@@ -261,11 +282,12 @@ function J.plan(root, disk, current)
         if type(r.into) == "string" then names[r.into] = true end
     end
 
-    local days, paths = {}, nil
-    paths, why = disk.paths({})
+    local days, before, paths = {}, {}, nil
+    paths, why = disk.paths(false)
     if not paths then return nil, why end
     local listed = paths
     for _, path in ipairs(paths) do
+        before[path] = true
         for i, where in ipairs(WHO) do
             if string.find(string.sub(path, #ROOT + 1), where[1]) then
                 local there = i > 1 and disk.inNew(path)
@@ -305,7 +327,9 @@ function J.plan(root, disk, current)
                 if type(posting) == "table" and type(posting.account) == "string" then names[posting.account] = true end
             end
             if r.type == "identity.merged" then
-                if not named(r.alias) or not named(r.into) or r.alias == r.into or targets[r.alias] or routes[r.alias] or routes[r.into]
+                -- the same two once more: the first time was lost with a world that was never saved
+                local twice = routes[r.alias]
+                if not named(r.alias) or not named(r.into) or r.alias == r.into or targets[r.alias] or twice and twice ~= r.into or routes[r.into]
                     or type(r.mergeId) ~= "string" or not string.find(r.mergeId, "^%d+:[1-9]%d*$") then
                     return nil, path .. " row " .. i .. " contradicts another combined account"
                 end
@@ -350,6 +374,9 @@ function J.plan(root, disk, current)
         local name = string.sub(path, #ROOT + 1)
         local inOld, inNew = disk.inOld(path), disk.inNew(path)
         if inOld == nil or inNew == nil or not inOld and not inNew then return nil, path .. " cannot be looked up" end
+        for _, where in ipairs(before[path] and {} or WHO) do
+            if string.find(name, where[1]) then return nil, path .. " was not there a moment ago; the folders do not list the same way twice" end
+        end
         if inNew and string.find(name, "^icons/") then return nil, name .. " is in the new folder; put it aside first" end
         local epoch = tonumber(string.match(name, "^recovery/ledger/(%d+)%.json$") or string.match(name, "^recovery/parts/(%d+)%.json$"))
         epoch = epoch and epoch > 999999 and epoch or nil       -- a shorter one is a month of an account called that
@@ -378,11 +405,19 @@ function J.plan(root, disk, current)
                 local pick
                 pick, why = decide(name, old, new, facts)
                 if not pick then return nil, why end
-                if pick == "old" then items[#items + 1] = { p = path, w = true }
-                elseif pick == "join" then joins[#joins + 1] = { p = path, o = #old, c = J.chars(old), n = #new } end
+                if pick == "old" then items[#items + 1] = { p = path, w = true, o = #old, h = J.hash(old) }
+                elseif pick == "join" then joins[#joins + 1] = { p = path, o = #old, h = J.hash(old), n = #new, g = J.hash(new) }
+                -- the host may change a settings file while the joining waits for its next start
+                elseif path == EPOCHS or path == HEARTBEAT then items[#items + 1] = { p = path, k = true, n = #new, g = J.hash(new) } end
             elseif not inNew then items[#items + 1] = { p = path } end
         elseif inOld and name ~= "identity/merge-plan.json" then
-            items[#items + 1] = { p = path }
+            local item = { p = path }
+            if JOURNALS[path] then
+                local old = disk.older(path)
+                if not old then return nil, name .. " cannot be read whole" end
+                item.o, item.h = #old, J.hash(old)
+            end
+            items[#items + 1] = item
         elseif pending and #(disk.read(path) or { "" }) > 0 then
             return nil, name .. " holds an unfinished write"
         end

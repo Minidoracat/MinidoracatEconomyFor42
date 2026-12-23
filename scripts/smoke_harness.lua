@@ -672,7 +672,19 @@ function instanceItem(fullType)
     end
     return it
 end
-ArrayList = { new = function() local items = {}; return { add = function(_, it) items[#items + 1] = it end, size = function() return #items end, get = function(_, i) return items[i + 1] end, items = items } end }
+-- ArrayList.hashCode() of strings: 31 * h + String.hashCode(), as a signed 32-bit integer.
+do
+local function javaHash(items)
+    local h = 1
+    for _, it in ipairs(items) do
+        local s = 0
+        for i = 1, #it do s = (31 * s + string.byte(it, i)) % 4294967296 end
+        h = (31 * h + s) % 4294967296
+    end
+    return h >= 2147483648 and h - 4294967296 or h
+end
+ArrayList = { new = function() local items = {}; return { hashCode = function() return javaHash(items) end, add = function(_, it) items[#items + 1] = it end, size = function() return #items end, get = function(_, i) return items[i + 1] end, items = items } end }
+end
 -- PresetEntry.new(name, frequency)（PresetEntry.java:18-21；LuaManager 對兩端都 setExposed，:2252-2254）
 PresetEntry = { new = function(name, freq) return { name = name, freq = freq } end }
 sentItemPackets = {}
@@ -1320,6 +1332,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 32   -- +32: the integration sources
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: standing bids after more than a day of downtime (scenario DT: refunded in the same start, by a process that has read nothing yet; a bid in another currency than its auction stays held)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 10   -- +10: that downtime with no heartbeat to read, a heartbeat older than the save, a run whose world was never saved, and a refund the ledger refuses (scenario DT)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 164  -- +164: two folders of one server joined at the start, everything that keeps them apart, and every interruption, refused file call and wrong answer on the way (scenario SM, scripts/test_split_merge.lua)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 32   -- +32: any one answer of the engine wrong, whichever; content instead of size when a joining goes on; late copies and reserved names once the joined files are in use (scenario SM)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")

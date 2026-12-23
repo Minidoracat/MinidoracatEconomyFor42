@@ -9,7 +9,7 @@ local S = EC.Server
 local base = getMyDocumentFolder()
 local OLDP, NEWP, UIP = base .. "/Lua/", base .. "/mod_storage/minidoracateconomyfor42/", base .. "/mod_storage/minidoracatuifor42/"
 local R = "MinidoracatEconomy/"
-local JOIN, DONE, HALVES = R .. "migration-merge.json", R .. "migration.json", R .. "merge/"
+local JOIN, DONE, HALVES = R .. "migration-merge.json", R .. "migration.json", R .. "migration-merge/"
 
 -- ===== the disk =====
 local old, new, switched, folded = {}, {}, false, false
@@ -17,6 +17,7 @@ local cut, changes, carried             -- the process dies at the cut-th change
 local deny = {}                         -- "read:<path>", "input:<path>", "output:<path>": answers nothing
 local told                              -- has the lie been told?
 local lie = {}                          -- { "new"/"old"/"list", path, n, k }: k answers about it, from the n-th, are that it is not there
+local fault, hit                        -- { kind, n }: the n-th answer of that kind that could be wrong is; has it been?
 local framework = "old"                 -- what the UI framework's reader answers with
 local DEAD = {}
 local g = {}
@@ -54,10 +55,16 @@ local function lies(kind, p)
     told = told or now
     return now
 end
+local function wrong(kind)
+    if not fault or fault[1] ~= kind then return false end
+    fault[2] = fault[2] - 1
+    hit = hit or fault[2] == 0
+    return fault[2] == 0
+end
 function fileExists(p)
     if p == base .. "/MinidoracatEconomy.switch" then return switched end
-    if string.sub(p, 1, #OLDP) == OLDP then p = string.sub(p, #OLDP + 1); return not lies("old", p) and has(old, p) end
-    if string.sub(p, 1, #NEWP) == NEWP then p = string.sub(p, #NEWP + 1); return not lies("new", p) and has(new, p) end
+    if string.sub(p, 1, #OLDP) == OLDP then p = string.sub(p, #OLDP + 1); return not lies("old", p) and has(old, p) and not wrong("exists old") end
+    if string.sub(p, 1, #NEWP) == NEWP then p = string.sub(p, #NEWP + 1); return not lies("new", p) and has(new, p) and not wrong("exists new") end
     if string.sub(p, 1, #UIP) == UIP then return framework == "taken" end
     return false
 end
@@ -74,12 +81,14 @@ end
 function getFileReader(p)
     if deny["read:" .. p] then return nil end
     local bytes, i = get(new, p) or get(old, p), 0
-    if not bytes then return nil end
-    local lines = rows(bytes)
-    return { readLine = function() i = i + 1; return lines[i] end, close = function() end }
+    if not bytes or wrong("read") then return nil end
+    if get(new, p) and get(old, p) and wrong("read old") then bytes = get(old, p) end       -- the engine did not see the new one
+    local lines, short = rows(bytes), wrong("read short")
+    return { readLine = function() i = i + 1; if short and i == #lines then return end return lines[i] end, close = function() end }
 end
 function getFileWriter(p, _, append)
-    if deny["write:" .. p] then return nil end
+    if p == R .. "epochs.json.pending.json" then fault = nil end        -- every start's own work begins
+    if deny["write:" .. p] or wrong("write") then return nil end
     set(p, append and get(new, p) or "")
     return { writeln = function(_, line)
         set(p, get(new, p) .. string.sub(line, 1, math.floor(#line / 2)))
@@ -89,10 +98,11 @@ end
 function getFileInput(p)
     if deny["input:" .. p] or string.find(p, "..", 1, true) then return nil end
     local bytes, pos = get(new, p) or get(old, p), 0
-    if not bytes then return nil end
+    if not bytes or wrong("input") then return nil end
+    if get(new, p) and get(old, p) and wrong("input old") then bytes = get(old, p) end
     return { available = function() return #bytes - pos end, close = function() end,
-        skipBytes = function(_, n) pos = pos + n; return n end,
-        read = function() pos = pos + 1; return string.byte(bytes, pos) or -1 end,
+        skipBytes = function(_, n) if wrong("skip") then return 0 end pos = pos + n; return n end,
+        read = function() pos = pos + 1; return not wrong("last byte") and string.byte(bytes, pos) or -1 end,
         transferTo = function(_, o)
             local n, half = #bytes - pos, math.floor((#bytes - pos) / 2)
             set(o.p, get(new, o.p) .. string.sub(bytes, pos + 1, pos + half))
@@ -104,13 +114,14 @@ function getFileInput(p)
         end }
 end
 function getFileOutput(p)
-    if deny["output:" .. p] then return nil end
+    if deny["output:" .. p] or wrong("output") then return nil end
     set(p, "")
     return { p = p, writeByte = function(_, b) set(p, get(new, p) .. string.char(b)) end, close = function() end }
 end
 local function names(dir)
     local seen, out = {}, {}
-    local trees = lies("list", dir) and { new } or { new, old }         -- the engine leaves out a folder it cannot list
+    local trees = lies("list", dir) and { new } or lies("list new", dir) and { old } or has(old, dir) and wrong("list old") and { new }
+        or has(new, dir) and wrong("list new") and { old } or { new, old }         -- the engine leaves out a folder it cannot list
     for _, t in ipairs(trees) do for k in pairs(t) do
         local rest = key(string.sub(k, 1, #dir + 1)) == key(dir .. "/") and string.sub(k, #dir + 2)
         if rest and not string.find(rest, "/", 1, true) and not seen[rest] then seen[rest] = true; out[#out + 1] = rest end     -- by case, even where the disk ignores it
@@ -122,7 +133,7 @@ listFilesInZomboidLuaDirectory = names
 function getModStorage()
     return { list = function(_, d) if not string.find(d, "..", 1, true) then return names(d) end end, delete = function(_, p)
         local _, k = get(new, p)
-        if deny["delete:" .. p] or not k and not folded and new[p] == nil then return false end
+        if deny["delete:" .. p] or not k and not folded and new[p] == nil or wrong("delete") then return false end
         new[k or p] = nil
         changed()
         return true
@@ -133,7 +144,7 @@ function require(name)
     if framework == "gone" then error("module not found") end
     local Files = { MISSING = {} }
     function Files.read(p)
-        if deny["older:" .. p] then return nil end
+        if deny["older:" .. p] or get(old, p) and wrong("older") then return nil end
         local bytes = framework == "new" and get(new, p) or get(old, p)
         return bytes and rows(bytes) or Files.MISSING
     end
@@ -142,7 +153,7 @@ end
 local said, log = {}, EC.log
 EC.log = function(t)
     said[#said + 1] = t; log(t)
-    if string.find(t, "migration done", 1, true) then cut, carried, lie = nil, changes, {} end        -- what follows is every start's own work
+    if string.find(t, "migration done", 1, true) then cut, carried, lie, fault = nil, changes, {}, nil end        -- what follows is every start's own work
 end
 local function heard(text) for _, t in ipairs(said) do if string.find(t, text, 1, true) then return true end end return false end
 
@@ -251,11 +262,11 @@ end
 -- The next start, with nothing in its way: is everything whole?
 local function again(name)
     local kept = copyOf(old)
-    deny, lie, switched, cut = {}, {}, false, nil
+    deny, lie, switched, cut, fault = {}, {}, false, nil, nil
     world(E4)
     local up = boot()
     local wrong = not up and "off: " .. tostring(S.off) .. " " .. (said[#said - 1] or "") or differs(whole, result()) or differs(kept, old)
-        or has(new, "MinidoracatEconomy/merge") and "halves left" or new[JOIN] and "list left" or nil
+        or has(new, "MinidoracatEconomy/migration-merge") and "halves left" or new[JOIN] and "list left" or nil
     if wrong then io.write("  ", name, ": ", tostring(wrong), "\n") end
     return not wrong
 end
@@ -266,7 +277,7 @@ local function joins(name, edit)
     local before = copyOf(old)
     local up = boot()
     local wrong = up and (differs(whole, result()) or differs(before, old)) or not up and "off: " .. tostring(S.off) .. " " .. (said[#said - 1] or "")
-    check(up and not wrong and new[DONE] and not has(new, "MinidoracatEconomy/merge") and not new[JOIN], "SM: " .. name .. (wrong and " [" .. wrong .. "]" or ""))
+    check(up and not wrong and new[DONE] and not has(new, "MinidoracatEconomy/migration-merge") and not new[JOIN], "SM: " .. name .. (wrong and " [" .. wrong .. "]" or ""))
 end
 -- One start that has to stay off for `reason`, say `text` and leave both folders exactly as they are.
 local function refuses(name, reason, text, edit)
@@ -313,6 +324,15 @@ check(heard("catalog.json of the new folder stays in use") and heard("source-cap
 joins("an account only an event of the new folder names is joined too", function()
     halves("receipts/dave/202612.json", f(event(E2, 30)), f(event(E4, 31)))
 end)
+do      -- the engine does not list the new folder, twice in a row
+    local wrong = 0
+    for n = 1, 12 do
+        fresh(); halves("receipts/dave/202612.json", f(event(E2, 30)), f(event(E4, 31)))
+        lie = { "list new", "MinidoracatEconomy", n, 2 }
+        if boot() and differs(whole, result()) then wrong = wrong + 1 end
+    end
+    check(wrong == 0, "SM: nor is that event missed when the new folder cannot be listed for a moment")
+end
 joins("nor is one forgotten that only the old login journal names", function()
     old[R .. "identity/bindings.json"] = f(bind("only", E1 + 1)); new[R .. "identity/bindings.json"] = f(bind("carol", E3 + 1))
     whole[R .. "identity/bindings.json"] = old[R .. "identity/bindings.json"] .. new[R .. "identity/bindings.json"]
@@ -373,6 +393,10 @@ do      -- a full epochs.json: the first start on 42.23 kept its last 30 rows an
         old = was
         check(not wrong and again("42.22 again " .. i), "SM: 42.22 ran while the joining was half done: " .. i .. (trimmed and " trimmed" or "") .. (wrong and " [" .. wrong .. "]" or ""))
     end end
+    fresh(); long(); boot(); fresh(); long(); cut = carried - 40; g.pcall(boot); cut = nil; assert(new[JOIN] and not new[DONE]); world(E4)
+    old[R .. "epochs.json"] = string.gsub(old[R .. "epochs.json"], '"loadedSeq":1', '"loadedSeq":2', 1)
+    check(not boot() and heard("not as it was when the joining began"), "SM: nor does another epochs.json of as many rows, which is not joined itself")
+    fresh(); boot()
     check(not heard("WARNING"), "SM: and no record is called missing once the 42.22 folder has been taken over")
     refuses("a copy of the first rows is no trimmed file", "both", "repeats", function() long(function(t) table.remove(t, 1) end) end)
     refuses("nor is one whose rows differ from the old ones", "both", "does not start with the last rows", function() long(function(t) t[30] = row(E2, 60, { loadedSeq = 9 }) end) end)
@@ -381,6 +405,9 @@ do      -- a full epochs.json: the first start on 42.23 kept its last 30 rows an
     end)
 end
 joins("two names in one folder, where case is ignored, are not joined twice", function() folded = true; root.firstSeen.Bob = 1 end)
+refuses("one folder of old records that is overlooked once does not make the old folder an empty one", "both", "epochs.json is not in the old folder", function()
+    old = { [R .. "receipts/bob/202612.json"] = old[R .. "receipts/bob/202612.json"] }; lie = { "old", R .. "receipts", 1 }
+end)
 do      -- the old folder holds nothing of Economy's: there is nothing to join
     fresh(); old = { [R .. "cache/srv_coin_abc.png"] = "x" }; world(E4); new[R .. "epochs.json"] = whole[R .. "epochs.json"]
     local before = copyOf(new)
@@ -390,6 +417,10 @@ do      -- the old folder holds nothing of Economy's: there is nothing to join
     check(not EC.Storage.ready(), "SM: until records appear there")
     old[R .. "epochs.json"] = nil; assert(EC.Storage.ready()); old[R .. "durable.json"] = f("{}")
     check(EC.Storage.state() == "companion", "SM: or the deposit companion does")
+    old[R .. "durable.json"] = nil; assert(EC.Storage.ready()); old[R .. "inbox/dep-1.json"] = f("{}")
+    check(EC.Storage.state() == "companion", "SM: or an order arrives in that folder")
+    old[R .. "inbox/dep-1.json"] = nil; assert(EC.Storage.ready()); old[R .. "source-caps.json"] = f("{}")
+    check(#EC.Storage.read(R .. "source-caps.json", 9) == 0, "SM: a file that turns up there is not read as one of ours")
 end
 
 -- ===== the caps file alone =====
@@ -423,6 +454,10 @@ refuses("the first starts are missing from the old half", "both", "has number 2"
 end)
 refuses("the new epochs.json is an older copy of the old one", "both", "no start of its own", function() new[R .. "epochs.json"] = f(row(E1, 1)); world(E1) end)
 refuses("the new epochs.json has the old rows and its own", "both", "repeats 2 rows", function() new[R .. "epochs.json"] = whole[R .. "epochs.json"] end)
+refuses("a start of the new folder has no number", "both", "of the new folder has no number", function()
+    old[R .. "epochs.json"] = f(doc({ epoch = str(E1), loadedSeq = 1 }), doc({ epoch = str(E2), loadedSeq = 1 }))
+    new[R .. "epochs.json"] = f(doc({ epoch = str(E3), loadedSeq = 1 }), doc({ epoch = str(E4), loadedSeq = 1 }))
+end)
 refuses("a start is no number", "both", "no number", function() new[R .. "epochs.json"] = f(doc({ epoch = "x", loadedSeq = 1, n = 3 })) end)
 refuses("the old epochs.json is empty", "both", "epochs.json", function() old[R .. "epochs.json"] = "" end)
 refuses("the old epochs.json is gone but its records are not", "both", "epochs.json is not in the old folder", function() old[R .. "epochs.json"] = nil end)
@@ -457,8 +492,9 @@ end)
 joins("the server went down while it wrote the old heartbeat", function() old[R .. "heartbeat.json"] = '{"ts":1766059' end)
 joins("or just before it wrote it", function() old[R .. "heartbeat.json"] = "" end)
 refuses("then there has to be a new one", "both", "heartbeat.json of the old folder is damaged", function() old[R .. "heartbeat.json"], new[R .. "heartbeat.json"] = "", nil end)
-joins("a name the storage does not open stays behind", function() old[R .. "icons/cat..1.png"] = "png" end)
-check(heard("leaves MinidoracatEconomy/icons/cat..1.png"), "SM: and the log says so")
+joins("notes of an earlier move in the old folder mean nothing", function() old[R .. "migration-plan.json"], old[JOIN] = f("x", "end"), f("{}", "end") end)
+joins("a name the storage does not open stays behind", function() old[R .. "icons/cat..1.png"], old[R .. "icons/Aux.v2.png"], old[R .. "receipts/bob/com1.json"] = "png", "png", "{}" end)
+check(heard("leaves MinidoracatEconomy/icons/cat..1.png") and heard("leaves MinidoracatEconomy/icons/Aux.v2.png") and heard("leaves MinidoracatEconomy/receipts/bob/com1.json"), "SM: and the log says so")
 refuses("the last old event cannot be read, and there is no old heartbeat", "both", "cannot be read", function()
     old[R .. "heartbeat.json"], old[R .. "events-20261218.json"], old[R .. "events-20261219.json"] = nil, nil, nil
     old[R .. "events-20261217.json"] = f(event(E1, 21, { realmId = "realm-2" })); deny["older:" .. R .. "events-20261217.json"] = true
@@ -489,6 +525,11 @@ refuses("two events combine accounts in a circle", "both", "contradicts another"
         append("new", "events-20261219.json", event(E4, 42, { type = "identity.merged", alias = pair[1], into = pair[2], mergeId = "1:2" }))()
     end
 end)
+local function merged(into, id) return event(E4, 42 + id, { type = "identity.merged", alias = "a", into = into, mergeId = "1:" .. id }) end
+refuses("an account was combined twice, with two others", "both", "contradicts another", append("new", "events-20261219.json", merged("b", 1) .. "\n" .. merged("c", 2)))
+joins("an account combined once more after its world was rolled back is no contradiction", function()
+    append("new", "events-20261219.json", merged("b", 1) .. "\n" .. merged("b", 2))(); whole[R .. "events-20261219.json"] = new[R .. "events-20261219.json"]
+end)
 refuses("too many paid slot rows", "both", "too many rows", function()
     local p = R .. "entitlements-journal.json"
     new[p] = string.rep(new[p], 10000)
@@ -497,6 +538,15 @@ refuses("a memo row is not one", "both", "damaged", append("new", "wanted-memos.
 refuses("a file nobody knows differs", "both", "differs between the folders", function() old[R .. "notes.json"], new[R .. "notes.json"] = f("1"), f("2") end)
 refuses("an icon was put into the new folder", "both", "put it aside", function() new[R .. "icons/cat.png"] = "png2" end)
 refuses("a name 42.23 cannot open", "both", "cannot open", function() old[R .. "receipts/con/202612.json"] = f(event(E1, 1)); root.firstSeen.con = 1 end)
+do      -- also where the engine fails to see that folder once
+    local started, n = false, 0
+    repeat
+        n = n + 1; fresh(); old[R .. "receipts/con/202612.json"] = f(event(E1, 1)); root.firstSeen.con = 1; lie, told = { "old", R .. "receipts/con", n }, false
+        started = boot() or started
+    until not told
+    check(n > 2 and not started, "SM: nor does one wrong answer about that folder leave it behind")
+end
+joins("once its owner has put acct. in front of it there, it can", function() root.firstSeen.con = 1; halves("receipts/acct.con/202612.json", f(event(E1, 1)), f(event(E3, 2))) end)
 for _, tree in ipairs({ "old", "new" }) do
     refuses("an unfinished write in the " .. tree .. " folder", "both", "unfinished write", append(tree, "identity/bindings.json.pending.json", "previous-lines=1"))
     for _, trace in ipairs({ "durable.json", "identity/whitelist.json", "companion-state/orders.json", "inbox/dep-1.json" }) do
@@ -534,7 +584,7 @@ do
     fresh()
     local paths = {}
     for path in pairs(whole) do paths[#paths + 1] = path end
-    for i = 1, 40 do paths[#paths + 1] = HALVES .. i .. ".json" end
+    for i = 1, 40 do paths[#paths + 1] = HALVES .. "half-" .. i .. ".json" end
     paths[#paths + 1], paths[#paths + 2] = JOIN, DONE
     for _, kind in ipairs({ "input:", "output:", "write:", "full:", "delete:", "read:" }) do
         for _, path in ipairs(paths) do
@@ -562,18 +612,44 @@ do      -- once, the engine says that something is not there although it is
     fresh()
     local paths = {}
     for path in pairs(whole) do paths[#paths + 1] = path end
-    for _, path in ipairs({ JOIN, DONE, HALVES .. "20.json", "MinidoracatEconomy/merge", "MinidoracatEconomy" }) do paths[#paths + 1] = path end
+    for _, path in ipairs({ JOIN, DONE, HALVES .. "half-20.json", "MinidoracatEconomy/migration-merge", "MinidoracatEconomy" }) do paths[#paths + 1] = path end
     for _, kind in ipairs({ "new", "old" }) do for _, path in ipairs(paths) do
         for n = 1, 40 do if not one(kind, path, n) then break end end
         for n = 1, 40 do if not one(kind, path, n, 100) then break end end
         for n = 1, kind == "new" and 40 or 0 do if not one(kind, path, n, nil, 2) then break end end
         for n = 1, kind == "new" and 40 or 0 do if not one(kind, path, n, 100, 2) then break end end
     end end
-    for _, dir in ipairs({ "", "/audit", "/identity", "/icons", "/recovery/ledger", "/recovery/parts", "/receipts/bob", "/receipts/alice", "/market/bob", "/recovery/bob", "/merge" }) do
+    for _, dir in ipairs({ "", "/audit", "/identity", "/icons", "/recovery/ledger", "/recovery/parts", "/receipts/bob", "/receipts/alice", "/market/bob", "/recovery/bob", "/migration-merge" }) do
         for n = 1, 9 do if not one("list", "MinidoracatEconomy" .. dir, n) then break end end
         for n = 1, 9 do if not one("list", "MinidoracatEconomy" .. dir, n, 100) then break end end
     end
     check(tried > 300 and bad == 0, "SM: one wrong answer about what is there loses nothing: " .. tried .. " tried, " .. bad .. " bad")
+end
+do      -- every single answer the engine gives, wrong once: on the way, after a power cut, and when only the clearing up is left
+    local step, tried, bad = os.getenv("SM_ALL") and 1 or 13, 0, 0
+    local places = { function() end }
+    for _, i in ipairs(os.getenv("SM_ALL") and { 20, 45, 60, 75, 90, 105, 120, 135, 150 } or { 60, 120 }) do
+        places[#places + 1] = function() cut = i; g.pcall(boot); cut = nil; world(E4) end
+    end
+    places[#places + 1] = function() deny["delete:" .. JOIN] = true; assert(not boot() and new[DONE]); deny = {}; world(E4) end
+    for at, place in ipairs(places) do
+        for _, kind in ipairs({ "exists new", "exists old", "read", "read old", "read short", "older", "list old", "list new",
+            "input", "input old", "skip", "last byte", "write", "output", "delete" }) do
+            for n = 1 + at % step, 99999, step do
+                fresh(); place()
+                fault, hit = { kind, n }, false
+                local kept, up = copyOf(old), boot()
+                fault = nil
+                if not hit then break end
+                tried = tried + 1
+                local now = tidy(); now[JOIN] = nil
+                if up and differs(whole, now) or differs(kept, old) or not again(kind .. " " .. n .. " at " .. at) then
+                    bad = bad + 1; io.write("  ", kind, " ", n, " at ", at, ": ", tostring(up), " ", tostring((differs(whole, now))), "\n")
+                end
+            end
+        end
+    end
+    check(tried > 150 and bad == 0, "SM: any one wrong answer of the engine, wherever it comes, loses nothing: " .. tried .. " tried, " .. bad .. " bad")
 end
 do      -- a joined file that did not arrive as it was written
     local bad = 0
@@ -584,14 +660,14 @@ do      -- a joined file that did not arrive as it was written
     check(bad == 0, "SM: a joined file is compared with both halves before they go")
 end
 do      -- the owner's own files in a folder of that name
-    fresh(); new[HALVES .. "backup.json"] = f("mine")
-    check(boot() and new[HALVES .. "backup.json"] == f("mine") and new[DONE], "SM: a file of the owner's beside the halves is left alone")
+    fresh(); new[HALVES .. "5.json"], new["MinidoracatEconomy/merge/1.json"] = f("mine"), f("too")
+    check(boot() and new[HALVES .. "5.json"] == f("mine") and new["MinidoracatEconomy/merge/1.json"] == f("too") and new[DONE], "SM: a file of the owner's beside the halves is left alone")
 end
 do      -- the halves are set aside and looked at again before anything else changes
     for _, kind in ipairs({ "garble:", "full:", "input:" }) do
         fresh()
         local before, path = copyOf(new), kind == "input:" and R .. "receipts/bob/202612.json"
-        for i = 1, 40 do deny[kind .. (path or HALVES .. i .. ".json")] = true end
+        for i = 1, 40 do deny[kind .. (path or HALVES .. "half-" .. i .. ".json")] = true end
         check(not boot() and S.off == "both" and heard("cannot be set aside") and not differs(before, new) and again(kind),
             "SM: a half that cannot be set aside whole leaves the new folder as it was: " .. kind)
     end
@@ -604,8 +680,8 @@ do      -- the halves are set aside and looked at again before anything else cha
         if not again("leftovers " .. i) then bad = bad + 1 end
     end
     check(bad == 0, "SM: a finished join whose list could not be deleted is made again, never trusted half made")
-    fresh(); for n = 1, 40 do deny["delete:" .. HALVES .. n .. ".json"] = true end
-    check(boot() and new[DONE] and not new[JOIN] and not differs(whole, tidy()) and has(new, "MinidoracatEconomy/merge"), "SM: halves that cannot be deleted are in nobody's way")
+    fresh(); for n = 1, 40 do deny["delete:" .. HALVES .. "half-" .. n .. ".json"] = true end
+    check(boot() and new[DONE] and not new[JOIN] and not differs(whole, tidy()) and has(new, "MinidoracatEconomy/migration-merge"), "SM: halves that cannot be deleted are in nobody's way")
     check(again("leftover halves"), "SM: and go at the next start")
 end
 do      -- the owner sets the pause marker while files are being joined
@@ -632,14 +708,39 @@ do      -- the old folder changes or goes away between two starts
     check(not boot() and S.off == "files" and not differs(frozen, new), "SM: nor does another world's save finish the joining")
     root.meta.realmId, root.meta.epoch = "realm-2", str(E4)
     check(not boot() and S.off == "migration" and heard("another world") and not differs(frozen, new) and again("world back"), "SM: not even one with the same starts; this world's own does")
+    -- as long as it was, but not the same
+    local function other(tree, path) tree[path] = string.gsub(tree[path], "%d", function(d) return d == "9" and "8" or "9" end, 1) end
+    for name, edit in pairs({
+        ["an old file joined with a new one"] = function() other(old, R .. "receipts/bob/202612.json") end,
+        ["the old starts"] = function() other(old, R .. "epochs.json") end,
+        ["a new half"] = function() for i = 1, 40 do if new[HALVES .. "half-" .. i .. ".json"] then return other(new, HALVES .. "half-" .. i .. ".json") end end end,
+        ["the new heartbeat"] = function() other(new, R .. "heartbeat.json") end,
+    }) do
+        assert(half()); edit(); frozen = copyOf(new)
+        check(not boot() and S.off == "migration" and (heard("not the file the joining began with") or heard("not as it was when the joining began") or heard("is not whole"))
+            and not differs(frozen, new), "SM: " .. name .. " of the same length, with another content, does not stand in for it")
+    end
+    assert(half()); root.meta.history = { { epoch = str(E2), loadedSeq = 1 }, { epoch = str(E3 + 7), loadedSeq = 1 } }; frozen = copyOf(new)
+    check(not boot() and S.off == "migration" and heard("remembers a start") and not differs(frozen, new), "SM: nor does a save of another copy of this server finish the joining")
+    root.meta.history = nil
+    check(again("own save back"), "SM: its own save does")
+    assert(half()); local alice = old[R .. "receipts/alice/202612.json"]; old[R .. "receipts/alice/202612.json"] = alice .. alice
+    check(not boot() and S.off == "migration" and heard("not the one the joining began with"), "SM: a file only the old folder has stops it when it has grown")
+    old[R .. "receipts/alice/202612.json"] = alice
+    check(again("alice back"), "SM: and once that is back as it was, everything is whole")
+    -- the list is there and complete, but the engine never says so
+    assert(half()); frozen = copyOf(new); lie = { "new", JOIN, 1, 999 }
+    check(not boot() and S.off == "unknown" and not differs(frozen, new) and again("hidden list"), "SM: a list that cannot be found but can be opened keeps its halves")
+    assert(half()); frozen = copyOf(new); lie = { "new", JOIN, 1, 2 }; deny["read:" .. JOIN] = true
+    check(not boot() and not differs(frozen, new) and again("found again"), "SM: so does one that is found only when it is about to be cleared away")
     assert(half()); new[R .. "inbox/dep-1.json"] = f("{}"); frozen = copyOf(new)
     check(not boot() and S.off == "companion" and not differs(frozen, new), "SM: an order that came in meanwhile stops it")
     assert(half())
-    for i = 1, 40 do if new[HALVES .. i .. ".json"] then new[HALVES .. i .. ".json"] = nil; break end end
+    for i = 1, 40 do if new[HALVES .. "half-" .. i .. ".json"] then new[HALVES .. "half-" .. i .. ".json"] = nil; break end end
     frozen = copyOf(new)
     check(not boot() and S.off == "migration" and heard("is not whole") and not differs(frozen, new), "SM: a half that is gone stops before anything is deleted")
     assert(half())
-    for i = 1, 40 do if new[HALVES .. i .. ".json"] then new[HALVES .. i .. ".json"] = string.sub(new[HALVES .. i .. ".json"], 1, -3); break end end
+    for i = 1, 40 do if new[HALVES .. "half-" .. i .. ".json"] then new[HALVES .. "half-" .. i .. ".json"] = string.sub(new[HALVES .. "half-" .. i .. ".json"], 1, -3); break end end
     frozen = copyOf(new)
     check(not boot() and S.off == "migration" and heard("is not whole") and not differs(frozen, new), "SM: a half that is not what was set aside stops before anything is deleted")
 end
@@ -657,6 +758,50 @@ do
     end
     io.write("  crash points tried: ", total, ", of them cut twice: ", twice, "\n")
     check(total > 140 and twice > 80 and bad == 0, "SM: a power cut at any change of the disk, or at two, ends in the same tree at the next start")
+end
+
+-- ===== the joined records are in use =====
+do
+    fresh(); assert(boot())
+    local names, bad, tried = EC.Identity, 0, 0
+    for _, kind in ipairs({ "read old", "exists new", "exists old", "read", "read short" }) do for n = 1, 99 do
+        root.identity = nil; fault, hit = { kind, n }, false
+        names.init(root)
+        fault = nil
+        if not hit then break end
+        tried = tried + 1
+        -- all of it was read, or nobody is let in
+        if names.settlementReady("bob") and names.account("ghost") ~= nil or names.account("bob") == "bob" and names.account("carol") ~= "carol" then bad = bad + 1 end
+    end end
+    -- no more does a file that is there read as an empty one, or Economy stop for good over one wrong answer
+    for _, name in ipairs({ "epochs.json", "entitlements-journal.json", "identity/bindings.json" }) do for _, kind in ipairs({ "read old", "exists new", "read", "read short" }) do for n = 1, 99 do
+        fault, hit = { kind, n }, false
+        local got = EC.Storage.read(R .. name, 100000)
+        fault = nil
+        if not hit then break end
+        tried = tried + 1
+        if got and differs({ table.concat(got, "\n") .. "\n" }, { new[R .. name] }) then bad = bad + 1 end
+    end end end
+    fault = { "exists new", 1 }; if not EC.Storage.ready() then bad = bad + 1 end
+    fault = nil
+    check(tried > 20 and bad == 0, "SM: an engine that opens the 42.22 file instead of the joined one frees no reserved name: " .. tried .. " tried, " .. bad .. " bad")
+    -- a file no list knew, brought over before its first append
+    local ghost, NOTE = R .. "receipts/ghost/202612.json", R .. "migration-late.json"
+    old[ghost] = f("o1", "o2"); new[ghost] = f("o1", "o2", "n1"); lie = { "new", ghost, 1, 2 }; deny["input:" .. ghost] = true
+    check(not EC.Storage.adopt(ghost) and new[ghost] == f("o1", "o2", "n1"), "SM: a file that only looks missing is not taken for a stump")
+    check(EC.Storage.ready() and not new[NOTE], "SM: and Economy goes on")
+    lie, deny = {}, {}; world(E4); boot()
+    check(new[ghost] == f("o1", "o2", "n1") and not new[NOTE], "SM: nor at the next start")
+    for name, case in pairs({
+        ["a stump goes"] = { "o1\no", nil, true }, ["one cut at a row's end goes"] = { "o1\n", nil, true }, ["a whole copy may go"] = { "o1\no2\n", nil, true },
+        ["one with rows added since stays"] = { "o1\no2\nn1\n", "o1\no2\nn1\n", true }, ["one that is no copy stops the start"] = { "x1\n", "x1\n", false },
+    }) do
+        new[ghost], new[NOTE] = case[1], f(ghost, "end"); world(E4)
+        check((boot() ~= nil) == case[3] and new[ghost] == case[2] and (new[NOTE] == nil) == case[3], "SM: a late copy with its note still there: " .. name)
+        new[NOTE] = nil
+    end
+    new[ghost], new[NOTE], lie = "o1\no", f(ghost, "end"), { "new", NOTE, 1 }; world(E4)
+    check(not boot() or not new[ghost], "SM: a note that is overlooked once does not leave its stump behind")
 end
 
 -- ===== the old folder was taken away before it could be joined =====

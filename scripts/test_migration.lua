@@ -11,7 +11,7 @@ local R = "MinidoracatEconomy/"
 local old, broken, deny, switched = {}, nil, {}, false
 local g = {}
 local REPLACED = { "fileExists", "getFileReader", "getFileInput", "cacheFileExists", "listFilesInZomboidLuaDirectory",
-    "getModStorage", "getFileOutput" }
+    "getModStorage", "getFileOutput", "require" }
 for _, name in ipairs(REPLACED) do g[name] = _G[name] end
 local function has(tree, p)
     if tree[p] then return true end
@@ -56,6 +56,10 @@ end
 listFilesInZomboidLuaDirectory = names
 function getModStorage()
     return { list = function(_, d) return names(d) end, delete = function(_, p) local was = files[p] ~= nil; files[p] = nil; return was end }
+end
+function require(name)          -- the UI framework's reader answers with the 42.22 file
+    if name ~= "MinidoracatUI/IniFiles" then return g.require(name) end
+    return { MISSING = {}, read = function(p) return old[p] and { (table.unpack or unpack)(old[p].lines) } end }
 end
 local said = {}
 local log = EC.log
@@ -217,7 +221,7 @@ do
     fileExists = function(p) if p ~= NEWP .. PLAN or not files[MARK] then return there(p) end end
     local up = boot()
     getModStorage, fileExists = delete, there
-    check(not up and S.off == "files" and not heard("migration done"), "M: a copy whose end cannot be confirmed is not announced as done")
+    check(not up and S.off == "unknown" and not heard("migration done"), "M: a copy whose end cannot be confirmed is not announced as done")
 end
 -- one look at the disk that fails between the check and the copy
 do
