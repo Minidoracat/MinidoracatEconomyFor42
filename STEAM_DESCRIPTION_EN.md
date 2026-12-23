@@ -32,7 +32,7 @@ Change products, prices, rewards and taxes in Economy Administration, and read t
 [b]Why can I look but not buy?[/b] Stand within two tiles of a terminal, on the same floor. ATMs on the map count too by default. Can't find one? Ask an admin.
 [b]Where did my purchase go?[/b] Shop and market purchases are handed to you directly. If they don't fit, confirm once more and the whole order goes to your "Mailbox". Win an auction while at a terminal and you get the item right away; otherwise it's in your Mailbox too.
 [b]Why can't I list this item?[/b] The item picker tells you why. If only the category is closed and the server accepts requests, ask for it at a terminal under "Market" > "Listing requests".
-[b]Server owners: every page times out after updating to 42.23?[/b] Stop the server and make a backup, then follow the 42.23 steps in the full guide to deal with the economy data folder.
+[b]Server owners: do I have to move the economy data myself after updating to 42.23?[/b] Usually not. Update the mod and restart the server; the old data is copied over automatically. If the panel says "Economy is off", follow the reason shown there and the full guide.
 
 [h2]➕ Also included[/h2]
 Drag an item into the window to list it, and see what it sold for over the last 30 days; leaderboards for spending, holdings and survival; if the server allows it, send money to other players and sell items to the shop.
