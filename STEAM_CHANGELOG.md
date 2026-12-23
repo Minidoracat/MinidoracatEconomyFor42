@@ -1,19 +1,33 @@
-[h1]Minidoracat Economy for B42 42.23.0-0.39.0[/h1]
+[h1]Minidoracat Economy for B42 42.23.0-0.40.0[/h1]
 [i]2026-12-23[/i]
 
 [b]English summary[/b]
 [list]
-[*] Server owners can now set how much other mods may pay out each day by editing a file on the server. It takes effect in about half a minute, without a restart.
-[*] The admin panel still works as before and stays in step with that file. Caps you already set are kept.
-[*] The caps window no longer overwrites a number someone else has just changed: it shows the current one and asks you to confirm again.
+[*] Servers whose economy records were split between two folders after the 42.23 update now have them joined on the next start. The economy turns back on without extra tools.
+[*] The old folder is never changed. If the two parts cannot be joined safely, the economy stays off and the server console says why.
+[*] After more than 24 hours of downtime, auctions with bids are now cancelled too: items go back to the seller and bids are refunded.
+[*] The server console now warns owners when the old economy folder was removed before its records were joined.
+[*] Listings voided by an admin no longer return to the market when the world goes back to an earlier save.
 [/list]
 
 [h3]✨ 新增[/h3]
 [list]
-[*] [b]服主不登入遊戲也能調整其他 MOD 每天能發多少錢[/b]：以前要給任務、清理獎勵這類 MOD 發放額度，一定要進遊戲開管理台。現在也可以直接改伺服器上的設定檔，約半分鐘後生效，不用重啟。管理台照樣能改，兩邊會保持一致；現有的額度會原樣保留。
+[*] [b]升級後經濟紀錄分成兩段的伺服器，開服就會自動接好[/b]：遊戲先升到 42.23、MOD 還沒更新就開過服的伺服器，新舊資料夾會各有一段紀錄。先前經濟系統會停用，服主要另外裝工具合併。現在更新後的同一次開服就會自動接成一份並啟用，服主不用動手。
+[list]
+[*] 玩家餘額、上架物品和信箱不受影響，舊資料夾也不會被改動。
+[*] 無法確定接起來是對的時候仍會停用，面板和伺服器紀錄檔會說明原因。
+[/list]
+[*] [b]舊的經濟資料夾太早被移走時會提醒服主[/b]：紀錄還沒接起來、舊資料夾就不見了，伺服器紀錄檔會印出警告，說明商店價格和保留的帳號名稱可能受影響，以及怎麼救回來。
 [/list]
 
 [h3]🔧 修正[/h3]
 [list]
-[*] [b]管理台改額度時，不再蓋掉別人剛改的數字[/b]：先打開「整合來源」的額度視窗、之後才有人改了那個 MOD 的額度，按下確認會把別人剛改的數字蓋回去。現在不會儲存，視窗會換成目前的數字並請你再確認一次。
+[*] [b]伺服器停機超過一天後，有人出價的拍賣沒有取消[/b]：從 42.23.0-0.35.0 起，停機超過 24 小時再開服，有人出價的拍賣還是繼續進行，時間到照原價成交。現在會照規則取消：物品退回、出價的錢退還。
+[list]
+[*] 出價的貨幣和拍賣對不起來、無法確認該退哪一種錢時，那場拍賣會保持原狀，等管理員處理。
+[*] 退款當下失敗的拍賣不再接受出價、也不會成交，伺服器每分鐘重試，退成功才結束。
+[*] 開服後還沒存檔就又當機，下一次開服會把前一次的停機時間一起算進去。
+[*] 開服時看不出停機多久的話，進行中的拍賣也會全部取消，物品和出價的錢都退還。
+[/list]
+[*] [b]管理員作廢的刊登，可能在世界回到較早的存檔後又回到市場[/b]：從 42.23.0-0.38.1 起，搬過舊資料夾、而且舊資料夾還留著的伺服器有機會遇到，機率很低。現在讀到的紀錄前後不一致時會先保留、稍後重讀，不會直接把刊登放回去。
 [/list]
