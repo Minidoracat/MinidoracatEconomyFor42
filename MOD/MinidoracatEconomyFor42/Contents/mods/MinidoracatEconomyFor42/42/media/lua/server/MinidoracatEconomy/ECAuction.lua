@@ -65,7 +65,6 @@ Au.MINUTES_CEILING = 60 * 24 * 365
 
 local md = nil
 local lastSweep = 0
-local outage                            -- { beat = the previous run's last heartbeat } until its downtime was judged
 
 -- ---------- options ----------
 
@@ -493,7 +492,7 @@ function Au.bid(player, args)
     if not a then return { ok = false, error = "unknown_auction" } end
     if a.seller == username then return { ok = false, error = "own_auction" } end
     if currencyHeld(a) then return { ok = false, error = a.blocked, auctionId = a.id, currency = a.currency } end
-    if (a.expiresAt or 0) <= EC.now() then return { ok = false, error = "auction_ended" } end
+    if a.closing or (a.expiresAt or 0) <= EC.now() then return { ok = false, error = "auction_ended" } end
     local cur = a.currency
     if args.currency ~= cur then return { ok = false, error = "currency_mismatch", auctionId = a.id, currency = cur } end
     local def, cerr = currencyState(cur)
@@ -627,10 +626,20 @@ local function settle(a)
     end)
 end
 
+-- An auction called off for the downtime gives its bid back first. Until the ledger takes that refund it
+-- stays called off: `closing` is saved with it, nobody can bid on it, and the sweep only tries again.
+local function callOff(a, downtime)
+    a.closing = downtime
+    if not release(a, "auction_downtime") then return false end
+    a.highest = nil
+    returnToSeller(a, "cancelled", { reason = "downtime", downtime = downtime })
+    return true
+end
+
 local function endAuction(a)
     if a.highest then
         if currencyHeld(a) then return end   -- nothing is ever settled in a guessed currency
-        settle(a)
+        if a.closing then callOff(a, a.closing) else settle(a) end
     else
         returnToSeller(a, "unsold")
         Mk.notify(a.seller, { kind = "auction_unsold", auctionId = a.id, item = a.item, qty = a.qty,
@@ -642,19 +651,11 @@ end
 function Au.onTick()
     if not md then return end
     local ms = EC.now()
-    if outage then
-        -- Not in init: a refund moves an account's money, and the ledger refuses that until
-        -- ECIdentity, which may start after this module, has read the login records.
-        local beat = outage.beat
-        outage = nil
-        local action, downtime = Au.applyDowntime(ms, beat)
-        EC.log("auctions: " .. tostring(md.auctions.count) .. " active, downtime " .. tostring(math.floor((downtime or 0) / 60000)) .. " min -> " .. action)
-    end
     if ms - lastSweep < Au.SWEEP_EVERY_MS then return end
-    lastSweep = ms
+    lastSweep, md.auctions.seen = ms, ms
     local due = {}
     for _, a in pairs(md.auctions.items) do
-        if (a.expiresAt or 0) <= ms then due[#due + 1] = a end
+        if a.closing or (a.expiresAt or 0) <= ms then due[#due + 1] = a end
     end
     for _, a in ipairs(due) do endAuction(a) end
 end
@@ -756,18 +757,27 @@ end
 
 -- ---------- downtime policy (spec 12 stage F) ----------
 
-local function readHeartbeat()
-    local lines = EC.Storage.read(X.ROOT .. "/heartbeat.json", 1)
-    local doc = lines and lines[1] and EC.jsonDecode(lines[1])
-    return type(doc) == "table" and doc.realmId == md.meta.realmId and tonumber(doc.ts) or nil
+-- How long the auctions of the loaded save went without a server, or nil. A run that dies before its
+-- world is saved takes along what it did about the downtime it found, so its heartbeat still names that
+-- downtime; md.auctions.epoch is the last run whose doing is in the save.
+local function downtimeSince(now)
+    local saved, doc = md.auctions, nil
+    for _ = 1, 3 do                         -- one failed open must not pass for "never ran"
+        local lines = EC.Storage.read(X.ROOT .. "/heartbeat.json", 1)
+        doc = lines and lines[1] and EC.jsonDecode(lines[1])
+        if lines then break end
+    end
+    if type(doc) == "table" and doc.realmId == md.meta.realmId and tonumber(doc.ts) then
+        local beat, run = tonumber(doc.epoch) or 0, tonumber(saved.epoch) or 0
+        if beat == run or beat > run then return now - doc.ts + (beat > run and tonumber(doc.down) or 0) end
+    end
+    return saved.seen and now - saved.seen      -- no such beat: the last minute this save knows of
 end
 
--- Applied once per start, before the first sweep. Returns what it did (for the log and tests).
--- A cancellation whose refund the ledger refuses, or whose bid is held in a currency nobody can
--- prove, leaves that auction exactly as it is (held and reported); the rest are cancelled.
-function Au.applyDowntime(now, lastBeat)
-    if not lastBeat or md.auctions.count == 0 then return "none", 0 end
-    local downtime = now - lastBeat
+-- Applied once per start, before the first command and the first sweep. Returns what it did (for the
+-- log and tests). An auction whose bid is held in a currency nobody can prove stays exactly as it is.
+function Au.applyDowntime(downtime)
+    if not downtime or md.auctions.count == 0 then return "none", downtime or 0 end
     if downtime <= Au.DOWNTIME_IGNORE_MS then return "ignored", downtime end
     if downtime > Au.DOWNTIME_CANCEL_MS then
         local ids = {}
@@ -775,9 +785,7 @@ function Au.applyDowntime(now, lastBeat)
         local cancelled, held = 0, 0
         for _, id in ipairs(ids) do
             local a = md.auctions.items[id]
-            if not (a.highest and currencyHeld(a)) and release(a, "auction_downtime") then
-                a.highest = nil
-                returnToSeller(a, "cancelled", { reason = "downtime", downtime = downtime })
+            if not (a.highest and currencyHeld(a)) and callOff(a, downtime) then
                 cancelled = cancelled + 1
             else
                 held = held + 1
@@ -995,10 +1003,19 @@ function Au.init(root)
     md.auctions = md.auctions or { items = {}, byOwner = {}, count = 0 }
     lastSweep = 0
     adoptCurrencies()
-    outage = { beat = readHeartbeat() }     -- read before this run writes its own
+end
+
+-- After every module's init, not in Au.init: a refund moves an account's money, and the ledger refuses
+-- that until ECIdentity, which may start after this module, has read the login records.
+function Au.start()
+    local now, run = EC.now(), md.auctions
+    local action, downtime = Au.applyDowntime(downtimeSince(now))
+    run.epoch, run.down, run.seen = md.meta.epoch, math.max(0, downtime), now
+    EC.log("auctions: " .. tostring(run.count) .. " active, downtime " .. tostring(math.floor(downtime / 60000)) .. " min -> " .. action)
 end
 
 S.Auction = Au
 S.onInit(Au.init)
+S.onStarted(Au.start)
 S.addTick(Au.onTick)
 return Au

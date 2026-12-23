@@ -1288,6 +1288,12 @@ function S.onInit(fn)
     initializers[#initializers + 1] = fn
 end
 
+-- What needs every module initialised, still before the first command, tick or heartbeat of this run.
+local starters = {}
+function S.onStarted(fn)
+    starters[#starters + 1] = fn
+end
+
 function S.onServerStarted()
     if not S.initModData() then return end
     lastCommandAt = {}
@@ -1296,6 +1302,10 @@ function S.onServerStarted()
         if not ok then
             EC.log("module init failed: " .. tostring(err))
         end
+    end
+    for _, fn in ipairs(starters) do
+        local ok, err = pcall(fn)
+        if not ok then EC.log("module start failed: " .. tostring(err)) end
     end
     S.pollDurable(true)
     EC.log("server ready version=" .. EC.VERSION .. " schema=" .. tostring(md.schemaVersion)

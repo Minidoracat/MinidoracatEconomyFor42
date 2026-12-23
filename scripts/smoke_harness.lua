@@ -1318,6 +1318,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a deposit order sent aga
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: a paid id noticed at the tombstone cap, one under another source, held past the ledger's memory and a restart; the first answer kept after one (scenario 34)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 32   -- +32: the integration sources' daily mint caps in source-caps.json (SC, SCC): first file, hand edits, refusals, panel writes, waiting rows, restarts (scripts/test_source_caps.lua) and the admin panel's side
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: standing bids after more than a day of downtime (scenario DT: refunded in the same start, by a process that has read nothing yet; a bid in another currency than its auction stays held)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 10   -- +10: that downtime with no heartbeat to read, a heartbeat older than the save, a run whose world was never saved, and a refund the ledger refuses (scenario DT)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 164  -- +164: two folders of one server joined at the start, everything that keeps them apart, and every interruption, refused file call and wrong answer on the way (scenario SM, scripts/test_split_merge.lua)
 local function check(ok, label)
     assertions = assertions + 1
@@ -4811,10 +4812,10 @@ check(modDataStore[EC.MODDATA_KEY].auctions.items[c5.auctionId].expiresAt == c5.
     "the rebuilt auction ends when the original would have: its minutes travel with the recovery record")
 -- downtime policy: 6 h of downtime extends every active auction; 25 h cancels them
 local before = modDataStore[EC.MODDATA_KEY].auctions.items[c5.auctionId].expiresAt
-local action, downtime = S.Auction.applyDowntime(nowMs + 6 * 3600000, nowMs)
+local action, downtime = S.Auction.applyDowntime(6 * 3600000)
 check(action == "extended" and modDataStore[EC.MODDATA_KEY].auctions.items[c5.auctionId].expiresAt == before + 6 * 3600000, "a 6 h downtime extends the auction by 6 h")
-check(S.Auction.applyDowntime(nowMs + 3 * 60000, nowMs) == "ignored", "a 3 min downtime changes nothing")
-local action2 = S.Auction.applyDowntime(nowMs + 25 * 3600000, nowMs)
+check(S.Auction.applyDowntime(3 * 60000) == "ignored", "a 3 min downtime changes nothing")
+local action2 = S.Auction.applyDowntime(25 * 3600000)
 check(action2 == "cancelled" and not S.Auction.hasAuction(c5.auctionId) and M.unclaimed("ann") >= 1, "a 25 h downtime cancels every auction and returns the items")
 -- 封包上限（每連線 1,000,000 bytes 緩衝，UdpConnection.java:40）：S.wireBytes 是序列化大小上界；
 -- 超過的回覆不送出（請求回 reply_too_large、推播丟棄）；auction.mine 的出價清單有上限
@@ -19504,14 +19505,15 @@ local function deepCopyTable(t)
     for k, v in pairs(t) do out[k] = deepCopyTable(v) end
     return out
 end
-local function restart(ms)
-    fire("OnTickEvenPaused")
+local BEAT, LOGINS = S.Export.ROOT .. "/heartbeat.json", S.Identity.FILE
+-- `world`: the save it starts from (nil: this run's own); no tick of the new run has come yet
+local function start(ms, world)
     nowMs = nowMs + ms
-    modDataStore[EC.MODDATA_KEY] = deepCopyTable(modDataStore[EC.MODDATA_KEY])
+    modDataStore[EC.MODDATA_KEY] = deepCopyTable(world or modDataStore[EC.MODDATA_KEY])
     fire("OnServerStarted")
-    fire("OnTickEvenPaused")
     return S.modData()
 end
+local function restart(ms) fire("OnTickEvenPaused"); return start(ms) end
 md = restart(2 * 3600000)                      -- down for two hours
 local a = md.auctions.items["dt-1"]
 check(a ~= nil and a.expiresAt == ends + (nowMs - lastBeat), "two hours of downtime push a running auction's end back by the downtime")
@@ -19543,6 +19545,47 @@ check(md.auctions.items["dt-1"] == nil and md.auctions.items["dt-2"] == nil and 
     "a day and more of downtime calls every auction off in the same start: the items go home and the bids are refunded")
 check(kept ~= nil and kept.blocked == "currency_conflict" and kept.highest.amount == 150 and sur.reserved == 150 and md.auctions.count == 1,
     "an auction whose bid names another currency than its own is not refunded out of either: it stays held as it is")
+
+-- The next start has to come to the same answer whatever became of the heartbeat and of that run's world.
+local n, realReader = 4, getFileReader
+local function broken(path, times)      -- the next `times` attempts to open that file fail
+    getFileReader = function(p, create)
+        if p == path and times > 0 then times = times - 1; return nil end
+        return realReader(p, create)
+    end
+end
+local function stand(currency, amount) n = n + 1; bidOn("dt-" .. n, currency, amount); return "dt-" .. n end
+local function gone(id, free) local w = L.getBalance("dt-bob", "cat"); return md.auctions.items[id] == nil and w.reserved == 0 and w.available == free end
+local id = stand("cat", 200); fire("OnTickEvenPaused"); broken(BEAT, 1); md.auctions.seen = nil; md = start(25 * 3600000); getFileReader = realReader
+check(gone(id, 500), "one failed attempt to open the heartbeat does not hide the downtime, even from a save of an older version")
+id = stand("cat", 200); nowMs = nowMs + S.Auction.SWEEP_EVERY_MS; fire("OnTickEvenPaused"); broken(BEAT, 99); md = start(25 * 3600000); getFileReader = realReader
+check(gone(id, 500), "nor does a heartbeat nobody can read: the save knows its own last minute")
+id = stand("cat", 200); nowMs = nowMs + S.Auction.SWEEP_EVERY_MS; fire("OnTickEvenPaused"); files[BEAT] = nil; md = start(25 * 3600000)
+check(gone(id, 500), "nor one that is gone")
+id = stand("cat", 200); fire("OnTickEvenPaused")
+local world = deepCopyTable(modDataStore[EC.MODDATA_KEY])
+md = start(25 * 3600000, world); local first = gone(id, 500); fire("OnTickEvenPaused")
+md = start(20000, world); local second = gone(id, 500); fire("OnTickEvenPaused")
+md = start(20000, world)
+check(first and second and gone(id, 500), "a run that dies before its world is saved leaves its downtime to the next one, and that one to the next")
+id = stand("cat", 200); local later = md.auctions.items[id].expiresAt; fire("OnTickEvenPaused"); md = start(20000)
+check(md.auctions.items[id] ~= nil and md.auctions.items[id].expiresAt == later and not gone(id, 500), "once the world was saved that downtime is done with")
+fire("OnTickEvenPaused"); local old = files[BEAT]; md = start(6 * 3600000); local pushed = md.auctions.items[id].expiresAt
+files[BEAT] = old; md = start(20000)
+check(pushed > later and md.auctions.items[id].expiresAt == pushed, "and a heartbeat older than the save does not count it again")
+fire("OnTickEvenPaused"); local logins = files[LOGINS]; files[LOGINS] = { lines = {}, opens = 0 }; md = start(25 * 3600000)
+local w = L.getBalance("dt-bob", "cat")
+check(md.auctions.items[id] ~= nil and md.auctions.items[id].closing ~= nil and w.reserved == 200, "a refund the ledger refuses leaves the auction called off, with its bid")
+md.auctions.items[id].expiresAt = nowMs - 1; nowMs = nowMs + S.Auction.SWEEP_EVERY_MS; fire("OnTickEvenPaused")
+local sold = L.getBalance("ann", "cat").available
+check(md.auctions.items[id] ~= nil and w.reserved == 200, "it is not sold when its time is up")
+md.auctions.items[id].expiresAt = nowMs + 9 * 3600000
+local principal, near = S.principal, S.Terminal.near
+S.principal, S.Terminal.near = function() return "dt-eve" end, function() return true end
+check(S.Auction.bid({}, { auctionId = id, amount = 300, currency = "cat", requestId = "dt-late" }).error == "auction_ended", "nor does it take another bid")
+S.principal, S.Terminal.near = principal, near
+fire("OnTickEvenPaused"); files[LOGINS] = logins; md = start(20000); nowMs = nowMs + S.Auction.SWEEP_EVERY_MS; fire("OnTickEvenPaused")
+check(gone(id, 500) and L.getBalance("ann", "cat").available == sold, "and the bid goes home as soon as the ledger takes the refund, although that start had no downtime of its own")
 end)()
 
 ;(function()
