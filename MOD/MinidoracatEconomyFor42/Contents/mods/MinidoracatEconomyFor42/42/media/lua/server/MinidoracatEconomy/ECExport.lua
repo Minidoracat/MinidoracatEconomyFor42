@@ -6,7 +6,6 @@
 --   receipts/<safeName>/YYYYMM.json  one line per posting of that account (balance chain)
 --   audit/YYYYMM.json             admin operations (written by the admin module)
 --   heartbeat.json                single line, rewritten every 60 s (auction downtime policy)
---   heartbeat-copy.json           the same line, written after it
 --
 -- Engine facts (stage A): getFileWriter appends in UTF-8 (LuaManager.java:6729-6761); writeln uses
 -- System.lineSeparator() (CRLF on Windows, LF on Linux; LuaManager.java:12762-12765); close() is the
@@ -404,8 +403,6 @@ function X.heartbeat(ms)
     local line = EC.jsonEncode({ ts = ms, epoch = md.meta.epoch, seq = md.meta.seq, realmId = md.meta.realmId,
         down = md.auctions and md.auctions.down })
     if not EC.Storage.write(X.ROOT .. sep .. "heartbeat.json", { line }) then return false end
-    -- one after the other: a server killed while it writes either still has the other whole
-    EC.Storage.write(X.ROOT .. sep .. "heartbeat-copy.json", { line })
     lastHeartbeat = ms
     return true
 end
