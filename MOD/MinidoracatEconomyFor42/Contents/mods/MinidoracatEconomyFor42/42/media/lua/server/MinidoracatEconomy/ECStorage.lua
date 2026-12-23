@@ -196,7 +196,8 @@ function F.state()
     local stop, why = paused()
     if stop then return why end
     local old = at(OLD, NAME)
-    if old == nil then return "unknown" end
+    -- until the records are known to be in the new folder, "there is no old one" lets Economy write there
+    if old == nil or old == false and not moved and at(OLD, NAME) ~= false then return "unknown" end
     if moved then
         local there = at(NEW, DONE) or sure(NEW, DONE)
         if there == false then EC.log("migration.json is gone from the new folder") end
@@ -214,7 +215,8 @@ function F.state()
     if old == true and companion(OLD) then return "companion" end
     if mark == "done" then moved = true; return "ready" end
     if old == false then return "ready" end
-    local both = mark == "none" and at(NEW, EPOCHS) ~= false
+    local both = mark == "none" and sure(NEW, EPOCHS)
+    if both == nil then return "unknown" end
     if both and hollow() then alone = true; return "ready" end
     if companion(NEW) then return "companion" end
     return both and "both" or "old"
@@ -590,30 +592,31 @@ local function readOnce(path, limit)
         if F.exists(path) == false then return {} end
         return nil
     end
-    local lines = {}
+    local lines, long = {}, false
     local complete = pcall(function()
         while true do
             local line = F.line(reader:readLine())
             if line == nil then return end
-            if #lines >= limit then error("file too long") end
+            if #lines >= limit then long = true; error("file too long") end
             lines[#lines + 1] = line
         end
     end)
-    if not pcall(function() reader:close() end) or not complete then return nil end
+    if not pcall(function() reader:close() end) or not complete then return nil, long and "long" or nil end
     return lines
 end
 
--- nil means unknown; only a confirmed missing file counts as an empty history.
+-- nil means unknown, or "long": more than `limit` rows. Only a confirmed missing file counts as an empty history.
 function F.read(path, limit)
     if gone(path) then return {} end
-    local lines = readOnce(path, limit)
+    local lines, why = readOnce(path, limit)
     -- Where the engine fails to look up the new file it opens the 42.22 one of that name instead, and does
     -- not say so. Rows count once two reads in a row give the same ones.
-    if at(OLD, path) == false then return lines end
+    if at(OLD, path) == false then return lines, why end
     for _ = 1, 2 do
-        local again = readOnce(path, limit)
+        local again, whyAgain = readOnce(path, limit)
         if lines and again and EC.StorageJoin.same(lines, again) then return lines end
-        lines = again
+        if why and why == whyAgain then return nil, why end
+        lines, why = again, whyAgain
     end
 end
 
@@ -623,9 +626,7 @@ function F.clear(path)
     return F.read(path .. PENDING, 0) ~= nil
 end
 
--- A text reader loses the final line terminator. Only append in place after seeing the LF.
--- The size; false: the last row has none, or there is no row; nil: cannot be told.
-function F.terminatedSize(path)
+local function sizeOnce(path)
     local input
     local ok, bytes = pcall(function()
         input = getFileInput(path)
@@ -638,6 +639,14 @@ function F.terminatedSize(path)
     end)
     if input then pcall(function() input:close() end) end
     if ok then return bytes end
+end
+
+-- A text reader loses the final line terminator. Only append in place after seeing the LF.
+-- The size; false: the last row has none, or there is no row; nil: cannot be told. As in F.read, two looks have
+-- to agree where the 42.22 folder has this name too.
+function F.terminatedSize(path)
+    local bytes = sizeOnce(path)
+    if at(OLD, path) == false or sizeOnce(path) == bytes then return bytes end
 end
 
 -- PrintWriter does not report all failures. Check the entire result, not just its last line.

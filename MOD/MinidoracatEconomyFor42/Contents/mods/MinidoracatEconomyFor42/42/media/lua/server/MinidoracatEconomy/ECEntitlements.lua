@@ -344,9 +344,9 @@ end
 -- All lines, or nil + "unreadable" | "full". A missing file is an empty journal; a file that
 -- exists but cannot be opened is not.
 local function readJournal()
-    local lines = EC.Storage.clear(E.JOURNAL_FILE) and EC.Storage.read(E.JOURNAL_FILE, 1000000)
-    if not lines then return nil, "unreadable" end
-    if #lines > E.JOURNAL_MAX_LINES then return nil, "full" end
+    if not EC.Storage.clear(E.JOURNAL_FILE) then return nil, "unreadable" end
+    local lines, why = EC.Storage.read(E.JOURNAL_FILE, E.JOURNAL_MAX_LINES)
+    if not lines then return nil, why == "long" and "full" or "unreadable" end
     return lines
 end
 

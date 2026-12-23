@@ -1334,6 +1334,9 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 10   -- +10: that downtime with no h
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 164  -- +164: two folders of one server joined at the start, everything that keeps them apart, and every interruption, refused file call and wrong answer on the way (scenario SM, scripts/test_split_merge.lua)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 32   -- +32: any one answer of the engine wrong, whichever; content instead of size when a joining goes on; late copies and reserved names once the joined files are in use (scenario SM)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 12   -- +12: the downtime behind a heartbeat that reads short or was cut to nothing, its copy, an auction without an end, a slow start (scenario DT)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a recovery month file the engine reads as its 42.22 copy once does not put a discarded listing back, and the next read decides (recovery journal scenario)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: a paid slot journal with too many rows is full, not unreadable, and is not read to its end (scripts/test_entitlements.lua)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 12   -- +12: new files nothing is built from looked at again when a joining goes on, paid slots of another world alike in both folders, a file with too many rows, the first look (scenario SM)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -15385,8 +15388,29 @@ do
           epoch = last.epoch, seq = tonumber(last.seq) + 5 }, "discard"),
         "fixture: the discard successor must be written by the real producer")
     local coinNow = L.getBalance(user, "survivor").available
+    -- the engine opens the file the 42.22 folder has under that name, once: it ends before the discard
+    local month, exists, reader = proofJournalPathForOp(user, id), fileExists, getFileReader
+    fileExists = function(p) return p == getMyDocumentFolder() .. "/Lua/" .. month or exists(p) end
+    for _, second in ipairs({ "reads differently", "does not open" }) do
+        local opened = 0
+        getFileReader = function(p, create)
+            if p == month then opened = opened + 1 end
+            if p ~= month or opened > 2 or opened == 2 and second == "reads differently" then return reader(p, create) end
+            if opened == 2 then return nil end
+            local i, rows = 0, files[month].lines
+            return { readLine = function() i = i + 1; return i < #rows and rows[i] or nil end, close = function() end }
+        end
+        M.reconcile(seller)
+        proofPump(user)
+        local early = Rec.heldRecord(user, "pend:" .. id)
+        check(opened == 2 and not Mk.listingExists(id) and M.unclaimed(user) == 0 and early ~= nil and early.resolvedAt == nil,
+            "a month file that " .. second .. " the second time decides nothing: the discarded listing stays off the market")
+        getFileReader = reader
+        nowMs = nowMs + S.RecoveryJournal.RESULT_TTL_MS + 5000
+    end
     M.reconcile(seller)
     proofPump(user)
+    fileExists = exists
     local discardHeld = Rec.heldRecord(user, "pend:" .. id)
     local discardRow = nil
     for _, r in ipairs(cmd(boss, "admin.recovery", { action = "list", username = user }).records or {}) do

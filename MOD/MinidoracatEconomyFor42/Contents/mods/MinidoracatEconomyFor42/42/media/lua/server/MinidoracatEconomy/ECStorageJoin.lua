@@ -234,6 +234,10 @@ end
 
 -- What the paid slots, the memos and the logins of a server hang on: kept by content, not by size.
 local JOURNALS = { [BINDINGS] = true, [ROOT .. "entitlements-journal.json"] = true, [ROOT .. "wanted-memos.json"] = true }
+-- And what has to be unchanged when a later start goes on with the joining, although nothing is built from it. A
+-- settings file is not among it: the host may change one meanwhile.
+local KEPT = { [EPOCHS] = true, [HEARTBEAT] = true }
+for path in pairs(JOURNALS) do KEPT[path] = true end
 
 -- disk: read(path) and older(path) give the rows of the new and of the 42.22 file or nil, inNew(path) and
 -- inOld(path) say whether it exists (nil: unknown), paths(names) lists every path of both folders (false:
@@ -387,15 +391,7 @@ function J.plan(root, disk, current)
                 if (tonumber((object(line) or { epoch = first }).epoch) or 0) >= first then return nil, name .. " of the old folder is damaged or newer than the split" end
             end
         end
-        -- the reader of the first empties one of another world
-        if inNew and not inOld and (name == "entitlements-journal.json" or name == "wanted-memos.json") then
-            local rows = disk.read(path)
-            if not rows then return nil, name .. " cannot be read whole" end
-            local fine
-            fine, why = joined(name, {}, rows, facts)
-            if not fine then return nil, why end
-        end
-        local pending = string.find(name, "%.pending%.json$")
+        local pending, stays = string.find(name, "%.pending%.json$"), nil      -- the rows of a new file nothing is built for
         if inOld and (inNew or pending) then
             local old, new = disk.older(path), {}
             if inNew then new = disk.read(path) end
@@ -407,9 +403,9 @@ function J.plan(root, disk, current)
                 if not pick then return nil, why end
                 if pick == "old" then items[#items + 1] = { p = path, w = true, o = #old, h = J.hash(old) }
                 elseif pick == "join" then joins[#joins + 1] = { p = path, o = #old, h = J.hash(old), n = #new, g = J.hash(new) }
-                -- the host may change a settings file while the joining waits for its next start
-                elseif path == EPOCHS or path == HEARTBEAT then items[#items + 1] = { p = path, k = true, n = #new, g = J.hash(new) } end
-            elseif not inNew then items[#items + 1] = { p = path } end
+                else stays = new end
+            elseif inNew then stays = new
+            else items[#items + 1] = { p = path } end
         elseif inOld and name ~= "identity/merge-plan.json" then
             local item = { p = path }
             if JOURNALS[path] then
@@ -420,6 +416,18 @@ function J.plan(root, disk, current)
             items[#items + 1] = item
         elseif pending and #(disk.read(path) or { "" }) > 0 then
             return nil, name .. " holds an unfinished write"
+        elseif inNew and KEPT[path] then
+            stays = disk.read(path)
+            if not stays then return nil, name .. " cannot be read whole" end
+        end
+        if stays and KEPT[path] then
+            -- the reader of the first empties one of another world
+            if name == "entitlements-journal.json" or name == "wanted-memos.json" then
+                local fine
+                fine, why = joined(name, {}, stays, facts)
+                if not fine then return nil, why end
+            end
+            items[#items + 1] = { p = path, k = true, n = #stays, g = J.hash(stays) }
         end
     end
     for _, item in ipairs(joins) do items[#items + 1] = item end

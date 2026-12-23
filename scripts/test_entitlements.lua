@@ -773,6 +773,27 @@ do
         "an off line that landed but could not be read back is found on the next read and kept")
 end
 
+-- 1c. a journal that grew past its limit is full, which is not the same as unreadable, and is not read to its end
+do
+    local kept, realReader, read = ctx.files()[E.JOURNAL_FILE], getFileReader, 0
+    local rows = {}
+    for i = 1, E.JOURNAL_MAX_LINES + 500 do rows[i] = "" end
+    ctx.files()[E.JOURNAL_FILE] = { lines = rows, opens = 0 }
+    getFileReader = function(path, create)
+        local reader = realReader(path, create)
+        if path ~= E.JOURNAL_FILE or not reader then return reader end
+        return { readLine = function() read = read + 1; return reader:readLine() end, close = function() end }
+    end
+    local world = proofSnapshot()
+    proofRestartFrom(world)
+    local state = E.journalStatus().state
+    getFileReader = realReader
+    ctx.files()[E.JOURNAL_FILE] = kept
+    proofRestartFrom(world)
+    check(state == "full" and read == E.JOURNAL_MAX_LINES + 1 and E.journalStatus().state == "ok",
+        "a journal past its limit is reported full after one row too many, and works again once it is short enough")
+end
+
 -- 7. a consent that lapses for want of money is journaled like a cancel
 do
     renter("lp1", rentPrice)

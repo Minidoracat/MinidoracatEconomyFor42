@@ -475,6 +475,17 @@ refuses("a paid slot of another world", "both", "another world", append("new", "
 refuses("so has the paid slot journal only the new folder has", "both", "another world", function()
     old[R .. "entitlements-journal.json"] = nil; append("new", "entitlements-journal.json", doc({ k = "off", realm = "realm-2", src = "m", acct = "bob", prod = "p", gen = 3 }))()
 end)
+refuses("and the one both folders hold alike", "both", "another world", function()
+    local p = R .. "entitlements-journal.json"
+    old[p] = f(doc({ k = "off", realm = "realm-2", src = "m", acct = "bob", prod = "p", gen = 3 })); new[p] = old[p]
+end)
+for _, name in ipairs({ "entitlements-journal.json", "wanted-memos.json" }) do
+    local reader = getFileReader
+    refuses("a new " .. name .. " that cannot be read is not taken for a good one", "both", name .. " cannot be read whole", function()
+        old[R .. name] = nil; getFileReader = function(p, create) if p ~= R .. name then return reader(p, create) end end
+    end)
+    getFileReader = reader
+end
 for _, both in ipairs({ true, false }) do
     refuses("the new heartbeat is another world's", "both", "heartbeat.json of the new folder", function()
         new[R .. "heartbeat.json"] = f(event(E4 + 9, 15, { realmId = "realm-2" })); if not both then old[R .. "heartbeat.json"] = nil end
@@ -693,7 +704,11 @@ do      -- the owner sets the pause marker while files are being joined
     check(not up and S.off == "switch" and again("pause"), "SM: a pause marker stops the joining and is the reason given; it goes on once the marker is gone")
 end
 do      -- the old folder changes or goes away between two starts
-    local function half() fresh(); boot(); fresh(); cut = carried - 40; g.pcall(boot); cut = nil; return new[JOIN] and not new[DONE] end
+    local function half(edit)
+        fresh(); if edit then edit() end; boot()
+        fresh(); if edit then edit() end; cut = carried - 40; g.pcall(boot); cut = nil
+        return new[JOIN] and not new[DONE]
+    end
     assert(half()); local kept = old; old = {}
     local frozen = copyOf(new)
     check(not boot() and S.off == "unfinished" and not differs(frozen, new), "SM: a joining cut short waits for the old folder")
@@ -719,6 +734,20 @@ do      -- the old folder changes or goes away between two starts
         assert(half()); edit(); frozen = copyOf(new)
         check(not boot() and S.off == "migration" and (heard("not the file the joining began with") or heard("not as it was when the joining began") or heard("is not whole"))
             and not differs(frozen, new), "SM: " .. name .. " of the same length, with another content, does not stand in for it")
+    end
+    -- so does a new file that nothing is built from, although names, paid slots or auctions hang on it
+    for _, name in ipairs({ "identity/bindings.json", "entitlements-journal.json", "wanted-memos.json", "heartbeat.json" }) do
+        for _, alike in ipairs({ true, false }) do
+            local p, edit = R .. name, nil
+            edit = function() old[p] = alike and new[p] or nil; whole[p] = new[p] end
+            if name ~= "heartbeat.json" or not alike then
+                assert(half(edit)); local was = new[p]; other(new, p); frozen = copyOf(new)
+                local up = boot()
+                local text = up and "it started" or not heard("is not the file the joining began with") and "not said" or differs(frozen, new)
+                new[p] = was
+                check(not text and again(name), "SM: " .. name .. (alike and " that is the same in both folders" or " that only the new folder has") .. " is looked at again before a joining goes on" .. (text and " [" .. text .. "]" or ""))
+            end
+        end
     end
     assert(half()); root.meta.history = { { epoch = str(E2), loadedSeq = 1 }, { epoch = str(E3 + 7), loadedSeq = 1 } }; frozen = copyOf(new)
     check(not boot() and S.off == "migration" and heard("remembers a start") and not differs(frozen, new), "SM: nor does a save of another copy of this server finish the joining")
@@ -782,9 +811,23 @@ do
         tried = tried + 1
         if got and differs({ table.concat(got, "\n") .. "\n" }, { new[R .. name] }) then bad = bad + 1 end
     end end end
+    -- nor is the size of the 42.22 file taken for the one of the joined file
+    for _, kind in ipairs({ "input old", "input", "skip", "last byte", "exists old" }) do for n = 1, 9 do
+        fault, hit = { kind, n }, false
+        local size = EC.Storage.terminatedSize(R .. "epochs.json")
+        fault = nil
+        if not hit then break end
+        tried = tried + 1
+        if size ~= nil and size ~= #new[R .. "epochs.json"] then bad = bad + 1; io.write("  size ", kind, " ", n, ": ", tostring(size), "\n") end
+    end end
     fault = { "exists new", 1 }; if not EC.Storage.ready() then bad = bad + 1 end
     fault = nil
     check(tried > 20 and bad == 0, "SM: an engine that opens the 42.22 file instead of the joined one frees no reserved name: " .. tried .. " tried, " .. bad .. " bad")
+    local opened, reader, _, why = 0, getFileReader, nil, nil
+    getFileReader = function(p) opened = opened + 1; return reader(p) end
+    _, why = EC.Storage.read(R .. "epochs.json", 1); local twice = opened
+    local whole2, long = EC.Storage.read(R .. "epochs.json", 1000); getFileReader = reader
+    check(why == "long" and twice == 2 and whole2 and not long, "SM: a file with more rows than asked for says so, and is not read to its end")
     -- a file no list knew, brought over before its first append
     local ghost, NOTE = R .. "receipts/ghost/202612.json", R .. "migration-late.json"
     old[ghost] = f("o1", "o2"); new[ghost] = f("o1", "o2", "n1"); lie = { "new", ghost, 1, 2 }; deny["input:" .. ghost] = true
@@ -822,6 +865,19 @@ do
     check(boot() and not heard("WARNING"), "SM: a server that has the events of the first start it lists is told nothing")
     trimmed(); new[R .. "identity/bindings.json"] = f(bind("bob", E1))
     check(boot() and not heard("WARNING"), "SM: nor is one that only threw old event files away")
+end
+do      -- one wrong answer at the first look of all does not pass the two folders for something else
+    local bad, tried = {}, 0
+    for _, kind in ipairs({ "exists old", "exists new" }) do for n = 1, 60 do
+        fresh(); assert(loadfile(storageFile))()
+        fault, hit = { kind, n }, false
+        local state = EC.Storage.state()
+        fault = nil
+        if not hit then break end
+        tried = tried + 1
+        if state ~= "both" and state ~= "unknown" then bad[#bad + 1] = kind .. " " .. n .. ": " .. state end
+    end end
+    check(tried > 3 and #bad == 0, "SM: one wrong answer at the first look does not make two halves anything else: " .. tried .. " tried" .. (#bad > 0 and " [" .. table.concat(bad, ", ") .. "]" or ""))
 end
 -- ===== before the world is up =====
 fresh(); assert(loadfile(storageFile))(); S.AUTHORITY, S.off = true, nil
