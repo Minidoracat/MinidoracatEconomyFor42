@@ -1333,6 +1333,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: standing bids after more
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 10   -- +10: that downtime with no heartbeat to read, a heartbeat older than the save, a run whose world was never saved, and a refund the ledger refuses (scenario DT)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 164  -- +164: two folders of one server joined at the start, everything that keeps them apart, and every interruption, refused file call and wrong answer on the way (scenario SM, scripts/test_split_merge.lua)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 32   -- +32: any one answer of the engine wrong, whichever; content instead of size when a joining goes on; late copies and reserved names once the joined files are in use (scenario SM)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 12   -- +12: the downtime behind a heartbeat that reads short or was cut to nothing, its copy, an auction without an end, a slow start (scenario DT)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -19586,6 +19587,56 @@ check(md.auctions.items[id] ~= nil and md.auctions.items[id].expiresAt == later 
 fire("OnTickEvenPaused"); local old = files[BEAT]; md = start(6 * 3600000); local pushed = md.auctions.items[id].expiresAt
 files[BEAT] = old; md = start(20000)
 check(pushed > later and md.auctions.items[id].expiresAt == pushed, "and a heartbeat older than the save does not count it again")
+-- A server killed while it writes that one row leaves none, and a read may end before it.
+local COPY, first = S.Export.ROOT .. "/heartbeat-copy.json", true
+local function older() md.auctions.seen, md.auctions.epoch, md.auctions.down, files[COPY] = nil, nil, nil, nil end     -- what 0.39.0 leaves
+local function hours(n) return n * 3600000 end
+fire("OnTickEvenPaused"); older(); md.auctions.items[id].expiresAt = nowMs + hours(2)
+getFileReader = function(p, create)
+    if p == BEAT and first then first = false; return { readLine = function() return nil end, close = function() end } end
+    return realReader(p, create)
+end
+md = start(hours(25)); getFileReader = realReader
+check(not first and gone(id, 500), "a heartbeat read that ends early once does not hide the downtime")
+id = stand("cat", 200); fire("OnTickEvenPaused"); older(); files[BEAT].lines = {}; md = start(hours(25))
+check(gone(id, 500), "nor does a heartbeat the server was killed over, after a version that kept no copy: the last event tells")
+-- The server lives for three more hours, then it is off for 23: whatever says it was off since its start, or not
+-- even that long, is wrong.
+id = stand("cat", 200)
+local function off(label, damage)
+    fire("OnTickEvenPaused"); local was = files[BEAT].lines[1]
+    later = nowMs + hours(60); md.auctions.items[id].expiresAt = later
+    nowMs = nowMs + hours(3); S.Export.emit("dt.note", {}); fire("OnTickEvenPaused"); damage(was); md = start(hours(23)); getFileReader = realReader
+    local a = md.auctions.items[id]
+    check(a ~= nil and a.expiresAt == later + hours(23), label .. " (" .. (a and (a.expiresAt - later) / hours(1) or "called off") .. ")")
+end
+off("and nothing is called off for less than a day: that last event may be of the day before", function() older(); files[BEAT].lines = {} end)
+off("a heartbeat read that ends early once does not make the downtime longer either", function()
+    files[COPY], md.auctions.seen, first = nil, nowMs - hours(3), true
+    getFileReader = function(p, create)
+        if p == BEAT and first then first = false; return { readLine = function() return nil end, close = function() end } end
+        return realReader(p, create)
+    end
+end)
+off("of the heartbeat and its copy the later one counts", function(was) files[COPY] = { lines = { was }, opens = 0 } end)
+off("whichever that is", function(was) files[COPY] = files[BEAT]; files[BEAT] = { lines = { was }, opens = 0 } end)
+off("one of another world says nothing", function()
+    local row = EC.jsonDecode(files[BEAT].lines[1]); row.realmId, row.ts = "realm-2", row.ts + hours(5)
+    files[COPY] = { lines = { EC.jsonEncode(row) }, opens = 0 }
+end)
+later = nowMs + hours(50); md.auctions.items[id].expiresAt = later; fire("OnTickEvenPaused"); world = deepCopyTable(modDataStore[EC.MODDATA_KEY])
+nowMs = nowMs + hours(3); fire("OnTickEvenPaused"); files[BEAT].lines = {}; md = start(hours(23), world)
+check(md.auctions.items[id] ~= nil and md.auctions.items[id].expiresAt == later + hours(23), "with the copy it is the downtime that counts, not the time since the world was saved")
+fire("OnTickEvenPaused")
+for i = 1, 3 do bidOn("dt-bare" .. i, "cat", 10) end
+md.auctions.items["dt-bare2"].expiresAt = nil; later = md.auctions.items[id].expiresAt; local bare = md.auctions.items["dt-bare1"].expiresAt; md = start(hours(6))
+check(md.auctions.items[id].expiresAt == later + hours(6) and md.auctions.items["dt-bare1"].expiresAt == bare + hours(6) and md.auctions.items["dt-bare3"].expiresAt == bare + hours(6)
+    and md.auctions.items["dt-bare2"].expiresAt == nowMs + hours(6), "an auction without an end keeps no other one from getting its time back")
+fire("OnTickEvenPaused"); local slow, state = 5000, EC.Storage.state; S.onInit(function() nowMs = nowMs + slow; slow = 0 end); md = start(hours(24))
+check(slow == 0 and md.auctions.items[id] ~= nil, "a day to the minute is no more than a day, however long the modules take to start")
+fire("OnTickEvenPaused"); EC.Storage.state = function() nowMs = nowMs + 33000; EC.Storage.state = state; return state() end; md = start(hours(24))
+check(EC.Storage.state == state and md.auctions.items[id] ~= nil, "nor however long the 42.22 files take to be brought over")
+fire("OnTickEvenPaused"); md = start(hours(25)); check(gone(id, 500) and gone("dt-bare2", 500), "a minute more is"); id = stand("cat", 200)
 fire("OnTickEvenPaused"); local logins = files[LOGINS]; files[LOGINS] = { lines = {}, opens = 0 }; md = start(25 * 3600000)
 local w = L.getBalance("dt-bob", "cat")
 check(md.auctions.items[id] ~= nil and md.auctions.items[id].closing ~= nil and w.reserved == 200, "a refund the ledger refuses leaves the auction called off, with its bid")

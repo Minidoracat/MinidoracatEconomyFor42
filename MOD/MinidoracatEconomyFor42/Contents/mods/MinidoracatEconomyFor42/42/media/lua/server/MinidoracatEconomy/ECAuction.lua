@@ -8,7 +8,7 @@
 -- wallet, and that same tx releases the previous highest bidder), and expiry settles in one
 -- tick: reserved -> seller minus tax, snapshot -> winner's mailbox; no bid -> back to the seller.
 -- Restarts: the auction table lives in Global ModData, the sweep resumes; downtime measured from
--- heartbeat.json (spec 12 stage F policy): <= 5 min nothing, 5 min .. 24 h every active auction
+-- heartbeat.json or its copy (spec 12 stage F policy): <= 5 min nothing, 5 min .. 24 h every active auction
 -- is extended by the downtime, > 24 h every auction is cancelled (items back, reserves released).
 --
 -- Currency (spec contract 6): the seller fixes it when the auction is created. Every bid, the
@@ -757,21 +757,44 @@ end
 
 -- ---------- downtime policy (spec 12 stage F) ----------
 
+-- When an earlier run last wrote an event, or at least when it started. Too early rather than too late: an
+-- auction called off gives everything back, one sold without the time it lost does not.
+local function lastEvent(now)
+    local runs = md.meta.history
+    local from = runs[#runs] and tonumber(runs[#runs].epoch)
+    if not from then return nil end
+    for day = now, from - 86400000, -86400000 do
+        local rows = EC.Storage.read(X.ROOT .. "/events-" .. EC.dayKey(day) .. ".json", 1000000) or {}
+        for i = #rows, 1, -1 do
+            local row = EC.jsonDecode(rows[i])
+            if type(row) == "table" and row.epoch ~= md.meta.epoch and type(row.ts) == "number" then return math.max(from, row.ts) end
+        end
+    end
+    return from
+end
+
 -- How long the auctions of the loaded save went without a server, or nil. A run that dies before its
 -- world is saved takes along what it did about the downtime it found, so its heartbeat still names that
 -- downtime; md.auctions.epoch is the last run whose doing is in the save.
 local function downtimeSince(now)
     local saved, doc = md.auctions, nil
-    for _ = 1, 3 do                         -- one failed open must not pass for "never ran"
-        local lines = EC.Storage.read(X.ROOT .. "/heartbeat.json", 1)
-        doc = lines and lines[1] and EC.jsonDecode(lines[1])
-        if lines then break end
+    for _, name in ipairs({ "/heartbeat.json", "/heartbeat-copy.json" }) do
+        for _ = 1, 3 do                     -- one failed or short read must not pass for "never ran"
+            local lines = EC.Storage.read(X.ROOT .. name, 1)
+            local row = lines and lines[1] and EC.jsonDecode(lines[1])
+            if type(row) == "table" and row.realmId == md.meta.realmId and type(row.ts) == "number" then
+                if not doc or row.ts > doc.ts then doc = row end
+                break
+            end
+        end
     end
-    if type(doc) == "table" and doc.realmId == md.meta.realmId and tonumber(doc.ts) then
+    if doc then
         local beat, run = tonumber(doc.epoch) or 0, tonumber(saved.epoch) or 0
         if beat == run or beat > run then return now - doc.ts + (beat > run and tonumber(doc.down) or 0) end
     end
-    return saved.seen and now - saved.seen      -- no such beat: the last minute this save knows of
+    -- no such beat: the last minute this save knows of, which one of 0.39.0 or before does not
+    local alive = saved.seen or saved.count > 0 and lastEvent(now)
+    return alive and now - alive or nil
 end
 
 -- Applied once per start, before the first command and the first sweep. Returns what it did (for the
@@ -796,7 +819,7 @@ function Au.applyDowntime(downtime)
     end
     local n = 0
     for _, a in pairs(md.auctions.items) do
-        a.expiresAt = (a.expiresAt or now) + downtime
+        a.expiresAt = (a.expiresAt or md.meta.startedAt) + downtime
         n = n + 1
     end
     X.emit("auction.downtime", { action = "extended", downtime = downtime, auctions = n })
@@ -1008,7 +1031,7 @@ end
 -- After every module's init, not in Au.init: a refund moves an account's money, and the ledger refuses
 -- that until ECIdentity, which may start after this module, has read the login records.
 function Au.start()
-    local now, run = EC.now(), md.auctions
+    local now, run = md.meta.startedAt, md.auctions       -- the time this start took so far is not downtime
     local action, downtime = Au.applyDowntime(downtimeSince(now))
     run.epoch, run.down, run.seen = md.meta.epoch, math.max(0, downtime), now
     EC.log("auctions: " .. tostring(run.count) .. " active, downtime " .. tostring(math.floor(downtime / 60000)) .. " min -> " .. action)

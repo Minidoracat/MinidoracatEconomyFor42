@@ -374,6 +374,7 @@ end
 function S.initModData()
     if not S.AUTHORITY then return nil end      -- off already; S.off keeps its reason
     md, S.off = nil, nil
+    local startedAt = EC.now()                  -- before the 42.22 files are brought over, which may take a while
     local root = ModData.getOrCreate(EC.MODDATA_KEY)
     local fileLines
     -- Every start writes its epoch to the file before the world may keep it. A world whose last start
@@ -496,7 +497,7 @@ function S.initModData()
         epoch = epoch,
         seq = prevSeq,
         loadedSeq = prevSeq,
-        startedAt = EC.now(),
+        startedAt = startedAt,
         history = history,
         archive = archive,
     }
