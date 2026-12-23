@@ -440,7 +440,8 @@ local function listed(root, current, stop)
         local item = EC.jsonDecode(rows[i + 1])
         if type(item) ~= "table" or type(item.p) ~= "string" then return stop(JOIN .. " row " .. (i + 1) .. " is damaged") end
         if item.k then
-            if not matches(F.read(item.p, MANY), item.n, item.g) then return stop(item.p .. " of the new folder is not the file the joining began with") end
+            -- an engine that does not find it in the new folder reads the 42.22 one
+            if sure(NEW, item.p) ~= true or not matches(F.read(item.p, MANY), item.n, item.g) then return stop(item.p .. " of the new folder is not the file the joining began with") end
         else
             if at(OLD, item.p) ~= true then return stop(item.p .. " is gone from the old folder") end
             if item.i then

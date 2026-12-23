@@ -475,6 +475,10 @@ refuses("a paid slot of another world", "both", "another world", append("new", "
 refuses("so has the paid slot journal only the new folder has", "both", "another world", function()
     old[R .. "entitlements-journal.json"] = nil; append("new", "entitlements-journal.json", doc({ k = "off", realm = "realm-2", src = "m", acct = "bob", prod = "p", gen = 3 }))()
 end)
+for i, row in ipairs({ { "realm-2", "realm-1" }, { "realm-1", "realm-2" } }) do
+    refuses("nor may a paid slot name two worlds (" .. i .. ")", "both", "another world", append("new", "entitlements-journal.json",
+        doc({ k = "off", realm = row[1], realmId = row[2], src = "m", acct = "bob", prod = "p", gen = 3 })))
+end
 refuses("and the one both folders hold alike", "both", "another world", function()
     local p = R .. "entitlements-journal.json"
     old[p] = f(doc({ k = "off", realm = "realm-2", src = "m", acct = "bob", prod = "p", gen = 3 })); new[p] = old[p]
@@ -748,6 +752,13 @@ do      -- the old folder changes or goes away between two starts
                 check(not text and again(name), "SM: " .. name .. (alike and " that is the same in both folders" or " that only the new folder has") .. " is looked at again before a joining goes on" .. (text and " [" .. text .. "]" or ""))
             end
         end
+    end
+    -- gone from the new folder it reads as the 42.22 one, row for row, and after the joining as no file at all
+    for _, name in ipairs({ "identity/bindings.json", "entitlements-journal.json", "wanted-memos.json", "heartbeat.json" }) do
+        local p = R .. name
+        assert(half(function() old[p] = new[p]; whole[p] = new[p] end)); local was = new[p]; new[p] = nil
+        frozen = copyOf(new); local up = boot(); local same = not differs(frozen, new); new[p] = was
+        check(not up and same and heard("is not the file the joining began with") and again(name), "SM: " .. name .. " is missed when it is gone before a joining goes on")
     end
     assert(half()); root.meta.history = { { epoch = str(E2), loadedSeq = 1 }, { epoch = str(E3 + 7), loadedSeq = 1 } }; frozen = copyOf(new)
     check(not boot() and S.off == "migration" and heard("remembers a start") and not differs(frozen, new), "SM: nor does a save of another copy of this server finish the joining")

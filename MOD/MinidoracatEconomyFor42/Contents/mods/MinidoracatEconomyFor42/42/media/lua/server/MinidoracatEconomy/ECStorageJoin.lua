@@ -192,8 +192,7 @@ local function joined(name, old, new, facts)
             if line ~= "" or check ~= entitlement then      -- its reader skips a blank row
                 local r = object(line)
                 if not r or check and not check(r) then return nil, where .. " is damaged" end
-                local realm = r.realmId or r.realm
-                if part == 2 and realm ~= nil and realm ~= facts.realm then return nil, where .. " belongs to another world" end
+                if part == 2 and ((r.realmId or facts.realm) ~= facts.realm or (r.realm or facts.realm) ~= facts.realm) then return nil, where .. " belongs to another world" end
                 if part == 1 and (tonumber(r.epoch) or 0) >= facts.first then return nil, where .. " is newer than the split" end
                 if not check then
                     if part == 2 and seen[line] then return nil, where .. " is in the old folder too" end

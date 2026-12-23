@@ -1336,7 +1336,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 32   -- +32: any one answer of the e
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 12   -- +12: the downtime behind a heartbeat that reads short or was cut to nothing, its copy, an auction without an end, a slow start (scenario DT)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a recovery month file the engine reads as its 42.22 copy once does not put a discarded listing back, and the next read decides (recovery journal scenario)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: a paid slot journal with too many rows is full, not unreadable, and is not read to its end (scripts/test_entitlements.lua)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 12   -- +12: new files nothing is built from looked at again when a joining goes on, paid slots of another world alike in both folders, a file with too many rows, the first look (scenario SM)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 18   -- +18: new files nothing is built from looked at again when a joining goes on, paid slots of another world alike in both folders, a file with too many rows, the first look (scenario SM)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
