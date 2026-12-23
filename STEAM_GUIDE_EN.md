@@ -526,7 +526,7 @@ Three separate role lists, picked from the server's native roles, custom roles i
 [*] [b]The old folder is never changed or deleted[/b]: leave it there if you can, and do not delete single files in it. Accounts this world no longer remembers are not copied, and their old statements are only found while the old folder is there. If you must clear the folder, stop the server, move all of it to a backup and keep that backup.
 [*] [b]That start takes a little longer[/b]: about 10 seconds for 1,812 files (47 MB) and 33 seconds for 30,000 small files (66 MB) on our test machine, more on a slow disk. If it is cut short, the next start does it again by itself.
 [*] [b]Back up first[/b]: stop the server and back up the world save together with the old folder. From then on, back up and restore the world save together with the new folder.
-[*] [b]Stay under 24 hours of downtime[/b]: after more than that, auctions without a bid are cancelled and the items go back to the seller; auctions with a bid still end at their original time, without an extension.
+[*] [b]Stay under 24 hours of downtime[/b]: after more than that, all running auctions are cancelled: the items go back to the seller and the bids are refunded.
 [*] [b]companion[/b]: before adding it later, stop the server and move the old folder to a backup; it does not start while that folder exists.
 [/list]
 [h3]Players see "Economy is off"[/h3]

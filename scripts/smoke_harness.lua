@@ -1317,6 +1317,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: an older options snapsho
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a deposit order sent again after it was settled (scenario 34)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: a paid id noticed at the tombstone cap, one under another source, held past the ledger's memory and a restart; the first answer kept after one (scenario 34)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 32   -- +32: the integration sources' daily mint caps in source-caps.json (SC, SCC): first file, hand edits, refusals, panel writes, waiting rows, restarts (scripts/test_source_caps.lua) and the admin panel's side
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: standing bids after more than a day of downtime (scenario DT: refunded in the same start, by a process that has read nothing yet; a bid in another currency than its auction stays held)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -19495,10 +19496,52 @@ md.auctions.count = md.auctions.count + 1
 md.auctions.byOwner.ann = { ["dt-1"] = true }
 fire("OnTickEvenPaused")                       -- this run's last heartbeat
 local lastBeat = nowMs
-nowMs = nowMs + 2 * 3600000                    -- down for two hours
-fire("OnServerStarted")
-local a = S.modData().auctions.items["dt-1"]
+-- a new process: the world comes back as a table no module has seen, so nothing counts as read yet
+local function deepCopyTable(t)
+    if type(t) ~= "table" then return t end
+    local out = {}
+    for k, v in pairs(t) do out[k] = deepCopyTable(v) end
+    return out
+end
+local function restart(ms)
+    fire("OnTickEvenPaused")
+    nowMs = nowMs + ms
+    modDataStore[EC.MODDATA_KEY] = deepCopyTable(modDataStore[EC.MODDATA_KEY])
+    fire("OnServerStarted")
+    fire("OnTickEvenPaused")
+    return S.modData()
+end
+md = restart(2 * 3600000)                      -- down for two hours
+local a = md.auctions.items["dt-1"]
 check(a ~= nil and a.expiresAt == ends + (nowMs - lastBeat), "two hours of downtime push a running auction's end back by the downtime")
+
+-- More than a day: every auction is called off and its standing bid comes home. One whose bid names
+-- another currency than the auction keeps both, whatever else its bidder has reserved there.
+for _, cur in ipairs({ "survivor", "cat" }) do
+    L.credit("dt-bob", cur, 500, "SYSTEM_MINT", { requestId = "dt-" .. cur, reasonCode = "t" })
+end
+local function bidOn(id, currency, amount)
+    local held = L.post({ kind = "auction_bid", requestId = "dt-hold-" .. id, reasonCode = "auction_bid", actor = "dt-bob", postings = {
+        { account = "dt-bob", currency = currency, amount = -amount }, { account = "dt-bob", currency = currency, amount = amount, bucket = "reserved" } } })
+    md.auctions.items[id] = { id = id, seller = "ann", item = "Base.Axe", snapshot = { type = "Base.Axe" }, qty = 1,
+        startPrice = 10, currency = currency, tradeSchema = L.TRADE_SCHEMA, fee = 0, bids = 1, bidders = { ["dt-bob"] = true },
+        at = nowMs, expiresAt = nowMs + 3600000, minutes = 60, weight = 3, category = "other",
+        highest = { bidder = "dt-bob", amount = amount, currency = currency, tradeSchema = L.TRADE_SCHEMA, at = nowMs, seq = held.seq, txId = held.txId } }
+    md.auctions.count = md.auctions.count + 1
+    md.auctions.byOwner.ann[id] = true
+end
+bidOn("dt-2", "survivor", 120)
+bidOn("dt-3", "survivor", 150)
+bidOn("dt-4", "cat", 200)
+md.auctions.items["dt-3"].highest.currency = "cat"
+local letters = S.Mailbox.unclaimed("ann")
+md = restart(25 * 3600000)
+local sur, cat, kept = L.getBalance("dt-bob", "survivor"), L.getBalance("dt-bob", "cat"), md.auctions.items["dt-3"]
+check(md.auctions.items["dt-1"] == nil and md.auctions.items["dt-2"] == nil and md.auctions.items["dt-4"] == nil
+    and S.Mailbox.unclaimed("ann") == letters + 3 and cat.reserved == 0 and cat.available == 500 and sur.available == 350,
+    "a day and more of downtime calls every auction off in the same start: the items go home and the bids are refunded")
+check(kept ~= nil and kept.blocked == "currency_conflict" and kept.highest.amount == 150 and sur.reserved == 150 and md.auctions.count == 1,
+    "an auction whose bid names another currency than its own is not refunded out of either: it stays held as it is")
 end)()
 
 ;(function()
@@ -25542,9 +25585,8 @@ io.write("scenario RP: money flows, daily breakdown and the admin report\n")
     check(kept == 60 and md.rollups["20250001"] == nil and fresh and fresh.k.checkin.n == 1 and fresh.sup ~= nil,
         "RP-25: the day buckets keep their 60-day trim with the breakdown on them")
 
-    -- RP-26: a commit while the server is still starting (the auction downtime policy runs in an
-    -- init hook that may come before St.init) moves the money and raises nothing; the day's
-    -- supply is taken by the first commit after the start
+    -- RP-26: a commit while the server is still starting, before St.init, moves the money and
+    -- raises nothing; the day's supply is taken by the first commit after the start
     local realLog, logs = EC.log, {}
     EC.log = function(m) logs[#logs + 1] = tostring(m) end
     St.init(nil)

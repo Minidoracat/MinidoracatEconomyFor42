@@ -65,6 +65,7 @@ Au.MINUTES_CEILING = 60 * 24 * 365
 
 local md = nil
 local lastSweep = 0
+local outage                            -- { beat = the previous run's last heartbeat } until its downtime was judged
 
 -- ---------- options ----------
 
@@ -641,6 +642,14 @@ end
 function Au.onTick()
     if not md then return end
     local ms = EC.now()
+    if outage then
+        -- Not in init: a refund moves an account's money, and the ledger refuses that until
+        -- ECIdentity, which may start after this module, has read the login records.
+        local beat = outage.beat
+        outage = nil
+        local action, downtime = Au.applyDowntime(ms, beat)
+        EC.log("auctions: " .. tostring(md.auctions.count) .. " active, downtime " .. tostring(math.floor((downtime or 0) / 60000)) .. " min -> " .. action)
+    end
     if ms - lastSweep < Au.SWEEP_EVERY_MS then return end
     lastSweep = ms
     local due = {}
@@ -754,8 +763,8 @@ local function readHeartbeat()
 end
 
 -- Applied once per start, before the first sweep. Returns what it did (for the log and tests).
--- A cancellation whose refund the ledger refuses leaves that auction exactly as it is (held and
--- reported); the rest are cancelled.
+-- A cancellation whose refund the ledger refuses, or whose bid is held in a currency nobody can
+-- prove, leaves that auction exactly as it is (held and reported); the rest are cancelled.
 function Au.applyDowntime(now, lastBeat)
     if not lastBeat or md.auctions.count == 0 then return "none", 0 end
     local downtime = now - lastBeat
@@ -766,7 +775,7 @@ function Au.applyDowntime(now, lastBeat)
         local cancelled, held = 0, 0
         for _, id in ipairs(ids) do
             local a = md.auctions.items[id]
-            if release(a, "auction_downtime") then
+            if not (a.highest and currencyHeld(a)) and release(a, "auction_downtime") then
                 a.highest = nil
                 returnToSeller(a, "cancelled", { reason = "downtime", downtime = downtime })
                 cancelled = cancelled + 1
@@ -986,8 +995,7 @@ function Au.init(root)
     md.auctions = md.auctions or { items = {}, byOwner = {}, count = 0 }
     lastSweep = 0
     adoptCurrencies()
-    local action, downtime = Au.applyDowntime(EC.now(), readHeartbeat())
-    EC.log("auctions: " .. tostring(md.auctions.count) .. " active, downtime " .. tostring(math.floor((downtime or 0) / 60000)) .. " min -> " .. action)
+    outage = { beat = readHeartbeat() }     -- read before this run writes its own
 end
 
 S.Auction = Au

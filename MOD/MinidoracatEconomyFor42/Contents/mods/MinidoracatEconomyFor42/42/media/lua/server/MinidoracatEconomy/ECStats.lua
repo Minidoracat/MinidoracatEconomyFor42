@@ -1140,8 +1140,8 @@ end
 
 -- The census is a whole-server walk: once per reward day, at its first commit. A restart finds
 -- the snapshot already on the day's rows and does not take a second one. A commit made while the
--- server is still starting (the auction downtime policy runs in an init hook that may come before
--- St.init) has no root to walk yet: it is skipped, and the next commit of the day takes it.
+-- server is still starting, before St.init, has no root to walk yet: it is skipped, and the next
+-- commit of the day takes it.
 local supDay = nil
 local function noteSupply(day, ms)
     if supDay == day or md == nil then return end
