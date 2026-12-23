@@ -216,6 +216,88 @@ test("T7 older new heartbeat, newer old catalog, new-root durable.json and unkno
   assertHold(unknown, /unknown file/);
 });
 
+test("T7g the heartbeat is one row of this realm, whichever root it comes from", () => {
+  const beat = { ts: 2500, epoch: "2100", seq: 14, realmId: REALM };
+  for (const both of [true, false]) {
+    for (const text of [`${j(beat)}\n`, j({ ...beat, realmId: "other" }), j(beat) + j(beat)]) {
+      const f = fixture();
+      if (!both) fs.rmSync(path.join(f.oldRoot, "heartbeat.json"));
+      f.put(f.oldRoot, "events-20260601.json", ev("1000", "server.note", {}));
+      f.put(f.newRoot, "events-20260702.json", ev("2000", "server.note", {}));
+      f.put(f.newRoot, "heartbeat.json", text);
+      assertHold(f, /heartbeat\.json: not one row|another realm/);
+    }
+  }
+});
+
+test("T6a a paid slot of another realm is a HOLD, also where only the new root has the journal", () => {
+  const f = fixture();
+  f.put(f.newRoot, "entitlements-journal.json", j({ k: "off", realm: "other", src: "m", acct: "bob", prod: "p", gen: 3 }));
+  assertHold(f, /entitlements-journal\.json.*another realm/);
+});
+
+test("T7a the default list the server wrote by itself never replaces the host's own", () => {
+  for (const name of ["catalog.json", "whitelist.json"]) {
+    const text = fs.readFileSync(new URL(`fixtures/default-${name}`, import.meta.url), "utf8");
+    for (const written of [text, text.replaceAll("\n", "\r\n"), text.slice(0, -1)]) {
+      const f = fixture();
+      f.put(f.oldRoot, name, "{\"items\":[1]}\n");
+      f.put(f.newRoot, name, written);
+      assert.equal(f.run().code, 0, name);
+      assert.equal(f.output(name).toString(), "{\"items\":[1]}\n");
+    }
+    const edited = fixture();
+    edited.put(edited.oldRoot, name, text);
+    edited.put(edited.newRoot, name, "{\"items\":[2]}\n");
+    assert.equal(edited.run().code, 0, name);
+    assert.equal(edited.output(name).toString(), "{\"items\":[2]}\n");
+  }
+});
+
+test("T7e a default list an admin chose after the split stays; reading it again is no choice", () => {
+  for (const [name, type] of [["catalog.json", "admin.catalog"], ["whitelist.json", "admin.whitelist"]] as const) {
+    const text = fs.readFileSync(new URL(`fixtures/default-${name}`, import.meta.url), "utf8");
+    for (const field of ["price", "reload"]) {
+      const f = fixture();
+      f.put(f.oldRoot, name, "{\"items\":[1]}\n");
+      f.put(f.newRoot, name, text);
+      f.put(f.newRoot, "events-20260702.json", ev("2000", type, { field }));
+      assert.equal(f.run().code, 0, name);
+      assert.equal(f.output(name).toString(), field === "price" ? text : "{\"items\":[1]}\n");
+    }
+  }
+});
+
+test("T7f a start that epochs.json does not list is a HOLD", () => {
+  const byLedger = fixture();
+  byLedger.put(byLedger.newRoot, "recovery/ledger/2050000.json", "{}\n");
+  assertHold(byLedger, /2050000.*does not list/);
+  const byEvent = fixture();
+  byEvent.put(byEvent.newRoot, "events-20260702.json", ev("2050", "server.started", { loadedSeq: 9 }));
+  assertHold(byEvent, /2050.*does not list/);
+});
+
+test("T7c source-caps.json in both roots follows the new root, unless the old one was edited later", () => {
+  const f = fixture();
+  const old = f.put(f.oldRoot, "source-caps.json", "{\"v\":1}\n");
+  f.put(f.newRoot, "source-caps.json", "{\"v\":2}\n");
+  assert.equal(f.run().code, 0);
+  assert.equal(f.output("source-caps.json").toString(), "{\"v\":2}\n");
+  fs.rmSync(f.out, { recursive: true });
+  fs.utimesSync(old, new Date(), new Date(Date.now() + 60_000));
+  assertHold(f, /source-caps\.json.*modified after/);
+});
+
+test("T7d a merge the MOD itself left unfinished is a HOLD", () => {
+  const marked = fixture();
+  marked.put(marked.newRoot, "migration-merge.json", "{\"end\":true}\n");
+  marked.put(marked.newRoot, "migration-merge/half-1.json", "x\n");
+  assertHold(marked, /start the server once/);
+  const copies = fixture();
+  copies.put(copies.newRoot, "migration-merge/half-1.json", "x\n");
+  assertHold(copies, /move that folder to a backup/);
+});
+
 test("T7b a HOLD is resolved on copies of the roots, which go through every check again", () => {
   const f = fixture();
   f.put(f.oldRoot, "mystery.json", "a\n");
@@ -376,6 +458,13 @@ test("M2 legacy wallet evidence does not depend on an identity export", () => {
   const chain = fixture();
   chain.put(chain.newRoot, "events-20251202.json", row + ev("2100", "identity.merged", { mergeId: "2100:6", alias: "bob", into: "carol" }));
   assertHold(chain, /identity\.merged/);
+  // rolled back with its world and done once more: the same two again, never two others
+  const again = fixture();
+  again.put(again.newRoot, "events-20251202.json", row + ev("2100", "identity.merged", { mergeId: "2100:6", alias: "alice", into: "bob" }));
+  assert.equal(again.run().code, 0);
+  const other = fixture();
+  other.put(other.newRoot, "events-20251202.json", row + ev("2100", "identity.merged", { mergeId: "2100:6", alias: "alice", into: "carol" }));
+  assertHold(other, /identity\.merged/);
 });
 
 test("M3 every carried NDJSON/JSON file is checked whatever branch it takes", () => {

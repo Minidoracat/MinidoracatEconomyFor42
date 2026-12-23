@@ -89,7 +89,16 @@ const PER_EPOCH = /^recovery\/(?:ledger|parts)\/\d{7,}\.json$/;
 // inbox/ec-listing.txt is the MOD's own listing probe (ECExchange.lua PROBE), not an order.
 const OLD_ONLY = /^(?:durable\.json|identity\/whitelist\.json|inbox\/(?!ec-listing\.txt$).+|icons\/.+)$/;
 const INBOX_ORDER = /^inbox\/([^/]+)\.json$/;
-const NEW_WINS = new Set(["catalog.json", "whitelist.json"]);
+const NEW_WINS = new Set(["catalog.json", "whitelist.json", "source-caps.json"]);
+// sha256, with LF line ends, of the list the MOD writes itself when it finds none (ECShop.lua
+// Shop.defaultLines, ECCodec.lua Codec.defaultLines; the same text since 42.22.2-0.34.0).
+const DEFAULT_SHA256 = new Map([
+  ["catalog.json", "842682bb03a4c198553d290b16d23781957301618983b9e9593d4cb5f6ca5178"],
+  ["whitelist.json", "470a22ed8bf2be446e51be83d555e4ba16233e1460367abe8e34857ec3d02c59"],
+]);
+// Left by the MOD's own merge (ECStorage.lua): its marker, and the new root's halves it set aside.
+const JOIN_MARKER = "migration-merge.json";
+const JOIN_HALVES = "migration-merge";
 const RESERVED_DIRS = new Set(["receipts", "market", "recovery", "inbox"]);
 const BINDINGS = "identity/bindings.json";
 const EPOCHS = "epochs.json";
@@ -97,7 +106,7 @@ const ENTITLEMENTS = "entitlements-journal.json";
 const MEMOS = "wanted-memos.json";
 const HEARTBEAT = "heartbeat.json";
 const NDJSON = new Set(["append", "per-epoch", EPOCHS, BINDINGS, ENTITLEMENTS, MEMOS]);
-const JSON_DOCS = new Set(["catalog.json", "whitelist.json", HEARTBEAT, "durable.json"]);
+const JSON_DOCS = new Set([...NEW_WINS, HEARTBEAT, "durable.json"]);
 const DURABLE = "durable.json";
 const ID_WHITELIST = "identity/whitelist.json";
 const HOLD_HINT = "To resolve a HOLD, copy the whole zomboid layout (both roots and the switch marker) elsewhere keeping modification times (cp -a, robocopy /COPY:DAT /DCOPY:T), fix the copies, and rerun with --old/--new pointing at them and a new --out.";
@@ -152,6 +161,12 @@ function record(text: string | null): Json | null {
 
 function sha256(buf: Buffer): string {
   return crypto.createHash("sha256").update(buf).digest("hex");
+}
+
+/** The untouched list the MOD writes by itself: nobody edited it. The MOD compares rows, so line ends do not count. */
+function isDefault(rel: string, buf: Buffer): boolean {
+  const text = buf.toString("latin1").replaceAll("\r\n", "\n");
+  return DEFAULT_SHA256.get(rel) === sha256(Buffer.from(text.endsWith("\n") ? text : `${text}\n`, "latin1"));
 }
 
 function isInt(v: unknown, lo: number): v is number {
@@ -598,6 +613,8 @@ function merge(lay: Layout, now: number): Merge {
   const newTree = walk(lay.newRoot, "new root", hold);
   const oldFiles = oldTree.files;
   const newFiles = newTree.files;
+  if (newFiles.has(JOIN_MARKER)) hold(`${JOIN_MARKER}: the MOD was stopped while it was merging these roots; start the server once to let it finish`);
+  else if (newTree.dirs.has(JOIN_HALVES)) hold(`${JOIN_HALVES}/ in the new root: copies the MOD made for a merge it never started; move that folder to a backup`);
   const cache = new Map<string, Buffer>();
   const read = (abs: string | undefined): Buffer | undefined => {
     if (abs === undefined) return undefined;
@@ -634,6 +651,8 @@ function merge(lay: Layout, now: number): Merge {
   const newRealms = new Set<string>();
   const settledOrders: Json[] = [];
   const identityMerged: Json[] = [];
+  const startsSeen: { epoch: number; where: string }[] = [];
+  const edited = new Set<string>();
   for (const [rel, abs] of newFiles) {
     if (!APPEND.test(rel) && rel !== HEARTBEAT) continue;
     for (const l of lines(read(abs) ?? Buffer.alloc(0))) {
@@ -643,6 +662,10 @@ function merge(lay: Layout, now: number): Merge {
       if (!EVENT_FILE.test(rel)) continue;
       if ((r.type === "exchange.deposited" || r.type === "exchange.failed") && typeof r.orderId === "string") {
         settledOrders.push({ orderId: r.orderId, type: r.type, epoch: r.epoch ?? null, inboxFileInOldRoot: oldFiles.has(`inbox/${r.orderId}.json`) });
+      } else if (r.type === "server.started") {
+        startsSeen.push({ epoch: epochOf(r) ?? NaN, where: rel });
+      } else if ((r.type === "admin.catalog" || r.type === "admin.whitelist") && r.field !== "reload") {
+        edited.add(`${r.type.slice("admin.".length)}.json`);
       } else if (r.type === "identity.merged") {
         identityMerged.push({ epoch: r.epoch ?? null, mergeId: r.mergeId ?? null, txId: r.txId ?? null, alias: r.alias ?? null, into: r.into ?? null });
       }
@@ -669,6 +692,14 @@ function merge(lay: Layout, now: number): Merge {
 
   const oldEpochs = (oldEpochsBuf === undefined ? [] : parseEpochs(oldEpochsBuf)) ?? [];
   const knownEpochs = new Set([...oldEpochs, ...(ep?.split ?? [])].map((r) => r.epoch));
+  // A start whose epochs.json row was lost: what it handed out would be handed out again.
+  for (const rel of new Set([...oldFiles.keys(), ...newFiles.keys()])) {
+    if (classOf(rel) === "per-epoch") startsSeen.push({ epoch: Number(path.posix.basename(rel, ".json")), where: rel });
+  }
+  const oldest = Math.min(...[...knownEpochs].map(Number));
+  for (const { epoch, where } of startsSeen) {
+    if (epoch >= oldest && !knownEpochs.has(String(epoch))) hold(`${where}: a start (${epoch}) that epochs.json does not list`);
+  }
   const state = lay.state === undefined ? undefined : checkState(lay.state, oldFiles, newFiles, oldRealm, oldEpochs, hold);
   const checkOutput = (rel: string, buf: Buffer): string | undefined => {
     const problem = integrity(rel, buf);
@@ -696,6 +727,9 @@ function merge(lay: Layout, now: number): Merge {
     } else if (cls === "companion/host" && n !== undefined) {
       rule = "HOLD";
       hold(`${rel}: companion/host file in the new root (unknown writer)`, rel);
+    } else if (cls === ENTITLEMENTS && n !== undefined && lines(n).some((l) => l.text !== "" && record(l.text)?.realm !== oldRealm)) {
+      rule = "HOLD";
+      hold(`${rel}: new-root line of another realm`, rel);
     } else if (o === undefined || n === undefined) {
       out = o ?? n;
       rule = o !== undefined ? "copy (old only)" : "copy (new only)";
@@ -731,7 +765,6 @@ function merge(lay: Layout, now: number): Merge {
     } else if (cls === ENTITLEMENTS || cls === MEMOS) {
       rule = "old + new";
       if (!endsLF(o) || !endsLF(n)) hold(`${rel}: a file does not end with LF`, rel);
-      else if (cls === ENTITLEMENTS && lines(n).some((l) => l.text !== "" && record(l.text)?.realm !== oldRealm)) hold(`${rel}: new-root line of another realm`, rel);
       else out = Buffer.concat([o, n]);
     } else if (cls === HEARTBEAT) {
       const ot = record(lines(o)[0]?.text ?? null)?.ts;
@@ -740,6 +773,9 @@ function merge(lay: Layout, now: number): Merge {
       if (typeof ot !== "number" || typeof nt !== "number") hold(`${rel}: unreadable ts`, rel);
       else if (nt < ot) hold(`${rel}: the new root's heartbeat is older than the old root's`, rel);
       else out = n;
+    } else if (!edited.has(rel) && isDefault(rel, n)) {
+      rule = "old (the new one is the untouched default)";
+      out = o;
     } else if (NEW_WINS.has(rel)) {
       rule = "new";
       if (fs.statSync(oldAbs as string).mtimeMs > fs.statSync(newAbs as string).mtimeMs) hold(`${rel}: the old root's copy was modified after the new root's (manual edit never took effect)`, rel);
@@ -747,6 +783,15 @@ function merge(lay: Layout, now: number): Merge {
     } else {
       rule = "HOLD";
       hold(`${rel}: unknown file present in both roots`, rel);
+    }
+    if (out !== undefined && cls === HEARTBEAT) {
+      // the MOD reads one row and no more; auctions are extended or called off by the time since it
+      const beat = lines(out), row = record(beat[0]?.text ?? null);
+      if (beat.length !== 1 || typeof row?.ts !== "number" || row.realmId !== oldRealm) {
+        hold(`${rel}: not one row of this realm`, rel);
+        out = undefined;
+        rule = `HOLD (${rule})`;
+      }
     }
     if (out !== undefined) {
       const problem = checkOutput(rel, out);
@@ -791,7 +836,8 @@ function merge(lay: Layout, now: number): Merge {
   const targets = new Set<string>();
   for (const r of identityMerged) {
     if (!validName(r.alias) || !validName(r.into) || r.alias === r.into || targets.has(r.alias)
-        || routes.has(r.into) || routes.has(r.alias) || typeof r.mergeId !== "string" || !/^\d+:[1-9]\d*$/.test(r.mergeId)) {
+        // the same two once more: the first time was lost with a world that was never saved
+        || routes.has(r.into) || (routes.get(r.alias) ?? r.into) !== r.into || typeof r.mergeId !== "string" || !/^\d+:[1-9]\d*$/.test(r.mergeId)) {
       hold(`identity.merged txId ${String(r.txId ?? "?")}: inconsistent route; check the world save`);
       continue;
     }

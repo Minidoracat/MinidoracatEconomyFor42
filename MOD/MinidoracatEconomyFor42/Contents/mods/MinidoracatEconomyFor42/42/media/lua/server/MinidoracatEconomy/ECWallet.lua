@@ -92,9 +92,15 @@ local function deliver(job, reply)
     if job.player then S.reply(job.player, job.command, reply) end
 end
 
+local function shut(job)
+    if job.reader then pcall(function() job.reader:close() end) end
+    if job.twin then pcall(function() job.twin:close() end) end
+    job.reader, job.twin = nil, nil
+end
+
 local function finishJob(key, job)
     jobs[key] = nil
-    if job.reader then pcall(function() job.reader:close() end) end
+    shut(job)
     if not job.player and not job.onComplete then return end
     local reply
     if job.failed then
@@ -136,14 +142,28 @@ local function openNext(job)
         local reader = getFileReader(path, false)
         if reader then
             job.reader = reader
+            -- Where the 42.22 folder has this name too, the engine may open that file and not say so: it
+            -- lacks the newest rows. A second reader goes along, and the two have to agree (nextLine).
+            if EC.Storage.mixed(path) then
+                job.twin = getFileReader(path, false)
+                if not job.twin then error("could not open history file twice: " .. path) end
+            end
             return true
         end
         -- getFileReader catches IOException in Java and returns nil even for an existing file
         -- (LuaManager.java:5949-5960); cacheFileExists uses the same Lua cache root (:5541-5549).
         if cacheFileExists(path) ~= false then error("could not open history file: " .. path) end
     end
-    job.reader = nil
     return false
+end
+
+local function nextLine(job)
+    if not job.reader then return nil end
+    local line = EC.Storage.line(job.reader:readLine())
+    if job.twin and EC.Storage.line(job.twin:readLine()) ~= line then
+        error("does not read the same way twice: " .. job.paths[job.index])
+    end
+    return line
 end
 
 -- Waits for the fence, then opens the first readable path; false while the fence is still behind.
@@ -169,10 +189,10 @@ local function stepJob(key, job)
     local bytes, parsed, skipped = 0, 0, 0
     local needle = job.needle
     while parsed < W.HISTORY_LINES_PER_TICK and skipped < W.SKIP_LINES_PER_TICK do
-        local line = job.reader and EC.Storage.line(job.reader:readLine()) or nil
+        local line = nextLine(job)
         if line == nil then
             parsed = parsed + 1
-            if job.reader then pcall(function() job.reader:close() end) end
+            shut(job)
             if not openNext(job) then
                 finishJob(key, job)
                 return
@@ -436,7 +456,7 @@ end
 
 function W.init()
     for key, job in pairs(jobs) do
-        if job.reader then pcall(function() job.reader:close() end) end
+        shut(job)
         jobs[key] = nil
     end
     if not listenerRegistered then

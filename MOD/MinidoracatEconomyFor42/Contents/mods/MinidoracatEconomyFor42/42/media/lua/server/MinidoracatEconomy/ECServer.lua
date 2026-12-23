@@ -28,8 +28,8 @@ S.AUTHORITY = isServer()
 -- client words the same keys (IGUI_MinidoracatEconomy_Off_*).
 local OFF_HELP = {
     switch = "MinidoracatEconomy.switch is in the server's Zomboid folder. Finish the file work, delete that marker, then restart",
-    both = "Lua/MinidoracatEconomy and mod_storage/minidoracateconomyfor42 both hold Economy records. Stop the server and merge them (README, 42.23 storage section); delete neither",
-    companion = "the deposit companion has used Lua/MinidoracatEconomy, so it is not copied automatically. Stop the server and move it by hand (README, 42.23 storage section)",
+    both = "Lua/MinidoracatEconomy and mod_storage/minidoracateconomyfor42 both hold Economy records, and the line above says why they were not joined. Stop the server and merge them (README, 42.23 storage section); delete neither",
+    companion = "the deposit companion has used Lua/MinidoracatEconomy, or has left files in the new folder, so nothing is copied automatically. Stop the server and move it by hand (README, 42.23 storage section)",
     fresh = "this world has never run Economy, but the Economy files are the records of another one. Stop the server, move Lua/MinidoracatEconomy and mod_storage/minidoracateconomyfor42/MinidoracatEconomy to a backup (skip one that is not there), then restart",
     files = "the Economy folder does not match this world's save. Stop the server and restore both from backups taken at the same time",
     unfinished = "the copy to mod_storage was cut short and Lua/MinidoracatEconomy is gone. Put that folder back and restart; the copy starts over",
@@ -56,7 +56,7 @@ end
 if S.AUTHORITY then
     require "MinidoracatEconomy/ECStorage"
     local ok, state = pcall(EC.Storage.state)
-    if not ok or state ~= "ready" and state ~= "old" then
+    if not ok or state ~= "ready" and state ~= "old" and state ~= "both" then
         S.AUTHORITY = false
         turnOff(ok and state or "unknown")
         Events.OnClientCommand.Add(function(module, command, player)
@@ -77,8 +77,8 @@ local lastCommandAt = {}                -- [username][command] = ms
 function S.storageActive()
     if not S.AUTHORITY or S.off then return false end
     local ok, state = pcall(EC.Storage.state)
-    -- "old" before the world is up: other mods may register, S.initModData copies the tree next.
-    if ok and (state == "ready" or state == "old" and not md) then return true end
+    -- "old" or "both" before the world is up: other mods may register, S.initModData carries the files over next.
+    if ok and (state == "ready" or (state == "old" or state == "both") and not md) then return true end
     S.AUTHORITY = false
     turnOff(ok and state or "unknown")
     -- an open panel hears it now, not at its next click
@@ -301,10 +301,9 @@ end
 S.EPOCHS_FILE = "MinidoracatEconomy/epochs.json"
 S.EPOCHS_KEEP = 60
 
-local function readEpochLines()
-    if not EC.Storage.clear(S.EPOCHS_FILE) then return nil end
-    local lines = EC.Storage.read(S.EPOCHS_FILE, 10000)
-    if not lines or (#lines == 0 and EC.Storage.exists(S.EPOCHS_FILE) ~= false) then return nil end
+-- The rows of an epochs.json, or nil when one is not what a start writes.
+function S.epochRows(lines)
+    local rows = {}
     for i, line in ipairs(lines) do
         local h = EC.jsonDecode(line)
         if type(h) ~= "table" or type(h.epoch) ~= "string" or h.epoch == ""
@@ -312,9 +311,16 @@ local function readEpochLines()
             or (h.n ~= nil and (type(h.n) ~= "number" or h.n < 1 or h.n ~= math.floor(h.n)))
             or (h.flagged ~= nil and type(h.flagged) ~= "table") then return nil end
         for _, epoch in ipairs(h.flagged or {}) do if type(epoch) ~= "string" then return nil end end
-        lines[i] = h
+        rows[i] = h
     end
-    return lines
+    return rows
+end
+
+local function readEpochLines()
+    if not EC.Storage.clear(S.EPOCHS_FILE) then return nil end
+    local lines = EC.Storage.read(S.EPOCHS_FILE, 10000)
+    if not lines or (#lines == 0 and EC.Storage.exists(S.EPOCHS_FILE) ~= false) then return nil end
+    return S.epochRows(lines)
 end
 
 local function writeEpochLines(lines, mine)
@@ -327,6 +333,20 @@ local function writeEpochLines(lines, mine)
     end
     rows[#rows + 1] = EC.jsonEncode(mine)
     return EC.Storage.commit(S.EPOCHS_FILE, rows, 10000, append, #lines)
+end
+
+-- Is this the new half of a history that an earlier release cut in two, its old half taken away since?
+-- A trim leaves 30 rows and more: fewer, and not from start 1 on, are such a half. A half that began with
+-- a trim lists starts whose events and logins the new folder never held.
+local function headless(rows)
+    local first = rows[1]
+    if not first or first.n == 1 or EC.Storage.exists("MinidoracatEconomy/migration.json") ~= false then return false end
+    if #rows < S.EPOCHS_KEEP / 2 then return first.n ~= nil end
+    local at = tonumber(first.epoch)
+    if not at or EC.Storage.exists("MinidoracatEconomy/events-" .. EC.dayKey(at) .. ".json") ~= false then return false end
+    local logins = EC.Storage.read("MinidoracatEconomy/identity/bindings.json", 1000000)
+    local row = logins and logins[1] and EC.jsonDecode(logins[1])
+    return logins ~= nil and (#logins == 0 or type(row) == "table" and (tonumber(row.at) or 0) > at)
 end
 
 -- Rollback points of epochs the bounded history has let go, `epoch -> loadedSeq`, oldest dropped
@@ -354,23 +374,23 @@ end
 function S.initModData()
     if not S.AUTHORITY then return nil end      -- off already; S.off keeps its reason
     md, S.off = nil, nil
+    local startedAt = EC.now()                  -- before the 42.22 files are brought over, which may take a while
     local root = ModData.getOrCreate(EC.MODDATA_KEY)
     local fileLines
     -- Every start writes its epoch to the file before the world may keep it. A world whose last start
     -- the file does not know belongs to other files: the folder was lost, swapped, or 42.22 ran again.
-    -- `...`: the paths about to be copied from the 42.22 tree, if any. Returns nil or why not.
+    -- `...`: the paths about to be copied from the 42.22 tree, if any, and the rows the file will hold when
+    -- they are not in one file yet. Returns nil or why not.
     local function mismatch(...)
-        fileLines = readEpochLines()
+        local moving, joined = ...
+        fileLines = joined or readEpochLines()
         if not fileLines then
             EC.log(S.EPOCHS_FILE .. " is unreadable or incomplete; look at " .. S.EPOCHS_FILE .. ".pending.json too")
             return "unknown"
         end
         local seen = type(root.meta) == "table" and root.meta.epoch
         -- A world Economy has never been saved in takes no 42.22 history another world left behind.
-        if not tonumber(seen) then
-            local moving = ...
-            return EC.Storage.foreign(moving, fileLines)
-        end
+        if not tonumber(seen) then return EC.Storage.foreign(moving, fileLines) end
         local oldest, realm
         for _, h in ipairs(fileLines) do
             if h.epoch == seen then return nil end
@@ -386,10 +406,11 @@ function S.initModData()
         return "files"
     end
     local ok, state = pcall(EC.Storage.state)
-    local why = not ok and "unknown" or state ~= "ready" and state ~= "old" and state or nil
-    if state == "old" then
-        local ran, done = pcall(EC.Storage.migrate, root, function(paths)
-            why = mismatch(paths)
+    local carry = state == "old" or state == "both"
+    local why = not ok and "unknown" or state ~= "ready" and not carry and state or nil
+    if ok and carry then
+        local ran, done = pcall(EC.Storage.migrate, root, function(paths, joined)
+            why = mismatch(paths, joined)
             return why == nil
         end)
         if not ran then EC.log("migration failed: " .. tostring(done)) end
@@ -401,6 +422,11 @@ function S.initModData()
     end
     why = why or mismatch()
     if why then turnOff(why); return nil end
+    if headless(fileLines) then
+        EC.log("WARNING: the records from before 42.23 (Lua/MinidoracatEconomy) are missing: the files here do not reach back to the first start " .. S.EPOCHS_FILE .. " lists."
+            .. " Economy runs, but shop prices and the item list may be back at their defaults, and reserved login names may be forgotten."
+            .. " To bring them back, stop the server, put that folder back and restart; the two are joined (README, 42.23 storage section)")
+    end
     -- A new process has confirmed nothing yet, and neither has a harness restart.
     durableSeq, durableAt, durableState, durablePolledAt, durableConfirmed = nil, nil, "idle", 0, false
     local prevMeta = type(root.meta) == "table" and root.meta or {}
@@ -471,7 +497,7 @@ function S.initModData()
         epoch = epoch,
         seq = prevSeq,
         loadedSeq = prevSeq,
-        startedAt = EC.now(),
+        startedAt = startedAt,
         history = history,
         archive = archive,
     }
@@ -1263,6 +1289,12 @@ function S.onInit(fn)
     initializers[#initializers + 1] = fn
 end
 
+-- What needs every module initialised, still before the first command, tick or heartbeat of this run.
+local starters = {}
+function S.onStarted(fn)
+    starters[#starters + 1] = fn
+end
+
 function S.onServerStarted()
     if not S.initModData() then return end
     lastCommandAt = {}
@@ -1271,6 +1303,10 @@ function S.onServerStarted()
         if not ok then
             EC.log("module init failed: " .. tostring(err))
         end
+    end
+    for _, fn in ipairs(starters) do
+        local ok, err = pcall(fn)
+        if not ok then EC.log("module start failed: " .. tostring(err)) end
     end
     S.pollDurable(true)
     EC.log("server ready version=" .. EC.VERSION .. " schema=" .. tostring(md.schemaVersion)

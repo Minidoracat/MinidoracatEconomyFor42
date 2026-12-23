@@ -399,7 +399,9 @@ end
 -- ---------- heartbeat ----------
 
 function X.heartbeat(ms)
-    local line = EC.jsonEncode({ ts = ms, epoch = md.meta.epoch, seq = md.meta.seq, realmId = md.meta.realmId })
+    -- `down`: the downtime this run found and dealt with, should its world never be saved (ECAuction)
+    local line = EC.jsonEncode({ ts = ms, epoch = md.meta.epoch, seq = md.meta.seq, realmId = md.meta.realmId,
+        down = md.auctions and md.auctions.down })
     if not EC.Storage.write(X.ROOT .. sep .. "heartbeat.json", { line }) then return false end
     lastHeartbeat = ms
     return true
@@ -448,8 +450,8 @@ function X.init(root)
         EC.log("epoch " .. h.epoch .. " crashed before saving; entries from seq " .. tostring(h.loadedSeq + 1) .. " are rolled back")
     end
     X.flush()                      -- startup lines go out immediately
-    -- No heartbeat here: the file still holds the previous run's last beat, and ECAuction's init
-    -- (which may run after this one) measures the downtime from it. The first tick writes it.
+    -- No heartbeat here: the file still holds the previous run's last beat, and ECAuction measures the
+    -- downtime from it once every module is initialised. The first tick writes it.
     lastHeartbeat = 0
 end
 
