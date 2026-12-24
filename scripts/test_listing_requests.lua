@@ -278,29 +278,48 @@ do
         check(warned and not blocked and kept == "previous-lines=1" and not R.direct() and not R.info().settingsError,
             "LQ-39e: the watcher flags a pending write until the file is readable again, never clearing the marker")
 
-        -- Reject the history AND the compensating write. A read failure cannot erase the refusal.
-        local oldSettings, oldHistory = copy(ctx.files()[SETTINGS]), #ctx.files()[R.FILE].lines
-        local wrote = false
-        EC.Storage.commit = function(path, ...)
-            if path == R.FILE or (path == SETTINGS and wrote) then return false end
-            if path == SETTINGS then wrote = true end
-            return commit(path, ...)
+        -- Reject the history AND putting the old settings back: the refused change is nowhere in the file.
+        local oldHistory = #ctx.files()[R.FILE].lines
+        local function refuseBoth()
+            local down = false
+            EC.Storage.commit = function(path, ...)
+                down = down or path == R.FILE
+                if down then return false end
+                return commit(path, ...)
+            end
+            local ok, why = R.configure("external", true, R.info().configRev, "lq-admin")
+            EC.Storage.commit = commit
+            return not ok and why == "file_write_failed" and settings().external == nil and not R.info().external
         end
-        local failed, why = R.configure("external", true, R.info().configRev, "lq-admin")
-        EC.Storage.commit = commit
-        local savedMarker = ctx.files()[marker]
-        local protected = savedMarker and savedMarker.lines[1] == "previous-lines=1" and savedMarker.lines[2] == oldSettings.lines[1]
+        local function asBefore()
+            return not R.info().external and not R.info().settingsError and settings().external == false
+                and #ctx.files()[R.FILE].lines == oldHistory and S.modData().listingGrant == nil
+        end
+        local first, second = refuseBoth(), nil
         settle()
-        ctx.files()[marker] = nil
-        settle()
-        local refused = not R.info().external and R.info().settingsError and #ctx.files()[R.FILE].lines == oldHistory
-        ctx.files()[marker] = savedMarker
+        first = first and asBefore()
+        second = refuseBoth()
         restart()
-        check(not failed and why == "file_write_failed" and protected and refused and not R.info().external and R.info().settingsError,
-            "LQ-39f: a double write failure cannot grant access on a later poll and the backup protects the restart")
-        ctx.files()[SETTINGS], ctx.files()[marker] = oldSettings, nil
+        check(first and second and asBefore(),
+            "LQ-39f: a change refused twice over opens nothing, and the next look or the next start writes the settings in force")
+        local third = refuseBoth()
+        writeSettings(EC.jsonEncode({ realm = R.realm, enabled = true, requireApproval = true, external = true }))
         settle()
-        assert(not R.info().external and not R.info().settingsError)
+        check(third and R.info().external and not R.info().settingsError,
+            "LQ-39g: the same change written into the file by hand after that is a hand edit")
+        assert(R.configure("external", false, R.info().configRev, "lq-admin"))
+        assert(refuseBoth())
+        local other = R.configure("requireApproval", false, R.info().configRev, "lq-admin")
+        check(other and R.direct() and not R.info().external and settings().external == false and settings().requireApproval == false,
+            "LQ-39h: another change can be made at once and brings nothing of the refused one")
+        assert(R.configure("requireApproval", true, R.info().configRev, "lq-admin"))
+        ctx.files()[SETTINGS] = nil
+        EC.Storage.commit = function(path, ...) return path ~= R.FILE and commit(path, ...) end
+        local none = not R.configure("external", true, R.info().configRev, "lq-admin")
+        EC.Storage.commit = commit
+        settle()
+        check(none and not R.info().external and not R.info().settingsError and settings().external == false,
+            "LQ-39i: refused where there was no settings file, it is made from the settings in force")
     end
 
     -- LQ-40: a file the server cannot take keeps the switches and is not rewritten

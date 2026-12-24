@@ -13,6 +13,9 @@ local REASONS = { policy = true, supply = true, compatibility = true }
 local history, cases, byId, latest, pending, batches, counts
 local ready, intent, enabled, requireApproval, external, externalSince, revision
 local SETTINGS, SETTINGS_LIMIT = X.ROOT .. "/listing/settings.json", 64
+-- What the settings file holds while the desk saves a change: no settings, so a change that was refused can
+-- never be taken for a hand edit. Whoever finds it there writes the settings in force.
+local SAVING = '{"saving":true}'
 local settingsSeen, settingsError
 local grant, world, seenChanges, lastRule, configRev, votesChanged
 local WINDOW = 512
@@ -135,12 +138,14 @@ end
 local function stop()
     ready = false
     EC.log("listing requests paused; check private history, pending writes and whitelist")
-    return false, "file_write_failed"
+    return false, "read_failed"
 end
 
 local function commit(line, append)
-    if F.commit(R.FILE, { line }, WINDOW + 1, append, history) then return true end
-    if not F.clear(R.FILE) then return stop() end
+    local ok, why = F.commit(R.FILE, { line }, WINDOW + 1, append, history)
+    if not ok and (not F.clear(R.FILE) or why == "kept" and not F.writable()) then return stop() end
+    -- (kept: the row is there and counts, now as at the next start, so it is not answered as refused)
+    if ok or why == "kept" then return true end
     return false, "file_write_failed"
 end
 
@@ -279,29 +284,16 @@ end
 
 local function writeSettings(d, lines, actor)
     local text = EC.jsonEncode(d)
-    if not F.commit(SETTINGS, { text }, SETTINGS_LIMIT, false, lines) then
+    if not F.commit(SETTINGS, { actor and SAVING or text }, SETTINGS_LIMIT, false, lines) then
         if not F.clear(SETTINGS) or not actor then settingsState(nil, true, false) end
         return false, "file_write_failed"
     end
     local ok, err = acceptSettings(d, text, actor or "settings.json")
-    if not ok and not actor then
+    if not actor then
         -- The automatic repair only closes a stale grant. Retry the journal, not the file write.
-        settingsState(nil, true, false)
-    elseif not ok then
-        -- Never treat a refused desk change as a hand edit on the next poll.
-        if not F.commit(SETTINGS, lines, SETTINGS_LIMIT, false, { text }) then
-            EC.log("listing settings rollback unconfirmed; check " .. SETTINGS)
-            if F.clear(SETTINGS) then
-                -- Failed before storage could leave its backup: keep the old values for restart recovery.
-                table.insert(lines, 1, "previous-lines=" .. tostring(#lines))
-                if not F.write(SETTINGS .. ".pending.json", lines) then
-                    EC.log("listing settings not protected; restore the file before restarting")
-                end
-            end
-            settingsState(text, true, false)
-        elseif #lines == 0 then
-            settingsState("", true, false)
-        end
+        if not ok then settingsState(nil, true, false) end
+    elseif ok or ready and #lines > 0 then      -- (stopped: the history may hold it, and says so at the next start)
+        F.commit(SETTINGS, ok and { text } or lines, SETTINGS_LIMIT, false, { SAVING })
     end
     return ok, err
 end
@@ -312,7 +304,7 @@ local function loadSettings(boot, expected)
     if not lines then settingsState(nil, true, false); return end
     if not boot and expected ~= text then return end
     local d = text and parseSettings(text)
-    if boot and (not text or (d and d.realm ~= R.realm)) then
+    if text == SAVING or boot and (not text or (d and d.realm ~= R.realm)) then
         writeSettings(currentSettings(), lines, nil)
     elseif not d or d.realm ~= R.realm then
         settingsState(text, true, false)
@@ -427,7 +419,7 @@ function R.configure(field, value, expected, actor)
     if expected ~= configRev then return false, "case_stale" end
     local text, lines = settingsText()
     if not lines then return false, "file_write_failed" end
-    if text and text ~= settingsSeen then return false, "case_stale" end
+    if text and text ~= settingsSeen and text ~= SAVING then return false, "case_stale" end
     local d = currentSettings()
     if d[field] == value and text and not settingsError then return true end
     d[field] = value

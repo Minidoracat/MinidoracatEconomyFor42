@@ -884,6 +884,126 @@ do
     check(S.off == nil and first == 1 and answers() == 3, "HU: lost answers are written again one by one, the rest at the next start")
 end
 
+-- ===== the desk changes a listing switch while the disk fails at any point of it =====
+do
+    local SET, open, look = Lx.DIR .. "/settings.json", getFileWriter, getFileReader
+    -- The k-th listing file opened for writing from here on goes wrong:
+    -- once, dead: it is not opened, nor any after it. cut: it is emptied, and what is written to it is lost.
+    -- blink, blind: it is written, but the next look at it fails, or every one.
+    local function jam(k, mode)
+        local n, hidden = 0, nil
+        getFileWriter = function(path, create, append)
+            if not string.find(path, "/listing", 1, true) then return open(path, create, append) end
+            n = n + 1
+            if n < k or n > k and mode ~= "dead" then return open(path, create, append) end
+            if mode == "once" or mode == "dead" then return nil end
+            if mode ~= "cut" then hidden = path; return open(path, create, append) end
+            open(path, create, append)
+            return { write = function() end, writeln = function() end, close = function() end }
+        end
+        getFileReader = function(path, create)
+            if path ~= hidden then return look(path, create) end
+            if mode == "blink" then hidden = nil end
+        end
+        return function() getFileWriter, getFileReader = open, look; return n end
+    end
+    local function change(field, value) return Lq.configure(field, value, Lq.info().configRev, "boss") end
+    local function pendingOf(path) return (disk[path .. ".pending.json"] or "") ~= "" end
+    local WAS = { enabled = true, requireApproval = true, external = false }
+    -- what the desk shows and what a player may do: `value` for this switch, the old value for the others
+    local function inForce(field, value)
+        local info = Lq.info()
+        for name, was in pairs(WAS) do
+            local want = was
+            if name == field then want = value end
+            if info[name] ~= want then return false end
+        end
+        return info.error == nil and Lq.direct() == (field == "requireApproval" and not value)
+    end
+    local function filed()
+        local info, file = Lq.info(), EC.jsonDecode(disk[SET] or "")
+        for name in pairs(WAS) do if not file or file[name] ~= info[name] then return false end end
+        return info.settingsError == false
+    end
+    local function ask(name) return Lq.create(name, "LqMod.Gizmo1", "Communications") end
+
+    fresh(); ask("ann")
+    local lift = jam(1000)
+    assert(change("requireApproval", false))
+    local opens, wrong, tried, refused, stopped = lift(), {}, 0, 0, 0
+    for _, case in ipairs({ { "enabled", true }, { "requireApproval", true }, { "external", false }, { "external", true } }) do
+        local field, was = case[1], case[2]
+        for _, mode in ipairs({ "once", "dead", "cut", "blink", "blind" }) do
+            for k = 1, opens do
+                for _, after in ipairs({ "poll", "restart", "crash", "requests, restart", "again, restart", "other, crash", "restart, listing files still refused" }) do
+                    fresh(); ask("ann")
+                    local saved, label = deep(world()), field .. " " .. tostring(was) .. ", " .. mode .. " " .. k .. ", " .. after
+                    if was ~= WAS[field] then assert(change(field, was)) end
+                    local function bad(why) wrong[#wrong + 1] = label .. ": " .. why end
+                    lift = jam(k, mode)
+                    local ok, why = change(field, not was)
+                    local locked, value = Lq.locked(), was
+                    tried = tried + 1
+                    if ok then value = not was
+                    elseif locked then
+                        stopped = stopped + 1
+                        if why ~= "read_failed" or Lq.direct() then bad("stopped, answered " .. tostring(why)) end
+                    else
+                        refused = refused + 1
+                        if why ~= "file_write_failed" then bad("refused, answered " .. tostring(why)) end
+                    end
+                    if not locked and not inForce(field, value) then bad("not what the desk was told") end
+                    -- (three files are opened for the settings, three for the history, three for the settings again)
+                    if mode == "blink" and k == 6 and not ok then bad("the history has it, and it was not looked at twice") end
+                    if string.find(disk[SET] or "", '"' .. field .. '":' .. tostring(not was), 1, true) and not ok then bad("refused, but in the file") end
+                    if string.find(after, "still refused", 1, true) then
+                        lift(); lift = jam(1, "dead")
+                        assert(start())
+                        if not locked and not inForce(field, value) then bad("in force at a start that cannot write") end
+                        for _ = 1, 2 do tick(S.WATCH_MS + 1) end
+                    end
+                    lift()
+                    local other = after == "other, crash" and not locked and not pendingOf(SET)
+                    if string.find(after, "requests", 1, true) and not locked and Lq.info().enabled and Lq.info().requireApproval then
+                        for i = 1, 3 do if not Lq.participate("voter" .. i, Lq.latest("LqMod.Gizmo1").id, "support") then bad("takes no votes") end end
+                    elseif after == "again, restart" and not locked and not pendingOf(SET) then
+                        if not change(field, not was) then bad("cannot be asked for again") end
+                        value = not was
+                    elseif other then       -- another switch, refused as well: nothing of the first one comes back with it
+                        lift = jam(4, "dead")
+                        if Lq.configure(field == "enabled" and "requireApproval" or "enabled", false, Lq.info().configRev, "boss") then bad("the other one accepted") end
+                        lift()
+                    end
+                    if string.find(after, "crash", 1, true) then assert(start(saved)) elseif string.find(after, "restart", 1, true) then assert(start()) end
+                    for _ = 1, 3 do tick(S.WATCH_MS + 1) end
+                    if pendingOf(Lq.FILE) then
+                        if not locked or not Lq.locked() or Lq.direct() then bad("not stopped") end
+                    elseif not locked then
+                        if string.find(after, "crash", 1, true) and field == "external" then value = false end      -- a grant in no save is none
+                        if not inForce(field, value) then bad("not kept") end
+                        if not filed() and not (pendingOf(SET) and Lq.info().settingsError) then bad("the file does not follow") end
+                    elseif after ~= "poll" and (Lq.locked() or not filed()) then bad("the file does not follow after the stop")
+                    elseif Lq.info().external then bad("open after the stop") end
+                end
+            end
+        end
+    end
+    check(#wrong == 0 and refused > 0 and stopped > 0, "HU: a listing switch the desk changes while the disk fails is what the desk was told, now, at the next start and in the file: "
+        .. tried .. " tried, " .. refused .. " refused, " .. stopped .. " stopped" .. (wrong[1] and " (" .. #wrong .. " wrong, " .. wrong[1] .. ")" or ""))
+
+    fresh(); ask("ann")
+    local write = F.write
+    F.write = function(path, ...)
+        local ok = write(path, ...)
+        if path == Lq.FILE then marker = true; disk = { [ROOT .. "epochs.json"] = '{"epoch":"1700000000000","n":1}\n' } end
+        return ok
+    end
+    local ok, why = change("requireApproval", false)
+    F.write = write
+    check(not ok and why == "read_failed" and Lq.locked() and not Lq.direct() and count(disk) == 1,
+        "HU: with another folder put there in the middle of it the desk is not told that it is saved")
+end
+
 -- ===== what is still owed after the stop =====
 do
     fresh()

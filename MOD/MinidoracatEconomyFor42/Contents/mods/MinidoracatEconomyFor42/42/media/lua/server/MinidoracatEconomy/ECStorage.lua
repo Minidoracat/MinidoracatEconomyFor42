@@ -718,7 +718,7 @@ function F.commit(path, lines, limit, ...)
     end
     if F.write(pending, {}) then return true end
     EC.log("could not clear " .. pending)
-    return false
+    return false, "kept"        -- the file does hold the rows
 end
 
 return F
