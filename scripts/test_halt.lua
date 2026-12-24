@@ -950,15 +950,28 @@ do
     local function change(field, value) return Lq.configure(field, value, Lq.info().configRev, "boss") end
     local function pendingOf(path) return (disk[path .. ".pending.json"] or "") ~= "" end
     local WAS = { enabled = true, requireApproval = true, external = false }
-    -- what the desk shows and what a player may do: `value` for this switch, the old value for the others
-    local function inForce(field, value)
+    -- what the desk shows and what a player may do
+    local function runs(want)
         local info = Lq.info()
-        for name, was in pairs(WAS) do
-            local want = was
-            if name == field then want = value end
-            if info[name] ~= want then return false end
+        for name in pairs(WAS) do if info[name] ~= want[name] then return false end end
+        return info.error == nil and Lq.direct() == not want.requireApproval
+    end
+    -- `value` for this switch, the old value for the others
+    local function inForce(field, value)
+        local want = deep(WAS)
+        want[field] = value
+        return runs(want)
+    end
+    -- the last switches that reached the history; opened to other tools only with the grant that `root` has saved
+    local function landed(root)
+        local want = WAS
+        for line in string.gmatch(disk[Lq.FILE], "[^\n]+") do
+            local e = EC.jsonDecode(line)
+            if e and e.op == "config" then
+                want = { enabled = e.enabled, requireApproval = e.requireApproval, external = e.external and e.grant == root.listingGrant }
+            end
         end
-        return info.error == nil and Lq.direct() == (field == "requireApproval" and not value)
+        return want
     end
     local function filed()
         local info, file = Lq.info(), EC.jsonDecode(disk[SET] or "")
@@ -1017,15 +1030,18 @@ do
                         if Lq.configure(field == "enabled" and "requireApproval" or "enabled", false, Lq.info().configRev, "boss") then bad("the other one accepted") end
                         lift()
                     end
-                    if string.find(after, "crash", 1, true) then assert(start(saved)) elseif string.find(after, "restart", 1, true) then assert(start()) end
+                    local crash = string.find(after, "crash", 1, true)
+                    local want = landed(crash and saved or world())
+                    if crash then assert(start(saved)) elseif string.find(after, "restart", 1, true) then assert(start()) end
                     for _ = 1, 3 do tick(S.WATCH_MS + 1) end
                     if pendingOf(Lq.FILE) then
                         if not locked or not Lq.locked() or Lq.direct() then bad("not stopped") end
                     elseif not locked then
-                        if string.find(after, "crash", 1, true) and field == "external" and not granted then value = false end      -- a grant in no save is none
+                        if crash and field == "external" and not granted then value = false end      -- a grant in no save is none
                         if not inForce(field, value) then bad("not kept") end
                         if not filed() and not (pendingOf(SET) and Lq.info().settingsError) then bad("the file does not follow") end
                     elseif after ~= "poll" and (Lq.locked() or not filed()) then bad("the file does not follow after the stop")
+                    elseif after ~= "poll" and not runs(want) then bad("not what the history holds after the stop")
                     elseif Lq.info().external then bad("open after the stop") end
                 end
             end
