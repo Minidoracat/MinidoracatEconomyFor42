@@ -666,7 +666,7 @@ end
 -- What writeln adds to a file: Kahlua counts UTF-16 units, the file holds UTF-8, and "?" for half a pair.
 function F.rowBytes(text)
     local bytes = #text + #lineSeparator()
-    if utf8 or not string.find(text, "[^%c -~]") then return bytes end      -- (the offline Lua runtime counts bytes)
+    if utf8 or string.find(text, "^[%c -~]*$") then return bytes end      -- (the offline Lua runtime counts bytes)
     local high = false
     for i = 1, #text do
         local c = string.byte(text, i)
