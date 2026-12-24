@@ -1347,6 +1347,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a pause between two buy 
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: a pause between two players' survival rewards, before the mailbox is tidied and the listing files are written (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: the journal of ended rental consents at a pause (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: a pause between two rentals (scenario HU)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: a pause between two outside listing decisions, and between two lost answers (scenario HU)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")

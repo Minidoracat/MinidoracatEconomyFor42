@@ -117,12 +117,15 @@ local function process(id, prior)
     delivered[id] = true
 end
 
+-- Between two decisions Economy may stop: what is not begun waits for the next start.
 local function poll()
-    if not S.storageActive() then return end
     if EC.countKeys(settling) > 0 then
         local previous = settling
         settling = {}
-        for id, line in pairs(previous) do process(id, line) end
+        for id, line in pairs(previous) do
+            if not S.nextWork() then return end
+            process(id, line)
+        end
         return
     end
     local ok, list = pcall(listFilesInZomboidLuaDirectory, IN)
@@ -136,6 +139,7 @@ local function poll()
         local id = string.match(name, "^([a-z0-9_%-]+)%.json$")
         if id and #id <= 48 and not delivered[id] and not reserved[id]
             and not string.match(id, "^com%d$") and not string.match(id, "^lpt%d$") then
+            if not S.nextWork() then return end
             if R.receipt(id) then
                 if repairs < 4 then process(id, nil); repairs = repairs + 1 end
             else

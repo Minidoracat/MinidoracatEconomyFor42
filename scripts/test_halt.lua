@@ -559,6 +559,48 @@ do      -- payments that waited for the world save, proven at last
     check(first == 1 and S.off == nil, "HU: of several payments the world save has just proven, one is told when the pause marker goes up, the next not begun")
 end
 
+-- ===== listing decisions and settings =====
+local Lq, Lx, F = EC.ListingRequests, EC.ListingExchange, EC.Storage
+do
+    fresh()
+    local Codec = EC.Codec
+    assert(Lq.configure("external", true, Lq.info().configRev, "boss"))
+    local types = { "LqMod.Gizmo1", "LqMod.Gizmo2", "LqMod.Gizmo3" }
+    local ids = { "one", "two", "three" }
+    for i, fullType in ipairs(types) do
+        assert(Lq.create("ann", fullType, "Communications"))
+        local c = Lq.latest(fullType)
+        disk[Lx.DIR .. "/decisions/" .. ids[i] .. ".json"] = EC.jsonEncode({ schema = 1, realm = Lq.realm, epoch = Lq.epoch, batchId = ids[i],
+            ruleRev = Codec.ruleRev(), expiresAt = H.now() + 120000, action = "deny", reason = "policy", cases = { { id = c.id, fullType = fullType, rev = c.rev } } }) .. "\n"
+    end
+    tick(2100)
+    local calls = during(Lq, "host", 1)
+    tick(2100); tick(2100)
+    local n, done, waiting = calls(), 0, 0
+    for i, fullType in ipairs(types) do
+        local receipt = disk[Lx.DIR .. "/receipts/" .. ids[i] .. ".json"]
+        if receipt and string.find(receipt, '"applied"', 1, true) and Lq.latest(fullType).status == "denied" then done = done + 1
+        elseif not receipt and Lq.latest(fullType).status == "pending" then waiting = waiting + 1 end
+    end
+    check(S.off == "switch" and n == 1 and done == 1 and waiting == 2,
+        "HU: the outside listing decision being carried out when the pause marker goes up is answered, the next ones not begun")
+    assert(start()); for _ = 1, 3 do tick(2100) end
+    local expired = 0
+    for i in ipairs(types) do
+        if string.find(disk[Lx.DIR .. "/receipts/" .. ids[i] .. ".json"] or "", '"expired"', 1, true) then expired = expired + 1 end
+    end
+    check(expired == 2 and Lq.info().error == nil, "HU: the next start answers those as expired: a decision never outlives the run it was made for")
+    local function answers() local n = 0; for _, id in ipairs(ids) do if disk[Lx.DIR .. "/receipts/" .. id .. ".json"] then n = n + 1 end end return n end
+    for _, id in ipairs(ids) do disk[Lx.DIR .. "/receipts/" .. id .. ".json"] = nil end
+    assert(start())
+    calls = during(F, "commit", 1)
+    tick(2100)
+    calls()
+    local first = answers()
+    assert(start()); tick(2100)
+    check(S.off == nil and first == 1 and answers() == 3, "HU: lost answers are written again one by one, the rest at the next start")
+end
+
 -- ===== back to the plain harness =====
 fresh()
 for _, name in ipairs(REPLACED) do _G[name] = kept[name] end
