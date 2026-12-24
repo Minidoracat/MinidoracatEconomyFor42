@@ -181,6 +181,7 @@ function listFilesInZomboidLuaDirectory(dir)
 end
 -- 假二進位檔：getFileInput(path) 回 DataInputStream 形狀（available／skipBytes／read／close）；文字檔也讀得到，每列以 LF 結尾
 binFiles = {}                    -- path -> byte string（全域：主函式已逼近 200 個 local）
+function lineSeparator() return "\n" end
 function getFileInput(path)
     local data = binFiles[path]
     if not data then
@@ -1358,6 +1359,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 7    -- +7: 同一商品兩張租約
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 7    -- +7: 寫到一半的紀錄同一次開服就看得出來、舊日檔暫時讀不到時新的一天等、每輪看的檔數有上限、開服途中換資料夾（HU）
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: 同一商品兩張租約到期、兩筆同意日誌補寫，各停在兩件之間（HU）
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: a listing switch the desk was refused is never found in the settings file (LQ-39f..i, HU)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: the bytes a row takes in the file are counted; another folder at the first row of a start (scenario HU)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")

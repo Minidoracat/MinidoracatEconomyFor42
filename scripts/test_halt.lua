@@ -9,7 +9,7 @@ local ROOT = "MinidoracatEconomy/"
 local NEWP, OLDP = base .. "/mod_storage/minidoracateconomyfor42/", base .. "/Lua/"
 
 local REPLACED = { "fileExists", "cacheFileExists", "getFileWriter", "getFileReader", "getFileInput", "getModStorage",
-    "listFilesInZomboidLuaDirectory" }
+    "listFilesInZomboidLuaDirectory", "lineSeparator" }
 local kept = {}
 for _, name in ipairs(REPLACED) do kept[name] = _G[name] end
 local plainLog = EC.log
@@ -29,6 +29,7 @@ function fileExists(path)
     if string.sub(path, 1, #OLDP) == OLDP then return under(old, string.sub(path, #OLDP + 1)) end
     return false
 end
+function lineSeparator() return EOL end
 -- the engine answers with the 42.22 file where the new folder has none
 local function bytesOf(path) return disk[path] or old[path] end
 function cacheFileExists(path) return bytesOf(path) ~= nil end
@@ -276,6 +277,32 @@ do      -- a file whose end cannot be read, with and without the pause marker
     local input, F = getFileInput, EC.Storage
     fresh()
     check(F.terminatedSize(ROOT .. "none.json") == 0, "HU: a file that is not there yet has no end to look at")
+    -- two files of one name, both without a last line end: the engine answers with the other one once
+    disk[ROOT .. "two.json"], old[ROOT .. "two.json"] = '{"new":1000}', '{}'
+    local input, first = getFileInput, true
+    getFileInput = function(p)
+        if not first then return input(p) end
+        first = false
+        local mine = disk[p]; disk[p] = nil
+        local other = input(p); disk[p] = mine
+        return other
+    end
+    local mixed = { F.terminatedSize(ROOT .. "two.json") }
+    getFileInput = input
+    local told, size = F.terminatedSize(ROOT .. "two.json")
+    check(#mixed == 0 and told == false and size == 12, "HU: the size of a file is not taken from the one of that name in the 42.22 folder")
+    old = {}
+    -- as in the game: a string counts UTF-16 units there, string.byte gives one
+    local byte, runtime = string.byte, utf8
+    local function takes(...)
+        local units = { ... }
+        utf8, string.byte = nil, function(_, i) return units[i] end
+        local n = F.rowBytes(string.rep("\200", #units))
+        utf8, string.byte = runtime, byte
+        return n - 1
+    end
+    check(takes(65, 28450, 233) == 6 and takes(55357, 56832, 65) == 5 and takes(55357, 65) == 2 and takes(56832) == 1 and F.rowBytes("ab") == 3,
+        "HU: a row is counted in the bytes it takes in the file")
     for _, blind in ipairs({ function() return nil end, function(...)
         local i = input(...); i.skipBytes = function() return 0 end; return i
     end }) do
@@ -346,6 +373,12 @@ do      -- a full disk takes a part of what is written, and nobody says so
     check(string.sub(disk[path], #first + 21, #first + 21) == "\n" and EC.jsonDecode(string.gsub(tail, "\n$", "")).txId == tx,
         "HU: after a row the disk took half of, the next one stands on its own line in the same run too")
     check(told, "HU: and that the file misses something is known")
+    fresh(); EOL = "\r\n"
+    X.enqueue(path, "{}"); tick()
+    for _ = 1, 9 do X.enqueue(path, "{}") end
+    short(path, function(new) return string.sub(new, 1, -5) end)
+    tick()
+    check(failed(path) and disk[path] == string.rep("{}\r\n", 9), "HU: a short row the disk did not take is missed behind rows that take more bytes than they have characters")
     for _, case in ipairs({
         { "the first of two rows", "", function(new) return string.match(new, "^[^\n]*\n") end },
         { "the line end of an old row", '{"old":1}', function() return "\n" end },
@@ -420,16 +453,23 @@ do      -- the marker goes up while a start writes its first row
     getFileWriter = writer
     local whole = disk[path .. ".pending.json"] == ""
     check(S.off == "switch" and whole and start(saved), "HU: a pause marker that goes up while a start writes its first row leaves nothing for the next start to stumble on")
-    fresh()
-    local write, other = EC.Storage.write, '{"epoch":"1700000000000","n":1}\n'
-    EC.Storage.write = function(p, ...)
-        local ok = write(p, ...)
-        if p == path .. ".pending.json" and not marker then marker = true; disk = { [path] = other } end
-        return ok
+    local write = EC.Storage.write
+    for _, case in ipairs({ { "another folder" }, { "a folder with the same start of another world" }, { "a folder whose first row is cut short, at the first start of a world,", true } }) do
+        fresh()
+        local other = '{"epoch":"1700000000000","n":1}\n'
+        if string.find(case[1], "same start", 1, true) then other = EC.jsonEncode({ epoch = world().meta.epoch, n = 1, realm = "realm-2" }) .. "\n" end
+        local from
+        if case[2] then other, from, disk = '{"epoch":"17', {}, {} end
+        EC.Storage.write = function(p, ...)
+            local ok = write(p, ...)
+            if p == path .. ".pending.json" and not marker then marker = true; disk = { [path] = other, [p] = other } end
+            return ok
+        end
+        start(from); tick()
+        EC.Storage.write = write
+        check(S.off ~= nil and count(disk) == 2 and disk[path] == other and disk[path .. ".pending.json"] == other,
+            "HU: " .. case[1] .. " put there in the middle of that is left alone")
     end
-    start(); tick()
-    EC.Storage.write = write
-    check(S.off ~= nil and count(disk) == 1 and disk[path] == other, "HU: another folder put there in the middle of that is left alone")
 end
 
 -- ===== players with a claimed letter =====

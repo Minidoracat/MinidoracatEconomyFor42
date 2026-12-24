@@ -346,10 +346,13 @@ end
 -- none: then the engine answers with the 42.22 file of that name (here).
 local starting              -- S.initModData found that the folder fits this world and writes this start's row: the rows around it
 function S.ownFolder()
-    local lines = EC.Storage.here(S.EPOCHS_FILE) and EC.Storage.read(S.EPOCHS_FILE, 10000)
+    local here = EC.Storage.here(S.EPOCHS_FILE)
+    if not here then return starting ~= nil and starting.before == nil end
+    local lines = EC.Storage.read(S.EPOCHS_FILE, 10000)
     local newest = lines and #lines > 0 and EC.jsonDecode(lines[#lines])
-    if type(newest) ~= "table" then return starting ~= nil and starting.before == nil end
-    if starting then return newest.epoch == starting.mine or starting.before ~= nil and newest.epoch == starting.before.epoch end
+    if type(newest) ~= "table" then return false end
+    local function is(row) return row ~= nil and newest.epoch == row.epoch and newest.realm == row.realm end
+    if starting then return is(starting.mine) or is(starting.before) end
     return md ~= nil and newest.epoch == md.meta.epoch and newest.realm == md.meta.realmId
 end
 
@@ -492,7 +495,7 @@ function S.initModData()
     local epoch = tostring(EC.now())
     local realmId = type(prevMeta.realmId) == "string" and prevMeta.realmId or ("realm-" .. epoch)
     local mine = { epoch = epoch, loadedSeq = prevSeq, n = lastN + 1, flagged = #flagged > 0 and flagged or nil, realm = realmId }
-    starting = { before = fileLines[#fileLines], mine = epoch }
+    starting = { before = fileLines[#fileLines], mine = mine }
     local kept = writeEpochLines(fileLines, mine)
     starting = nil
     if not kept then

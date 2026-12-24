@@ -211,10 +211,10 @@ function X.flush(...)
                 if not writer then return false end
                 -- a last row without its line end (a crash, an editor) would take the next one onto its line
                 if size == false then writer:write("\n") end
-                local least = bytes or 0        -- a character is one byte or more
+                local least = (bytes or 0) + (size == false and 1 or 0)
                 for i = 1, take do
                     writer:writeln(entry.lines[i])
-                    least = least + #entry.lines[i] + 1
+                    least = least + EC.Storage.rowBytes(entry.lines[i])
                 end
                 writer:close()
                 writer = nil

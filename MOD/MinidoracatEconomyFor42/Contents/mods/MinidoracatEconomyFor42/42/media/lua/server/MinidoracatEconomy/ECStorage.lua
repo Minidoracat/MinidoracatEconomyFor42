@@ -658,7 +658,23 @@ end
 -- F.read, two looks have to agree where the 42.22 folder has this name too.
 function F.terminatedSize(path)
     local bytes, all = sizeOnce(path)
-    if at(OLD, path) == false or sizeOnce(path) == bytes then return bytes, all end
+    if at(OLD, path) == false then return bytes, all end
+    local again, allAgain = sizeOnce(path)
+    if again == bytes and allAgain == all then return bytes, all end
+end
+
+-- What writeln adds to a file: Kahlua counts UTF-16 units, the file holds UTF-8, and "?" for half a pair.
+function F.rowBytes(text)
+    local bytes = #text + #lineSeparator()
+    if utf8 or not string.find(text, "[^%c -~]") then return bytes end      -- (the offline Lua runtime counts bytes)
+    local high = false
+    for i = 1, #text do
+        local c = string.byte(text, i)
+        local low = c >= 56320 and c < 57344
+        bytes = bytes + (c < 128 and 0 or c < 2048 and 1 or low and (high and 2 or 0) or c >= 55296 and c < 56320 and 0 or 2)
+        high = c >= 55296 and c < 56320
+    end
+    return bytes
 end
 
 -- PrintWriter does not report all failures. Check the entire result, not just its last line.
