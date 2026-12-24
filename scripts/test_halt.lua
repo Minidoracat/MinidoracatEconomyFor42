@@ -527,6 +527,38 @@ do
     S.durableStatus = status
     check(#journal > 0 and kept and disk[E.JOURNAL_FILE] == "", "HU: the journal of ended rental consents is not cleared once the pause marker is up, but at the next start")
 end
+do
+    fresh()
+    local src, names = product(), { "ann", "bea", "cid" }
+    for _, name in ipairs(names) do rent(src, name); renew(src, name, true) end
+    tick(E.STEP_MS + 1)
+    local function left() local n = {}; for i, name in ipairs(names) do n[i] = L.getBalance(name, "survivor").available end return table.concat(n, " ") end
+    local before, calls = left(), during(L, "post", 1)
+    tick(25 * 3600000); tick()
+    local n, one = calls(), left()
+    local events = rows('"type":"entitlement.order"')
+    for _ = 1, 2 do assert(start()); product(); for _ = 1, 3 do tick(E.STEP_MS + 1) end end
+    check(before == "90 90 90" and n == 1 and one ~= before and events == 4 and S.off == nil,
+        "HU: the rental being renewed when the pause marker goes up is renewed whole, the next one not begun")
+    check(left() == "80 80 80" and rows('"type":"entitlement.order"') == 6 and L.conservation("survivor") == 0,
+        "HU: the next start renews the others, each once")
+end
+do      -- payments that waited for the world save, proven at last
+    fresh()
+    local src, names = product(), { "ann", "bea", "cid" }
+    for _, name in ipairs(names) do rent(src, name) end
+    local status, seen = S.durableStatus, 0
+    S.durableStatus = function() return { seq = 1e9 } end
+    src.onEntitlementChanged(function() seen = seen + 1; if seen == 1 then marker = true end end)
+    tick(E.STEP_MS + 1); tick()
+    local first = seen
+    marker = false
+    assert(start()); product()
+    tick(E.STEP_MS + 1); tick(E.STEP_MS + 1)
+    S.durableStatus = status
+    check(first == 1 and S.off == nil, "HU: of several payments the world save has just proven, one is told when the pause marker goes up, the next not begun")
+end
+
 -- ===== back to the plain harness =====
 fresh()
 for _, name in ipairs(REPLACED) do _G[name] = kept[name] end

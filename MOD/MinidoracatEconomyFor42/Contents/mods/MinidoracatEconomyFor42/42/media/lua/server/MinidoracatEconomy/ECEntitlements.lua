@@ -1778,6 +1778,7 @@ local function settleWaiting(now, w)
     local keys = {}
     for k in pairs(waiting) do keys[#keys + 1] = k end
     for _, k in ipairs(keys) do
+        if not S.nextWork() then return end     -- the rest of the rows wait for the next start
         local ref = waiting[k]
         local row = ref and rowOf(ref.m, ref.u, ref.p)
         if row then
@@ -1821,7 +1822,7 @@ function E.onTick()
     for _ = 1, n do
         if cursor > #leaseRefs then cursor = 1 end
         local ref = leaseRefs[cursor]
-        if ref == nil then break end
+        if ref == nil or not S.nextWork() then break end
         if visitLease(ref, now, w) then
             cursor = cursor + 1
         else
