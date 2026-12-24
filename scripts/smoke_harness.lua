@@ -1352,11 +1352,9 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: a pause between two play
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: the journal of ended rental consents at a pause (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: a pause between two rentals (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: a pause between two outside listing decisions, and between two lost answers (scenario HU)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: a refused listing setting left on the disk (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: the save interval and a late item notice after the stop (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 12   -- +12: 一批寫檔時逐檔再確認資料夾、檔尾讀不到就等、多天順序、相近檔名不動、開服第一列寫完（HU）
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 7    -- +7: 同一商品兩張租約、等存檔的付款、外部 MOD 付款、市場到期、手改設定檔、紀錄重看，各停在兩件之間（HU）
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: 被拒絕的上架設定：磁碟恢復就寫回、歷程其實寫進去了、舊版早已收下（HU）
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")

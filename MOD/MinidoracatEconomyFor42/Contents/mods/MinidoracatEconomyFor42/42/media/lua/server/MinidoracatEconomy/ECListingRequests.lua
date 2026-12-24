@@ -269,7 +269,6 @@ local function acceptSettings(d, text, actor)
         auditSetting("external", old.external, d.external, actor)
     end
     if not d.external then world.listingGrant = nil end
-    world.listingRefused = nil
     if refresh then
         S.broadcast("market.whitelist", { at = EC.now(), enabled = enabled, requireApproval = requireApproval,
             error = not Codec.currentRuleRev() and "read_failed" or nil })
@@ -291,8 +290,6 @@ local function writeSettings(d, lines, actor)
     elseif not ok then
         -- Never treat a refused desk change as a hand edit on the next poll.
         if not F.commit(SETTINGS, lines, SETTINGS_LIMIT, false, { text }) then
-            -- for loadSettings: the file says it and nobody accepted it; `was` is what held then
-            world.listingRefused = { text = text, was = EC.jsonEncode(currentSettings()), n = revision }
             EC.log("listing settings rollback unconfirmed; check " .. SETTINGS)
             if F.clear(SETTINGS) then
                 -- Failed before storage could leave its backup: keep the old values for restart recovery.
@@ -314,17 +311,11 @@ local function loadSettings(boot, expected)
     local text, lines = settingsText()
     if not lines then settingsState(nil, true, false); return end
     if not boot and expected ~= text then return end
-    local d, refused = text and parseSettings(text), world.listingRefused
+    local d = text and parseSettings(text)
     if boot and (not text or (d and d.realm ~= R.realm)) then
         writeSettings(currentSettings(), lines, nil)
     elseif not d or d.realm ~= R.realm then
         settingsState(text, true, false)
-    elseif refused and text == refused.text and revision <= refused.n + 1 then
-        -- One row more than then can be the refused change itself, on the disk after all. More: an earlier
-        -- release, which does not know of the refusal, has long taken it in.
-        local was = parseSettings(refused.was)
-        was.external = was.external and hostEnabled()
-        if writeSettings(was, lines, nil) then EC.log("listing settings put back: " .. SETTINGS .. " still held a refused change") end
     elseif d.external and (grant ~= world.listingGrant or (external and not hostEnabled())) then
         -- A rollback of either store cannot turn an unchanged external=true into a new grant.
         d.external = false
@@ -338,10 +329,7 @@ S.watchFile(SETTINGS, function()
     local text, lines = settingsText()
     if not lines and ready and not settingsError then settingsState(nil, true, false) end
     return text
-end, function()
-    -- a refused change still in the file is looked at every time, until the disk lets loadSettings put it back
-    return not world.listingRefused and settingsSeen or nil
-end, function(text)
+end, function() return settingsSeen end, function(text)
     loadSettings(false, text)
 end)
 
