@@ -636,12 +636,13 @@ function F.clear(path)
 end
 
 local function sizeOnce(path)
-    local input
+    local input, all
     local ok, bytes = pcall(function()
         input = getFileInput(path)
         -- (a call on nil is an engine error in the console, inside a pcall as well)
         if not input then return F.exists(path) == false and 0 or nil end
         local n = input:available()
+        all = n
         if n == 0 then return 0 end
         if n >= 2147483647 or input:skipBytes(n - 1) ~= n - 1 then return nil end
         local last = input:read()
@@ -649,15 +650,15 @@ local function sizeOnce(path)
         if last >= 0 then return false end
     end)
     if input then pcall(function() input:close() end) end
-    if ok then return bytes end
+    if ok then return bytes, all end
 end
 
 -- A text reader loses the final line terminator. Only append in place after seeing the LF.
--- The size, 0 where there is no row; false: the last row has no LF; nil: cannot be told. As in F.read, two
--- looks have to agree where the 42.22 folder has this name too.
+-- The size, 0 where there is no row; false and the size: the last row has no LF; nil: cannot be told. As in
+-- F.read, two looks have to agree where the 42.22 folder has this name too.
 function F.terminatedSize(path)
-    local bytes = sizeOnce(path)
-    if at(OLD, path) == false or sizeOnce(path) == bytes then return bytes end
+    local bytes, all = sizeOnce(path)
+    if at(OLD, path) == false or sizeOnce(path) == bytes then return bytes, all end
 end
 
 -- PrintWriter does not report all failures. Check the entire result, not just its last line.

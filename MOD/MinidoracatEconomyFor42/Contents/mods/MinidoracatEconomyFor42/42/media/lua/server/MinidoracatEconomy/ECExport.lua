@@ -43,7 +43,6 @@ local lastHeartbeat = 0
 local writerWarned = {}
 local failedPaths = {}
 local wroteLast = false               -- what was queued when Economy went off is dealt with
-local ended = {}                      -- path -> true: this start knows that its last row has a line end
 local publicViews, adminViews, ownerViews = {}, {}, {}
 local viewsDirty = false
 
@@ -153,16 +152,17 @@ local function openWriter(path)
 end
 
 -- The website service reads the day files in order and never goes back to one: while rows of a day are
--- still queued, the next day's file waits. Not for a day that cannot be written at all yet.
+-- still queued, the next day's file waits. Not for a day whose old file cannot be brought over yet, and
+-- not when this is the last chance (`last`).
 local function dayOf(path)
     return string.match(path, "/events%-(%d%d%d%d%d%d%d%d)%.json$")
 end
-local function heldBack(path)
+local function heldBack(path, last)
     local day = dayOf(path)
     if not day then return false end
     for other, entry in pairs(queueIndex) do
         local before = dayOf(other)
-        if before and before < day and not entry.waiting then return true end
+        if before and before < day and entry.waiting ~= "folder" and not (last and entry.waiting) then return true end
     end
     return false
 end
@@ -181,15 +181,16 @@ local function closeDays(today)
     end
 end
 
--- The tick budget is shared by all paths. A partial path rotates to the back so a continuous
--- event stream cannot starve a receipt/history read waiting behind it.
+-- The tick budget is shared by all paths, and is also how many of them are looked at. A partial path
+-- rotates to the back so a continuous event stream cannot starve a receipt/history read waiting behind it.
 -- `last`: Economy is off already (the end of this file), and nobody looks at these rows again.
 function X.flush(...)
     local budget, last = ...
     if #queue == 0 or not (last or S.storageActive()) then return 0 end
     budget = budget or X.MAX_LINES_PER_TICK
-    local processed, written, waiting = 0, 0, {}
-    while #queue > 0 and processed < budget do
+    local processed, written, waiting, looked = 0, 0, {}, 0
+    while #queue > 0 and processed < budget and looked < budget do
+        looked = looked + 1
         -- Asked again for each file: the folder may go away in between. The rows left keep their order.
         if not (last and S.ownFolder() or not last and EC.Storage.writable()) then break end
         local entry = table.remove(queue, 1)
@@ -197,10 +198,11 @@ function X.flush(...)
         -- The file's rows from before 42.23 come over first; until they have, and while the end of the file
         -- cannot be read, nothing is written there and the new rows wait.
         local over = EC.Storage.adopt(entry.path)
-        local size = over and (not last and ended[entry.path] or EC.Storage.terminatedSize(entry.path))
-        entry.waiting = not over or size == nil
-        if over and size == nil then warnOnce(entry.path, "the end of " .. entry.path .. " cannot be read; its new rows wait") end
-        local held = heldBack(entry.path)
+        local size, bytes
+        if over then size, bytes = EC.Storage.terminatedSize(entry.path) end
+        entry.waiting = not over and "folder" or size == nil and "end" or nil
+        if entry.waiting == "end" then warnOnce(entry.path, "the end of " .. entry.path .. " cannot be read; its new rows wait") end
+        local held = heldBack(entry.path, last)
         local take = (entry.waiting or held) and 0 or math.min(n, budget - processed)
         if take > 0 then
             local writer
@@ -209,14 +211,19 @@ function X.flush(...)
                 if not writer then return false end
                 -- a last row without its line end (a crash, an editor) would take the next one onto its line
                 if size == false then writer:write("\n") end
-                for i = 1, take do writer:writeln(entry.lines[i]) end
+                local least = bytes or 0        -- a character is one byte or more
+                for i = 1, take do
+                    writer:writeln(entry.lines[i])
+                    least = least + #entry.lines[i] + 1
+                end
                 writer:close()
                 writer = nil
-                -- a full disk does not make the writer fail, but the file does not grow
-                return not last or (EC.Storage.terminatedSize(entry.path) or 0) > (size or 0)
+                -- A full disk does not make the writer fail: the file is too short then, or ends in half a row.
+                local now = EC.Storage.terminatedSize(entry.path)
+                if now == nil then return not last end
+                return now ~= false and now >= least
             end)
             if writer then pcall(function() writer:close() end) end
-            ended[entry.path] = called and success == true or nil
             if called and success == true then
                 written = written + take
             else
@@ -473,7 +480,7 @@ function X.init(root)
         ring.capacity = X.AUDIT_RING
     end
     queue, queueIndex, queuedLines = {}, {}, 0
-    failedPaths, writerWarned, ended, wroteLast = {}, {}, {}, false
+    failedPaths, writerWarned, wroteLast = {}, {}, false
     publicViews, adminViews, ownerViews, viewsDirty = {}, {}, {}, false
     if not listenerRegistered then
         L.onCommitted(onCommitted)

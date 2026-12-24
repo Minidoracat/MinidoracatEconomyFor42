@@ -321,6 +321,44 @@ do      -- the last rows go to several files
     getFileWriter = writer
     check(heard(waiting .. " of the " .. waiting .. " record lines still in memory could not be written"), "HU: rows a full disk swallowed are not called written")
 end
+do      -- a full disk takes a part of what is written, and nobody says so
+    local writer = getFileWriter
+    -- of the next write to `path` only what `cut` leaves of it arrives
+    local function short(path, cut)
+        getFileWriter = function(p, ...)
+            local w = writer(p, ...)
+            if p ~= path then return w end
+            local had = disk[p]
+            w.close = function() disk[p] = had .. cut(string.sub(disk[p], #had + 1)); getFileWriter = writer end
+            return w
+        end
+    end
+    local function failed(path) return X.readFence({ path }).failed == true end
+    fresh()
+    local path = X.receiptsPath("dave", H.now())
+    pay("dave", 7); tick()
+    local first = disk[path]
+    short(path, function(new) return string.sub(new, 1, 20) end)
+    pay("dave", 8); tick()
+    local told, tx = failed(path), pay("dave", 9)
+    tick()
+    local tail = string.sub(disk[path], #first + 22)
+    check(string.sub(disk[path], #first + 21, #first + 21) == "\n" and EC.jsonDecode(string.gsub(tail, "\n$", "")).txId == tx,
+        "HU: after a row the disk took half of, the next one stands on its own line in the same run too")
+    check(told, "HU: and that the file misses something is known")
+    for _, case in ipairs({
+        { "the first of two rows", "", function(new) return string.match(new, "^[^\n]*\n") end },
+        { "the line end of an old row", '{"old":1}', function() return "\n" end },
+    }) do
+        fresh()
+        disk[path] = case[2]
+        pay("dave", 7); pay("dave", 8)
+        short(path, case[3])
+        local waiting = X.queuedLines()
+        marker = true; tick()
+        check(failed(path) and heard("2 of the " .. waiting .. " record lines still in memory could not be written"), "HU: rows of which only " .. case[1] .. " arrived are not called written")
+    end
+end
 do      -- days that wait on each other
     local F = EC.Storage
     local adopt, writable = F.adopt, F.writable
@@ -344,6 +382,28 @@ do      -- days that wait on each other
     tick(); tick()
     F.writable = writable
     check(asked > 1 and X.queuedLines() == 0 and inOrder(before, after), "HU: the disk that does not answer for a moment at midnight does not turn the days around")
+    local input = getFileInput
+    before, after = midnight(10)
+    getFileInput = function(path) if path == before then return nil end return input(path) end
+    tick(); tick()
+    local none = #order == 0 or order[1] ~= after and not inOrder(before, after)
+    getFileInput = input
+    tick(); tick()
+    check(none and X.queuedLines() == 0 and inOrder(before, after), "HU: nor does the end of the old day's file that cannot be read for a moment")
+    -- many files whose end cannot be read, and one that can
+    fresh()
+    local looked, most, last = 0, 0, ROOT .. "receipts/z/209912.json"
+    for i = 1, 3 * X.MAX_LINES_PER_TICK do
+        local path = ROOT .. "receipts/u" .. i .. "/209912.json"
+        disk[path] = "{}\n"
+        X.enqueue(path, "{}")
+    end
+    X.enqueue(last, "{}")
+    getFileInput = function(path) if string.find(path, "/receipts/u", 1, true) then return nil end return input(path) end
+    F.adopt = function(path) looked = looked + 1; return adopt(path) end
+    for _ = 1, 4 do looked = 0; tick(); most = math.max(most, looked) end
+    F.adopt, getFileInput = adopt, input
+    check(most <= X.MAX_LINES_PER_TICK and disk[last] == "{}\n" and X.queuedLines() == 3 * X.MAX_LINES_PER_TICK, "HU: files that cannot be written yet cost no tick more than its share, and do not keep the others waiting")
     fresh()
     local near = { ROOT .. "events-1.json", ROOT .. "events-2024.json", ROOT .. "events-202001011.json" }
     for _, path in ipairs(near) do disk[path] = "{" end
@@ -360,6 +420,16 @@ do      -- the marker goes up while a start writes its first row
     getFileWriter = writer
     local whole = disk[path .. ".pending.json"] == ""
     check(S.off == "switch" and whole and start(saved), "HU: a pause marker that goes up while a start writes its first row leaves nothing for the next start to stumble on")
+    fresh()
+    local write, other = EC.Storage.write, '{"epoch":"1700000000000","n":1}\n'
+    EC.Storage.write = function(p, ...)
+        local ok = write(p, ...)
+        if p == path .. ".pending.json" and not marker then marker = true; disk = { [path] = other } end
+        return ok
+    end
+    start(); tick()
+    EC.Storage.write = write
+    check(S.off ~= nil and count(disk) == 1 and disk[path] == other, "HU: another folder put there in the middle of that is left alone")
 end
 
 -- ===== players with a claimed letter =====

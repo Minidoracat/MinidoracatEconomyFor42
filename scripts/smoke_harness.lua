@@ -1355,6 +1355,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: a pause between two outs
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: the save interval and a late item notice after the stop (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 12   -- +12: 一批寫檔時逐檔再確認資料夾、檔尾讀不到就等、多天順序、相近檔名不動、開服第一列寫完（HU）
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 7    -- +7: 同一商品兩張租約、等存檔的付款、外部 MOD 付款、市場到期、手改設定檔、紀錄重看，各停在兩件之間（HU）
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 7    -- +7: 寫到一半的紀錄同一次開服就看得出來、舊日檔暫時讀不到時新的一天等、每輪看的檔數有上限、開服途中換資料夾（HU）
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")

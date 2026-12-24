@@ -344,12 +344,13 @@ end
 
 -- Does the folder still hold this start's own records? Its owner may have put another one there since, or
 -- none: then the engine answers with the 42.22 file of that name (here).
-local matched = false       -- S.initModData just found that it fits this world, and writes this start's row
+local starting              -- S.initModData found that the folder fits this world and writes this start's row: the rows around it
 function S.ownFolder()
-    if matched then return true end
     local lines = EC.Storage.here(S.EPOCHS_FILE) and EC.Storage.read(S.EPOCHS_FILE, 10000)
     local newest = lines and #lines > 0 and EC.jsonDecode(lines[#lines])
-    return md ~= nil and type(newest) == "table" and newest.epoch == md.meta.epoch and newest.realm == md.meta.realmId
+    if type(newest) ~= "table" then return starting ~= nil and starting.before == nil end
+    if starting then return newest.epoch == starting.mine or starting.before ~= nil and newest.epoch == starting.before.epoch end
+    return md ~= nil and newest.epoch == md.meta.epoch and newest.realm == md.meta.realmId
 end
 
 -- Is this the new half of a history that an earlier release cut in two, its old half taken away since?
@@ -491,9 +492,9 @@ function S.initModData()
     local epoch = tostring(EC.now())
     local realmId = type(prevMeta.realmId) == "string" and prevMeta.realmId or ("realm-" .. epoch)
     local mine = { epoch = epoch, loadedSeq = prevSeq, n = lastN + 1, flagged = #flagged > 0 and flagged or nil, realm = realmId }
-    matched = true
+    starting = { before = fileLines[#fileLines], mine = epoch }
     local kept = writeEpochLines(fileLines, mine)
-    matched = false
+    starting = nil
     if not kept then
         EC.log(S.EPOCHS_FILE .. " cannot be written")
         turnOff("unknown")
