@@ -293,11 +293,12 @@ do
         settle()
         ctx.files()[marker] = nil
         settle()
-        local refused = not R.info().external and R.info().settingsError and #ctx.files()[R.FILE].lines == oldHistory
+        local refused = not R.info().external and not R.info().settingsError and settings().external == false
+            and #ctx.files()[R.FILE].lines == oldHistory
         ctx.files()[marker] = savedMarker
         restart()
         check(not failed and why == "file_write_failed" and protected and refused and not R.info().external and R.info().settingsError,
-            "LQ-39f: a double write failure cannot grant access on a later poll and the backup protects the restart")
+            "LQ-39f: a double write failure grants no access on a later poll, which puts the old settings back, and the backup protects the restart")
         ctx.files()[SETTINGS], ctx.files()[marker] = oldSettings, nil
         settle()
         assert(not R.info().external and not R.info().settingsError)

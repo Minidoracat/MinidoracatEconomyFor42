@@ -783,9 +783,14 @@ end
 do      -- the desk's change is refused, and the disk takes nothing back either
     local path = Lx.DIR .. "/settings.json"
     local commit, write = F.commit, F.write
-    local function refuse()
+    local function refuse(kept)       -- kept: the history does take the change and only cannot confirm it
         local down = false
-        F.commit = function(at, ...) if at == Lq.FILE or down then down = true; return false, "write" end return commit(at, ...) end
+        F.commit = function(at, ...)
+            if at ~= Lq.FILE and not down then return commit(at, ...) end
+            if at == Lq.FILE and kept then commit(at, ...) end
+            down = true
+            return false, "write"
+        end
         F.write = function(at, ...) if down then return false, "write" end return write(at, ...) end
         local ok = Lq.configure("enabled", false, Lq.info().configRev, "boss")
         F.commit, F.write = commit, write
@@ -810,6 +815,23 @@ do      -- the desk's change is refused, and the disk takes nothing back either
     disk[path .. ".pending.json"] = nil
     for _ = 1, 3 do tick(S.WATCH_MS + 1) end
     check(refused and still and Lq.info().enabled and on() and not Lq.info().settingsError, "HU: a disk that is still down at that start is tried again")
+    fresh()
+    refused = refuse()
+    for _ = 1, 3 do tick(S.WATCH_MS + 1) end
+    check(refused and Lq.info().enabled and on() and not Lq.info().settingsError, "HU: or put back before the next start, once the disk writes again")
+    fresh()
+    refused = refuse(true)
+    assert(start())
+    local back = Lq.info().enabled and on() and not Lq.info().settingsError
+    assert(start())
+    check(refused and back and Lq.info().enabled and on(), "HU: so is one the history had taken down after all")
+    fresh()
+    refused = refuse()
+    local note = world().listingRefused         -- an earlier release takes the file in, and its desk goes on from there
+    world().listingRefused = nil; assert(start())
+    for i = 1, 2 do assert(Lq.configure("enabled", i == 1, Lq.info().configRev, "boss")) end
+    world().listingRefused = note; assert(start())
+    check(refused and not Lq.info().enabled and not on() and world().listingRefused == nil, "HU: one an earlier release has long taken in is not put back")
     fresh()
     refused = refuse()
     local again = Lq.configure("enabled", false, Lq.info().configRev, "boss")
