@@ -421,6 +421,32 @@ do
         "HU: with the pause marker there first, the next start pays them, and still in money")
 end
 
+do
+    fresh()
+    local Wd, p = S.Wanted, seat("ann", 20)
+    pay("ann", 1000)
+    online(p)
+    for i = 1, 3 do
+        local created = cmd(p, "wanted.create", { item = "Base.Nails", qty = 1, options = { { kind = "coin", currency = "survivor", unitPrice = 10 * i } } })
+        assert(created.ok, created.error)
+    end
+    local money = L.getBalance("ann", "survivor")
+    local before, reserved = money.available, money.reserved
+    H.setOnline({})
+    for _, o in pairs(world().wanted.orders) do o.expiresAt = H.now() + 1000 end
+    local calls = during(L, "post", 1)
+    tick(Wd.SWEEP_EVERY_MS + 1); tick()
+    local n, left, held = calls(), 0, 0
+    for _, o in pairs(world().wanted.orders) do left = left + 1; if o.blocked then held = held + 1 end end
+    check(S.off == "switch" and n == 1 and left == 2 and held == 0 and reserved == 60,
+        "HU: the buy order being refunded when the pause marker goes up is closed, the next ones are untouched")
+    for _ = 1, 2 do assert(start()); tick(Wd.SWEEP_EVERY_MS + 1); tick() end
+    money = L.getBalance("ann", "survivor")
+    check(count(world().wanted.orders) == 0 and money.available == before + 60 and money.reserved == 0
+        and rows('"type":"wanted.closed"') == 3 and rows('"type":"wanted.held"') == 0 and L.conservation("survivor") == 0,
+        "HU: the next start refunds the others, each once")
+end
+
 -- ===== back to the plain harness =====
 fresh()
 for _, name in ipairs(REPLACED) do _G[name] = kept[name] end

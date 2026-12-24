@@ -900,6 +900,7 @@ function Wd.onTick()
         if o.blocked == "refund_failed" or (o.expiresAt or 0) <= ms then due[#due + 1] = o end
     end
     for _, o in ipairs(due) do
+        if not S.nextWork() then return end     -- the rest wait for the next start
         local reason = o.closing or "expired"
         if closeOrder(o, reason, o.closeReason) then
             if reason == "expired" then

@@ -1343,6 +1343,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 7    -- +7: work under way when the 
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: a pause between two deposit orders, and an order the ledger could not take yet (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: letters handed over again around a pause, none missing and none twice (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: shop sales paid again around a pause, in money and once (scenario HU)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a pause between two buy orders being refunded (scenario HU)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
