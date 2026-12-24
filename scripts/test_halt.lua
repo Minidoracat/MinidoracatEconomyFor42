@@ -971,14 +971,17 @@ do
     local lift = jam(1000)
     assert(change("requireApproval", false))
     local opens, wrong, tried, refused, stopped = lift(), {}, 0, 0, 0
-    for _, case in ipairs({ { "enabled", true }, { "requireApproval", true }, { "external", false }, { "external", true } }) do
+    for _, case in ipairs({ { "enabled", true }, { "enabled", false }, { "requireApproval", true }, { "requireApproval", false },
+        { "external", false }, { "external", true }, { "external", true, "not in a save yet" } }) do
         local field, was = case[1], case[2]
+        local granted = was and not case[3]
         for _, mode in ipairs({ "once", "dead", "cut", "blink", "blind" }) do
             for k = 1, opens do
                 for _, after in ipairs({ "poll", "restart", "crash", "requests, restart", "again, restart", "other, crash", "restart, listing files still refused" }) do
                     fresh(); ask("ann")
                     local saved, label = deep(world()), field .. " " .. tostring(was) .. ", " .. mode .. " " .. k .. ", " .. after
                     if was ~= WAS[field] then assert(change(field, was)) end
+                    if not case[3] then saved = deep(world()) end
                     local function bad(why) wrong[#wrong + 1] = label .. ": " .. why end
                     lift = jam(k, mode)
                     local ok, why = change(field, not was)
@@ -1019,7 +1022,7 @@ do
                     if pendingOf(Lq.FILE) then
                         if not locked or not Lq.locked() or Lq.direct() then bad("not stopped") end
                     elseif not locked then
-                        if string.find(after, "crash", 1, true) and field == "external" then value = false end      -- a grant in no save is none
+                        if string.find(after, "crash", 1, true) and field == "external" and not granted then value = false end      -- a grant in no save is none
                         if not inForce(field, value) then bad("not kept") end
                         if not filed() and not (pendingOf(SET) and Lq.info().settingsError) then bad("the file does not follow") end
                     elseif after ~= "poll" and (Lq.locked() or not filed()) then bad("the file does not follow after the stop")
