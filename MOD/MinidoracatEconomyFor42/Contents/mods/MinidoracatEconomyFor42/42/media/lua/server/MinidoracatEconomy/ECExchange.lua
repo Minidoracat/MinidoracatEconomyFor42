@@ -296,6 +296,7 @@ function Ex.process(order, orderId)
             rateSnapshot = order.rateSnapshot, rateVersion = order.rateVersion },
         payload = { orderId = orderId, points = order.points, rateSnapshot = order.rateSnapshot, rateVersion = order.rateVersion, sourceMod = source },
     })
+    if res.error == "not_ready" then return "deferred", "not_ready" end     -- no answer about the order itself
     if not res.ok then return fail(res.error) end
     row = dailyRow(day, true)
     if type(row.total) ~= "table" then row.total = {} end
@@ -318,7 +319,6 @@ end
 -- nil when the listing itself failed: that is not "no files", and a poll must not act on it
 -- (the prune below would drop every tombstone and the next good listing would replay them all)
 local function listInbox()
-    if not S.storageActive() then return nil end
     local names, visible = {}, false
     local ok, list = pcall(listFilesInZomboidLuaDirectory, Ex.DIR)
     if not ok or not list then return nil end
@@ -366,6 +366,7 @@ function Ex.poll()
         local name = names[(start + offset - 1) % #names + 1]
         local orderId = string.sub(name, 1, #name - 5)
         if not decided(orderId) then
+            if not S.nextWork() then return end     -- the rest of the orders wait for the next start
             processed = processed + 1
             local order, err = readOrder(name)
             if order == nil then
@@ -379,6 +380,7 @@ function Ex.poll()
     local now = EC.now()
     if now - lastPrune >= Ex.PRUNE_EVERY_MS then
         lastPrune = now
+        if not S.nextWork() then return end
         -- A denied directory can look like a successful empty listing AND a missing file.
         if not visible or EC.Storage.exists(probePath) ~= true then
             EC.log("cannot verify inbox listing; retaining deposit outcomes")

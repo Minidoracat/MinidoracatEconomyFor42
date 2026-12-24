@@ -288,6 +288,51 @@ local function claimed(name)
 end
 local function hello(p) H.setNow(H.now() + 1000); H.fire("OnClientCommand", EC.COMMAND_MODULE, "hello", p, {}); tick() end
 
+-- ===== a list of work, cut between two =====
+-- The marker goes up inside the nth call of owner[name]; the answer puts that function back and gives the calls.
+local function during(owner, name, nth)
+    local fn, n = owner[name], 0
+    owner[name] = function(...) n = n + 1; if n == nth then marker = true end return fn(...) end
+    return function() owner[name] = fn; return n end
+end
+local Ex = S.Exchange
+local function order(id, points)
+    disk[Ex.DIR .. "/" .. id .. ".json"] = EC.jsonEncode({ orderId = id, username = "ann", currency = "cat",
+        points = points, amount = points, rateSnapshot = 1, rateVersion = 1 })
+end
+do
+    fresh()
+    order("dep-1", 100); order("dep-2", 200); order("dep-3", 300)
+    local calls = during(L, "credit", 1)
+    tick(Ex.POLL_MS + 1); tick()
+    local first = L.getBalance("ann", "cat").available
+    local begun, one = calls(), Ex.order("dep-1")
+    check(S.off == "switch" and begun == 1 and one.status == "deposited" and not Ex.order("dep-2") and not Ex.order("dep-3") and first == 100,
+        "HU: the deposit under way when the pause marker goes up is paid, the next order is not begun")
+    for _ = 1, 2 do assert(start()); tick(Ex.POLL_MS + 1); tick() end
+    local all, bad = {}, 0
+    for i = 1, 3 do
+        local o = Ex.order("dep-" .. i)
+        if o.status ~= "deposited" or rows('"type":"exchange.deposited"') ~= 3 then bad = bad + 1 end
+        all[i] = o.txId
+    end
+    local least, most = txRows(all)
+    check(bad == 0 and least == most and L.getBalance("ann", "cat").available == 600 and rows('"type":"exchange.failed"') == 0,
+        "HU: the next start pays the others, each once, and none is called failed")
+end
+do
+    fresh()
+    order("dep-4", 100)
+    local credit = L.credit
+    L.credit = function() return { ok = false, error = "not_ready" } end
+    tick(Ex.POLL_MS + 1)
+    L.credit = credit
+    local undecided = Ex.order("dep-4") == nil
+    tick(Ex.POLL_MS + 1); tick()
+    check(undecided and Ex.order("dep-4").status == "deposited" and L.getBalance("ann", "cat").available == 100,
+        "HU: an order the ledger could not take yet stays undecided and is paid at the next look")
+end
+
 -- ===== back to the plain harness =====
 fresh()
 for _, name in ipairs(REPLACED) do _G[name] = kept[name] end
