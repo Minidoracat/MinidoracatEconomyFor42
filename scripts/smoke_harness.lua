@@ -1339,6 +1339,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: a paid slot journal with
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 18   -- +18: new files nothing is built from looked at again when a joining goes on, paid slots of another world alike in both folders, a file with too many rows, the first look (scenario SM)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 8    -- +8: what is still in memory when the pause marker goes up is written, only into this start's own folder, and never twice (scenario HU, scripts/test_halt.lua)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 10   -- +10: rows after a last row without its line end, the new day's file behind the old day's, past days whose last row was cut off (scenario HU)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 7    -- +7: work under way when the pause marker goes up is finished, in this start's own folder only (scenarios HU and M)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")

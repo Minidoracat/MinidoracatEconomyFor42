@@ -226,6 +226,13 @@ function F.ready()
     return F.state() == "ready"
 end
 
+-- May files be written? What has begun when the pause marker goes up is finished (S.nextWork), but only in
+-- this start's own folder: its owner may have put another one there, or none.
+function F.writable()
+    local state = F.state()
+    return state == "ready" or state == "switch" and not EC.Server.off and EC.Server.ownFolder()
+end
+
 -- For a world Economy was never saved in: did files come over from the 42.22 tree, or are they
 -- (`paths`) about to, that another world wrote? "fresh", "unknown" when the disk does not say, or nil.
 -- What an owner prepares for a new world is no history.
@@ -552,7 +559,8 @@ function F.adopt(path)
     if new ~= false then return new == true end
     local old = sure(OLD, path)
     if old ~= true then return old == false end
-    if paused() then return false end
+    local stop, why = paused()
+    if stop and not (why == "switch" and EC.Server.ownFolder()) then return false end
     lateFailed[path] = now
     if not put(LATE, { path, "end" }) then EC.log("cannot write " .. LATE); return false end
     local size, err, begun = copy(path, path, nil, nil)
@@ -653,7 +661,7 @@ end
 -- PrintWriter does not report all failures. Check the entire result, not just its last line.
 function F.write(path, lines, ...)
     local prefix, inPlace = ...
-    if not F.ready() then return false end
+    if not F.writable() then return false end
     local ok, writer = pcall(getFileWriter, path, true, inPlace == true)
     if not ok or not writer then return false, "open" end
     local wrote = pcall(function()
@@ -673,7 +681,7 @@ end
 -- Even one extra row can destroy a valid last record if the old file lacked its final LF.
 function F.commit(path, lines, limit, ...)
     local append, expected = ...
-    if not F.ready() or not F.clear(path) then return false end
+    if not F.writable() or not F.clear(path) then return false end
     local old = F.read(path, limit)
     if not old or #lines + (append and #old or 0) > limit then return false end
     if type(expected) == "table" then

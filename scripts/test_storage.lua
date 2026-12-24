@@ -166,8 +166,9 @@ local running = assert(S.initModData())
 EC.Export.enqueue("MinidoracatEconomy/audit/test.json", "{}")
 local queue, seq = EC.Export.queuedLines(), running.meta.seq
 blocked = true
-local rejected = EC.v1.post({})
+S.nextWork()
 blocked = false
+local rejected = EC.v1.post({})
 check(rejected.error == "not_ready" and EC.Ledger.post({}).error == "not_ready" and EC.Export.flush() == 0
     and EC.Export.queuedLines() == queue and running.meta.seq == seq and not S.storageActive(),
     "a mid-session switch stops integrations, money and pending output until a restart")

@@ -73,9 +73,16 @@ local COMMAND_COOLDOWN_MS = 500        -- per player per command; the first call
 local md = nil                          -- Global ModData root (EC.MODDATA_KEY)
 local lastCommandAt = {}                -- [username][command] = ms
 
--- A running server must not resume a different tree when the marker disappears.
+-- Does Economy run? What has begun is finished, however long it takes: only S.nextWork changes the answer.
 function S.storageActive()
-    if not S.AUTHORITY or S.off then return false end
+    return S.AUTHORITY and not S.off
+end
+
+-- Asked between two pieces of work: each tick and command, and in a list before the next order, letter or
+-- lease. False from here on once the pause marker is there or the files cannot be trusted; a running server
+-- must not resume a different tree when the marker disappears.
+function S.nextWork()
+    if not S.storageActive() then return false end
     local ok, state = pcall(EC.Storage.state)
     -- "old" or "both" before the world is up: other mods may register, S.initModData carries the files over next.
     if ok and (state == "ready" or (state == "old" or state == "both") and not md) then return true end
@@ -87,7 +94,7 @@ function S.storageActive()
     return false
 end
 
--- The server tick below checks storage once before all module ticks, in registration order.
+-- The server tick below asks S.nextWork once before all module ticks, in registration order.
 function S.addTick(fn)
     Events.OnTickEvenPaused.Add(function()
         if S.AUTHORITY and md then fn() end
@@ -1257,7 +1264,7 @@ end
 
 function S.dispatch(module, command, player, args)
     if module ~= EC.COMMAND_MODULE then return end
-    if not S.storageActive() then S.tellOff(player); return end
+    if not S.nextWork() then S.tellOff(player); return end
     if not md then
         EC.log("command " .. tostring(command) .. " before ModData init, ignored")
         return
@@ -1435,7 +1442,7 @@ function S.flushItemSyncs()
 end
 
 Events.OnTickEvenPaused.Add(function()
-    if not md or not S.storageActive() then return end
+    if not md or not S.nextWork() then return end
     readDurable(false)
     S.pollWatched()
     S.flushItemSyncs()

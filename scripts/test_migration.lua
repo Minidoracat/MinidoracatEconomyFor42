@@ -159,10 +159,23 @@ do      -- the pause marker appears between two files of one flush, for a single
     fileExists = function(p) local now = there(p); if p == base .. "/MinidoracatEconomy.switch" then switched = false end return now end
     X.enqueue(one, "1"); X.enqueue(two, "2"); X.enqueue(three, "3"); X.flush()
     getFileWriter, fileExists = writer, there
-    local stopped = files[one] and not files[two] and not files[three] and S.off == "switch"
-    S.off, S.AUTHORITY = nil, true
+    check(files[one] and files[two] and files[three] and not S.off, "M: a flush under way when the pause marker goes up is finished")
+    tree(); world("2000", "bob"); boot(); X.flush()
+    getFileWriter = function(p, c, a) local w = writer(p, c, a); if p == one then switched = nil end; return w end
+    fileExists = function(p) if switched == nil and p == base .. "/MinidoracatEconomy.switch" then error("the disk does not answer") end return there(p) end
+    X.enqueue(one, "1"); X.enqueue(two, "2"); X.enqueue(three, "3"); X.flush()
+    getFileWriter, fileExists, switched = writer, there, false
+    local stopped = files[one] and not files[two] and not files[three]
     X.flush()
-    check(stopped and files[two] and files[two].lines[1] == "2" and files[three], "M: a flush cut short by the pause marker keeps the rows it had not written")
+    check(stopped and files[two] and files[two].lines[1] == "2" and files[three], "M: a flush that can no longer tell where it writes keeps the rows it had not written")
+end
+do      -- off for the pause marker with a row still waiting for a file no list knew
+    local ghost = R .. "receipts/ghost/202611.json"
+    tree(); old[ghost] = f("o1", "o2"); world("2000", "bob"); boot(); H.setOnline({}); X.flush()
+    assert(not files[ghost])
+    X.enqueue(ghost, "new"); switched = true; H.fire("OnTickEvenPaused"); switched = false
+    check(S.off == "switch" and files[ghost] and table.concat(files[ghost].lines, ",") == "o1,o2,new" and not files[late],
+        "M: what is written once the pause marker is up brings the old rows of its file over first as well")
 end
 tree("catalog.json"); world(nil)
 check(not boot() and S.off == "fresh" and next(files) == nil, "M: a new world never takes over another world's history, and nothing is copied")
@@ -368,7 +381,7 @@ for _, refuse in ipairs({ function() return false end, function() error("I/O") e
 late()
 getModStorage = function() local s = storage(); s.delete = refuse; return s end
 X.enqueue(LATE, "new"); X.flushPath(LATE)
-local kept = not S.AUTHORITY and S.off == "unknown" and rows() == "o1,o2,o3"
+local kept = not S.nextWork() and S.off == "unknown" and rows() == "o1,o2,o3"
 getModStorage = storage
 check(kept and boot() and not files[NOTE] and not files[LATE] and EC.Storage.adopt(LATE) and rows() == "o1,o2,o3",
     "M: a late copy whose note cannot be cleared stops Economy before anything is appended; the next start makes it again")
@@ -416,7 +429,7 @@ H.setNow(H.now() + 2000); ask("wallet.state", ann)
 check(n1 == 1 and why1 == "files" and told(ann) == 2, "OFF: any request hears why Economy is off, at most every two seconds")
 tree(); world("2000", "bob"); assert(boot()); H.clearSent(); H.setOnline({ ben })
 switched = true
-check(not S.storageActive() and S.off == "switch" and told(ben) == 1 and select(2, told(ben)) == "switch",
+check(not S.nextWork() and S.off == "switch" and told(ben) == 1 and select(2, told(ben)) == "switch",
     "OFF: a pause marker in a running server is told to everyone online at once")
 switched = false; H.setOnline({}); H.clearSent(); H.setNow(H.now() + 2000)
 ask("hello", ann)

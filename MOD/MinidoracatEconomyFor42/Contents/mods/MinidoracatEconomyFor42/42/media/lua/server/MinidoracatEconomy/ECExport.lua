@@ -191,7 +191,7 @@ function X.flush(...)
         local n = #entry.lines
         -- The file's rows from before 42.23 come over first; until they have, nothing was written
         -- and the new rows wait. So they do when the storage stops meanwhile.
-        entry.waiting = not (EC.Storage.adopt(entry.path) and (last or S.storageActive()))
+        entry.waiting = not (EC.Storage.adopt(entry.path) and (last or EC.Storage.writable()))
         local held = heldBack(entry.path)
         local take = (entry.waiting or held) and 0 or math.min(n, budget - processed)
         if take > 0 then
@@ -234,7 +234,7 @@ function X.flush(...)
             queue[#queue + 1] = entry
         else
             waiting[#waiting + 1] = entry
-            if not last and not S.storageActive() then break end     -- off now, not after the rest of this tick
+            if not last and not EC.Storage.writable() then break end     -- off at the next tick
         end
     end
     for _, entry in ipairs(waiting) do queue[#queue + 1] = entry end

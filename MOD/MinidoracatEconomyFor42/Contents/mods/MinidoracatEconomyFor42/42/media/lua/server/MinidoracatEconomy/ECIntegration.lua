@@ -390,9 +390,9 @@ G.ENTITLEMENT_METHODS = { "registerProduct", "getEntitlement", "quote", "purchas
     "getOrder", "refund", "onEntitlementChanged", "setPlan", "previewPlan", "getPlan", "setPlanSource" }
 
 -- Refusals are counted per source per day (panel statistics) and exported as
--- integration.rejected; before ModData is ready there is nowhere to record them.
+-- integration.rejected; before ModData is ready, and once Economy is off, there is nowhere to record them.
 local function reject(modId, code, req)
-    if md then
+    if md and S.storageActive() then
         if modId then
             local row = dailyRow(R.dayKey(EC.now()), modId, true)
             row.rejected[code] = (row.rejected[code] or 0) + 1

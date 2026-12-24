@@ -183,6 +183,35 @@ do
         "HU: off because the disk does not answer, not for the marker: nothing is written")
 end
 
+-- ===== work under way when the marker goes up =====
+do
+    fresh()
+    marker = true
+    local tx = pay("alice", 5)
+    tick()
+    local after = L.credit("alice", "survivor", 5, "SYSTEM_MINT", { requestId = "halt-late", reasonCode = "test" })
+    check(rows('"txId":"' .. tx .. '"') == 2 and after.error == "not_ready" and L.getBalance("alice", "survivor").available == 5,
+        "HU: a payment under way when the pause marker goes up is made and recorded, the next one refused")
+    marker = false; tick()
+    check(S.off == "switch" and not S.nextWork(), "HU: and Economy stays off when the marker is taken away without a restart")
+end
+do
+    local F, path = EC.Storage, ROOT .. "small.json"
+    fresh(); assert(F.commit(path, { "one" }, 9))
+    local writer = getFileWriter
+    getFileWriter = function(...) marker = true; return writer(...) end
+    local done = F.commit(path, { "two" }, 9)
+    getFileWriter = writer
+    check(done and disk[path] == "two\n" and disk[path .. ".pending.json"] == "" and F.state() == "switch",
+        "HU: a file being replaced when the pause marker goes up is replaced whole")
+    disk = { [ROOT .. "epochs.json"] = '{"epoch":"1700000000000","n":1}\n' }; order = {}
+    check(not F.commit(path, { "three" }, 9) and not F.write(path, { "three" }) and #order == 0,
+        "HU: but nothing is written once another server's folder has taken the place of this one's")
+    fresh(); marker = true; tick()
+    order = {}
+    check(not F.write(path, { "four" }) and #order == 0, "HU: nor once Economy is off")
+end
+
 -- ===== rows and days =====
 for _, case in ipairs({
     { "none, LF host", '{"old":1}', "\n", '{"old":1}\n<row>\n<row>\n' },
@@ -240,6 +269,24 @@ do
     check(disk[cut] == expected and disk[today] ~= nil, "HU: a start on the next day ends the last row a crash cut off the day before")
     check(disk[whole] == "{}\n" and disk[empty] == "", "HU: and leaves past days that end well and empty ones alone")
 end
+
+-- ===== players with a claimed letter =====
+local M, Rc = S.Mailbox, S.Recovery
+local function seat(name, hours)
+    local p = H.fakePlayer(name)
+    p.onlineId, p.hours = 9, hours or 0
+    return p
+end
+local function online(...) H.setOnline({ ... }); tick() end
+-- A login with one claimed letter, and the letter's id.
+local function claimed(name)
+    local p = seat(name, 20)
+    online(p)
+    local id = M.add(name, { kind = "shop", item = "Base.Bandage", qty = 1 }).id
+    assert(M.claim(p, id).ok); tick()
+    return p, id
+end
+local function hello(p) H.setNow(H.now() + 1000); H.fire("OnClientCommand", EC.COMMAND_MODULE, "hello", p, {}); tick() end
 
 -- ===== back to the plain harness =====
 fresh()
