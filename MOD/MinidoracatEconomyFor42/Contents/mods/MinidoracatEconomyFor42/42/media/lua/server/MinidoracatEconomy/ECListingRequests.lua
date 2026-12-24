@@ -269,6 +269,7 @@ local function acceptSettings(d, text, actor)
         auditSetting("external", old.external, d.external, actor)
     end
     if not d.external then world.listingGrant = nil end
+    world.listingRefused = nil
     if refresh then
         S.broadcast("market.whitelist", { at = EC.now(), enabled = enabled, requireApproval = requireApproval,
             error = not Codec.currentRuleRev() and "read_failed" or nil })
@@ -290,6 +291,7 @@ local function writeSettings(d, lines, actor)
     elseif not ok then
         -- Never treat a refused desk change as a hand edit on the next poll.
         if not F.commit(SETTINGS, lines, SETTINGS_LIMIT, false, { text }) then
+            world.listingRefused = text         -- for loadSettings: the file says it, nobody accepted it
             EC.log("listing settings rollback unconfirmed; check " .. SETTINGS)
             if F.clear(SETTINGS) then
                 -- Failed before storage could leave its backup: keep the old values for restart recovery.
@@ -316,6 +318,8 @@ local function loadSettings(boot, expected)
         writeSettings(currentSettings(), lines, nil)
     elseif not d or d.realm ~= R.realm then
         settingsState(text, true, false)
+    elseif text == world.listingRefused then
+        if writeSettings(currentSettings(), lines, nil) then EC.log("listing settings put back: " .. SETTINGS .. " still held a refused change") end
     elseif d.external and (grant ~= world.listingGrant or (external and not hostEnabled())) then
         -- A rollback of either store cannot turn an unchanged external=true into a new grant.
         d.external = false

@@ -601,6 +601,43 @@ do
     check(S.off == nil and first == 1 and answers() == 3, "HU: lost answers are written again one by one, the rest at the next start")
 end
 
+do      -- the desk's change is refused, and the disk takes nothing back either
+    local path = Lx.DIR .. "/settings.json"
+    local commit, write = F.commit, F.write
+    local function refuse()
+        local down = false
+        F.commit = function(at, ...) if at == Lq.FILE or down then down = true; return false, "write" end return commit(at, ...) end
+        F.write = function(at, ...) if down then return false, "write" end return write(at, ...) end
+        local ok = Lq.configure("enabled", false, Lq.info().configRev, "boss")
+        F.commit, F.write = commit, write
+        return not ok and Lq.info().enabled and string.find(disk[path], '"enabled":false', 1, true) ~= nil
+    end
+    local function on(text) return string.find(disk[path], '"enabled":true', 1, true) ~= nil end
+    fresh()
+    local refused = refuse()
+    local left = disk[path]
+    assert(start())
+    check(refused and Lq.info().enabled and on() and not Lq.info().settingsError, "HU: a refused listing setting the disk kept is put back at the next start, not taken in")
+    disk[path] = left
+    assert(start())
+    check(not Lq.info().enabled and disk[path] == left, "HU: the same text written there by hand after that is taken in")
+    fresh()
+    refused = refuse()
+    left = disk[path]
+    F.write = function(at, ...) if at == path then return false, "write" end return write(at, ...) end
+    assert(start())
+    local still = Lq.info().enabled and disk[path] == left and Lq.info().settingsError
+    F.write = write
+    disk[path .. ".pending.json"] = nil
+    for _ = 1, 3 do tick(S.WATCH_MS + 1) end
+    check(refused and still and Lq.info().enabled and on() and not Lq.info().settingsError, "HU: a disk that is still down at that start is tried again")
+    fresh()
+    refused = refuse()
+    local again = Lq.configure("enabled", false, Lq.info().configRev, "boss")
+    assert(start())
+    check(refused and again and not Lq.info().enabled and not on(), "HU: the desk's change made again and accepted stays")
+end
+
 -- ===== back to the plain harness =====
 fresh()
 for _, name in ipairs(REPLACED) do _G[name] = kept[name] end

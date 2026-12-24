@@ -1348,6 +1348,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: a pause between two play
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: the journal of ended rental consents at a pause (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: a pause between two rentals (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: a pause between two outside listing decisions, and between two lost answers (scenario HU)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: a refused listing setting left on the disk (scenario HU)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
