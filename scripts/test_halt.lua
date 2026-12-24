@@ -296,17 +296,17 @@ local function during(owner, name, nth)
     return function() owner[name] = fn; return n end
 end
 local Ex = S.Exchange
-local function order(id, points)
+local function deposit(id, points)
     disk[Ex.DIR .. "/" .. id .. ".json"] = EC.jsonEncode({ orderId = id, username = "ann", currency = "cat",
         points = points, amount = points, rateSnapshot = 1, rateVersion = 1 })
 end
 do
     fresh()
-    order("dep-1", 100); order("dep-2", 200); order("dep-3", 300)
+    deposit("dep-1", 100); deposit("dep-2", 200); deposit("dep-3", 300)
     local calls = during(L, "credit", 1)
     tick(Ex.POLL_MS + 1); tick()
     local first = L.getBalance("ann", "cat").available
-    local begun, one = calls(), Ex.order("dep-1")
+    local begun, one = calls(), Ex.order("dep-1") or {}
     check(S.off == "switch" and begun == 1 and one.status == "deposited" and not Ex.order("dep-2") and not Ex.order("dep-3") and first == 100,
         "HU: the deposit under way when the pause marker goes up is paid, the next order is not begun")
     for _ = 1, 2 do assert(start()); tick(Ex.POLL_MS + 1); tick() end
@@ -322,7 +322,7 @@ do
 end
 do
     fresh()
-    order("dep-4", 100)
+    deposit("dep-4", 100)
     local credit = L.credit
     L.credit = function() return { ok = false, error = "not_ready" } end
     tick(Ex.POLL_MS + 1)
@@ -447,6 +447,86 @@ do
         "HU: the next start refunds the others, each once")
 end
 
+do
+    fresh()
+    local two = { hours = 0, sum = 0 }
+    for i, m in ipairs(S.Rewards.milestones()) do if i <= 2 then two.hours, two.sum = m.days * 24 + 1, two.sum + m.amount end end
+    local ann, bea = seat("ann"), seat("bea")
+    H.setOnline({ ann, bea }); tick(S.Rewards.TICK_MS + 1)
+    ann.hours, bea.hours = two.hours, two.hours
+    local calls = during(L, "credit", 1)
+    tick(S.Rewards.TICK_MS + 1)
+    local n = calls()
+    check(S.off == "switch" and n == 2 and L.getBalance("ann", "survivor").available == two.sum and L.getBalance("bea", "survivor").available == 0,
+        "HU: the player being paid survival rewards when the pause marker goes up gets all that are due, the next player none yet")
+    for _ = 1, 2 do assert(start()); H.setOnline({ ann, bea }); tick(S.Rewards.TICK_MS + 1); tick() end
+    check(L.getBalance("ann", "survivor").available == two.sum and L.getBalance("bea", "survivor").available == two.sum and L.conservation("survivor") == 0,
+        "HU: the next start pays the other player, and nobody twice")
+end
+do      -- what one tick of the mailbox, and of the listing files other tools read, does after another
+    fresh()
+    local p, id = claimed("ann")
+    H.setOnline({ p }); hello(p); tick()
+    M.entryOf("ann", id).claimedAt = H.now() - M.CLAIMED_TTL_MS
+    local meta, reconcile, looked = world().meta, M.reconcile, 0
+    M.reconcile = function(...) looked = looked + 1; return reconcile(...) end
+    local calls = during(Rc, "observeSessions", 1)
+    H.setNow(H.now() + M.PRUNE_EVERY_MS + 1)
+    disk[S.DURABLE_FILE] = EC.jsonEncode({ realmId = meta.realmId, epoch = meta.epoch, seq = meta.seq, ts = H.now() })
+    Rc.playerData(p).pendingOuts.x = {}          -- worth another look once a save is confirmed
+    S.pollDurable(true)
+    Rc.playerData(p).pendingOuts.x = nil
+    tick()
+    calls(); M.reconcile = reconcile
+    check(S.off == "switch" and M.entryOf("ann", id) ~= nil and looked == 0,
+        "HU: a player's records are not looked at again, nor the mailbox tidied, once the pause marker is up")
+    assert(start()); H.setOnline({}); tick(M.PRUNE_EVERY_MS + 1); tick()
+    check(M.entryOf("ann", id) == nil, "HU: the next start tidies the mailbox")
+end
+do
+    fresh(); tick(31000)
+    local path = EC.ListingExchange.DIR .. "/live.json"
+    local before, calls = disk[path], during(EC.ListingRequests, "flushSeen", 1)
+    tick(31000)
+    local n, kept = calls(), disk[path] == before
+    assert(start()); tick(31000)
+    check(before and n == 1 and kept and disk[path] ~= before, "HU: the listing files are not written once the pause marker is up, but at the next start")
+end
+
+-- ===== rentals =====
+local E = EC.Entitlements
+local function product()
+    local src = assert(EC.v1.registerSource({ modId = "HaltMod", displayName = { EN = "Halt" }, currencies = { "survivor" },
+        reasonCodes = { "entitlement_purchase", "entitlement_renewal", "entitlement_refund" } }))
+    assert(src.registerProduct({ id = "slot", nameKey = "K", instant = true, defaults = { permanentEnabled = false, permanentCurrency = "survivor",
+        permanentPrice = 1000, permanentLimit = 3, rentalEnabled = true, rentalCurrency = "survivor", rentalPrice = 10, rentalLimit = 3,
+        rentalDays = 1, graceHours = 24, reminderHours = 0, autoRenewAllowed = true } }).ok)
+    return src
+end
+local function rent(src, name)
+    pay(name, 100)
+    assert(src.purchase(name, src.quote(name, "slot", "rental", 1).quote.id).ok)
+end
+local function renew(src, name, on)
+    local e = src.getEntitlement(name, "slot")
+    assert(src.setAutoRenew(name, "slot", on, e.entitlement.revision, e.plan.revision, e.entitlement.rentals[1].id).ok)
+end
+do
+    fresh()
+    local src = product()
+    rent(src, "ann"); tick(); renew(src, "ann", true); renew(src, "ann", false); tick()
+    local journal = disk[E.JOURNAL_FILE] or ""
+    local status, seen = S.durableStatus, 0
+    S.durableStatus = function() return { seq = 1e9 } end
+    src.onEntitlementChanged(function() seen = seen + 1; if seen == 1 then marker = true end end)
+    tick(E.STEP_MS + 1); tick()
+    local kept = seen > 0 and disk[E.JOURNAL_FILE] == journal and S.off == "switch"
+    marker = false
+    assert(start()); product()
+    tick(E.STEP_MS + 1); tick(E.STEP_MS + 1)
+    S.durableStatus = status
+    check(#journal > 0 and kept and disk[E.JOURNAL_FILE] == "", "HU: the journal of ended rental consents is not cleared once the pause marker is up, but at the next start")
+end
 -- ===== back to the plain harness =====
 fresh()
 for _, name in ipairs(REPLACED) do _G[name] = kept[name] end

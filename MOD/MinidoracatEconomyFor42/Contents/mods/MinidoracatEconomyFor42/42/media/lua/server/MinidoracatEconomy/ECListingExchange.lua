@@ -165,7 +165,7 @@ function E.tick()
     if R.locked() and R.info(true).error then return end
     R.flushSeen()
     poll()
-    if exported ~= R.revision() or ruleRev ~= EC.Codec.currentRuleRev() or now < lastExport or now - lastExport >= 30000 then
+    if (exported ~= R.revision() or ruleRev ~= EC.Codec.currentRuleRev() or now < lastExport or now - lastExport >= 30000) and S.nextWork() then
         export(now, R.info(true))
     end
 end

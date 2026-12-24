@@ -2378,7 +2378,7 @@ end
 S.onWatermark(queueOnline)
 
 local function drainWatermark()
-    if watermarkHead > watermarkTail then return end
+    if watermarkHead > watermarkTail or not S.nextWork() then return end
     local login = watermarkQueue[watermarkHead]
     watermarkQueue[watermarkHead], watermarkSet[login] = nil, nil
     watermarkHead = watermarkHead + 1
@@ -2399,7 +2399,7 @@ function M.onTick()
     -- proof reads are drained every tick; the retention walk stays on its own minute clock
     drainProofReady()
     drainWatermark()
-    if ms - lastPrune < M.PRUNE_EVERY_MS then return end
+    if ms - lastPrune < M.PRUNE_EVERY_MS or not S.nextWork() then return end
     lastPrune = ms
     R.pruneSessions(settleUnseenDeath)
     for username, o in pairs(md.mailbox.byOwner) do

@@ -1811,7 +1811,7 @@ function E.onTick()
         lastW, dirty = w, false
         settleWaiting(now, w)
     end
-    if journal.state == "ok" and journal.lines > 0 and w ~= nil and w >= journal.needSeq then truncateJournal() end
+    if journal.state == "ok" and journal.lines > 0 and w ~= nil and w >= journal.needSeq and S.nextWork() then truncateJournal() end
     local expired = {}
     for _, q in pairs(quotes) do
         if now > q.expiresAt then expired[#expired + 1] = q end

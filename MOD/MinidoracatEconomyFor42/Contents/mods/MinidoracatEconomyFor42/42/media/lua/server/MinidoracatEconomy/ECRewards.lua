@@ -532,6 +532,7 @@ function R.onTick()
     local cur = Cfg and Cfg.currency and Cfg.currency(R.CURRENCY) or nil
     local seen = {}
     S.forEachOnline(function(p, username)
+        if not S.nextWork() then return true end        -- the other players' milestones wait for the next start
         local ok, err = pcall(function()
             R.observe(p, ms)
             R.grantMilestones(p, ms)   -- first: a milestone credit can take the balance to its cap
