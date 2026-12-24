@@ -366,6 +366,61 @@ do
     check(none == 0 and p.inventory.count("Base.Bandage") == 2, "HU: with the pause marker there first, the next start hands them over")
 end
 
+-- Two sales to the shop that the world save forgot while the seller's save kept them.
+local function cmd(p, name, args)
+    args = args or {}
+    args.requestId = args.requestId or name .. H.now()
+    H.clearSent(); H.setNow(H.now() + 1000)
+    H.fire("OnClientCommand", EC.COMMAND_MODULE, name, p, args)
+    for _, sent in ipairs(H.sent()) do if sent.player == p and sent.command == name then return sent.args end end
+    return {}
+end
+local near = S.Terminal.near
+S.Terminal.near = function() return true end
+local SV = SandboxVars.MinidoracatEconomy
+local function sold()
+    fresh()
+    local boss, p = seat("boss"), seat("ann", 20)
+    boss.onlineId, boss.role = 1, "admin"
+    SV.ShopBuybackEnabled, SV.ShopBuybackPerAccountDaily, SV.ShopBuybackServerDaily = true, 1000, 1000
+    online(boss, p)
+    assert(cmd(boss, "admin.catalog", { action = "set", id = "axe", buybackCap = 9, prices = { survivor = { bidPrice = 60, buyback = true } } }).ok)
+    tick()
+    local saved = deep(world())
+    for i = 1, 2 do
+        local axe = instanceItem("Base.Axe")
+        p.inventory:AddItem(axe)
+        p.hours = 20 + i / 10
+        local sale = cmd(p, "shop.sell", { id = "axe", itemIds = { axe:getID() }, revision = S.Shop.revision(), currency = "survivor" })
+        assert(sale.ok, sale.error); tick()
+    end
+    H.setOnline({})
+    p.hours = 21
+    assert(start(saved) and L.getBalance("ann", "survivor").available == 0)
+    return p
+end
+local function settle(p) H.setOnline({ p }); hello(p); proofPump("ann"); hello(p) end
+do
+    local p = sold()
+    local calls = during(L, "post", 1)
+    settle(p)
+    local n = calls()
+    local paid = L.getBalance("ann", "survivor").available
+    check(S.off == "switch" and n == 2 and paid == 120, "HU: sales being paid again when the pause marker goes up are all paid")
+    for _ = 1, 2 do assert(start()); settle(p) end
+    check(L.getBalance("ann", "survivor").available == 120 and M.unclaimed("ann") == 0 and rows('"kind":"shop_sell"') >= 2
+        and L.conservation("survivor") == 0, "HU: the next starts neither pay them again nor send the things back")
+end
+do
+    local p = sold()
+    marker = true
+    settle(p)
+    local none = L.getBalance("ann", "survivor").available
+    assert(start()); settle(p)
+    check(none == 0 and L.getBalance("ann", "survivor").available == 120 and M.unclaimed("ann") == 0,
+        "HU: with the pause marker there first, the next start pays them, and still in money")
+end
+
 -- ===== back to the plain harness =====
 fresh()
 for _, name in ipairs(REPLACED) do _G[name] = kept[name] end
