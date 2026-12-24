@@ -1713,7 +1713,8 @@ local function visitLease(ref, now, w)
     -- a renewal replaces the row: walk the ids and read the row again for each
     local ids = {}
     for i, r in ipairs(row.rentals) do ids[i] = r.id end
-    for _, id in ipairs(ids) do
+    for i, id in ipairs(ids) do
+        if i > 1 and not S.nextWork() then return true end      -- (the first one: the caller asked)
         row = rowOf(ref.m, ref.u, ref.p)
         local r = rentalOf(row, id)
         local lease = r and r.lease
@@ -1748,7 +1749,6 @@ local function visitLease(ref, now, w)
                     lapse(ref, row, r, "account_unavailable", now)
                     changed(ref.m, ref.u, ref.p)
                 elseif eligible and (instant or verdict(auto, w) == "confirmed") then
-                    if not S.nextWork() then return true end
                     tryRenew(ref, row, r, now, w)
                 end
             end
@@ -1785,11 +1785,11 @@ local function settleWaiting(now, w)
         if row then
             if row.pp and verdict(row.pp, w) == "confirmed" then row.pp = nil end
             for _, r in ipairs(row.rentals or {}) do
-                if offOwed[rentalKey(ref, r.id)] then consentOff(ref, row, r, nil, now) end   -- the owed `off` line, again
-                if r.pend and verdict(r.pend, w) == "confirmed" and not standsStill(ref.m, ref.p) then
-                    if not S.nextWork() then break end      -- those that did start are still told below
-                    startPeriod(ref, row, r, now)
-                end
+                local owed = offOwed[rentalKey(ref, r.id)]
+                local due = r.pend and verdict(r.pend, w) == "confirmed" and not standsStill(ref.m, ref.p)
+                if (owed or due) and not S.nextWork() then break end    -- those that did start are still told below
+                if owed then consentOff(ref, row, r, nil, now) end      -- the owed `off` line, again
+                if due then startPeriod(ref, row, r, now) end
             end
             if not hasPending(row, w) then waiting[k] = nil end
             changed(ref.m, ref.u, ref.p)

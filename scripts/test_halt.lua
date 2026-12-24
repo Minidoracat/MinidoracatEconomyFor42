@@ -718,6 +718,40 @@ do
     check(S.off == nil and n == 1 and one == 170 and L.getBalance("ann", "survivor").available == 160 and rows('"type":"entitlement.order"') == 4,
         "HU: of two rentals of the same thing the one being renewed when the pause marker goes up is renewed, the other at the next start")
 end
+do      -- two consents that end, and two whose end the journal could not take
+    local commit, account = EC.Storage.commit, EC.Identity.account
+    local function on()
+        local n = 0
+        for _, r in ipairs(world().entitlements.rows.HaltMod.ann.slot.rentals) do if r.auto and r.auto.on then n = n + 1 end end
+        return n
+    end
+    local function written() return select(2, string.gsub(disk[E.JOURNAL_FILE] or "", '"k":"off"', "")) end
+    local function journal(answer) EC.Storage.commit = function(path, ...) if path == E.JOURNAL_FILE then return answer(path, ...) end return commit(path, ...) end end
+    local function pausing(...) marker = true; return commit(...) end
+    fresh()
+    local src = product()
+    for i = 1, 2 do rent(src, "ann"); renew(src, "ann", true, i) end
+    tick(E.STEP_MS + 1)
+    journal(pausing)
+    EC.Identity.account = function() return nil end
+    tick(49 * 3600000); tick()
+    local one, off = on(), S.off
+    EC.Storage.commit, EC.Identity.account = commit, account
+    check(off == "switch" and one == 1 and written() == 1, "HU: of two consents that end only the one under way when the pause marker goes up does")
+
+    fresh(); src = product()
+    for i = 1, 2 do rent(src, "ann"); renew(src, "ann", true, i) end
+    tick(E.STEP_MS + 1)
+    journal(function() return false end)
+    for i = 1, 2 do pcall(renew, src, "ann", false, i) end
+    local owed = on() == 0 and written() == 0
+    journal(pausing)
+    tick(E.JOURNAL_RETRY_MS + 1); tick(E.STEP_MS + 1); tick()
+    one, off = written(), S.off
+    EC.Storage.commit = commit
+    for _ = 1, 2 do assert(start()); product(); tick(E.STEP_MS + 1); tick(E.STEP_MS + 1) end
+    check(owed and off == "switch" and one == 1 and on() == 0, "HU: nor is the journal given a second one it could not take before")
+end
 -- payments that waited for the world save, proven at last
 for _, names in ipairs({ { "ann", "bea", "cid" }, { "ann", "ann", "ann" } }) do
     fresh()
