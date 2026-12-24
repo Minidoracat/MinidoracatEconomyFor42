@@ -252,6 +252,8 @@
 
 停用期間玩家打開經濟面板會看到「經濟系統未啟用」和原因，也不會有新的經濟紀錄寫入；其他遊戲功能照常。伺服器主控台會印出 `Economy is OFF (代碼)` 和下一步。處理完一定要重新開服。
 
+伺服器開著的時候放上暫停記號 `MinidoracatEconomy.switch`，經濟系統會做完手上的那一件事就停，並把還在記憶體裡的紀錄寫進檔案。**主控台印出 `record lines still in memory are written` 之後才搬動經濟資料夾**；印的是 `could not be written` 時，代表有幾筆沒寫進去，先檢查磁碟空間與資料夾權限。還沒開始的退款、存入單和租約留到重新開服後處理。
+
 | 代碼 | 原因 | 怎麼處理 |
 |---|---|---|
 | `switch` | `Zomboid` 資料夾裡有暫停記號 `MinidoracatEconomy.switch` | 資料整理好之後刪除它，再開服 |
