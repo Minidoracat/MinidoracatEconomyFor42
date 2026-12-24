@@ -659,6 +659,7 @@ function Mk.onTick()
         if (l.expiresAt or 0) <= ms then dead[#dead + 1] = l end
     end
     for _, l in ipairs(dead) do
+        if not S.nextWork() then return end
         returnListing(l, "expired")
         Mk.notify(l.seller, { kind = "expired", listingId = l.id, item = l.item, qty = l.qty or 1, price = l.price,
             currency = l.currency })

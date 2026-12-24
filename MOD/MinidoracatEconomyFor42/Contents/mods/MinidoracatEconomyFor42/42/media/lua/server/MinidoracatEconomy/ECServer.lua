@@ -78,7 +78,7 @@ function S.storageActive()
     return S.AUTHORITY and not S.off
 end
 
--- Asked between two pieces of work: each tick and command, and in a list before the next order, letter or
+-- Asked between two pieces of work: each tick and command, and in a list before the next order, player or
 -- lease. False from here on once the pause marker is there or the files cannot be trusted; a running server
 -- must not resume a different tree when the marker disappears.
 function S.nextWork()
@@ -1380,6 +1380,7 @@ function S.pollWatched()
             if text == w.seen() then
                 w.pending = nil
             elseif text == w.pending then
+                if not S.nextWork() then return end
                 w.pending = nil
                 local ok, err = pcall(w.apply, text)
                 if not ok then EC.log("file reload failed: " .. tostring(err)) end

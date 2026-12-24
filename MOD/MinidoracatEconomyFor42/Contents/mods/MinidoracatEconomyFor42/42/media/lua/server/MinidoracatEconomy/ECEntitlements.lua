@@ -1748,6 +1748,7 @@ local function visitLease(ref, now, w)
                     lapse(ref, row, r, "account_unavailable", now)
                     changed(ref.m, ref.u, ref.p)
                 elseif eligible and (instant or verdict(auto, w) == "confirmed") then
+                    if not S.nextWork() then return true end
                     tryRenew(ref, row, r, now, w)
                 end
             end
@@ -1786,6 +1787,7 @@ local function settleWaiting(now, w)
             for _, r in ipairs(row.rentals or {}) do
                 if offOwed[rentalKey(ref, r.id)] then consentOff(ref, row, r, nil, now) end   -- the owed `off` line, again
                 if r.pend and verdict(r.pend, w) == "confirmed" and not standsStill(ref.m, ref.p) then
+                    if not S.nextWork() then break end      -- those that did start are still told below
                     startPeriod(ref, row, r, now)
                 end
             end

@@ -139,12 +139,11 @@ local function poll()
         local id = string.match(name, "^([a-z0-9_%-]+)%.json$")
         if id and #id <= 48 and not delivered[id] and not reserved[id]
             and not string.match(id, "^com%d$") and not string.match(id, "^lpt%d$") then
-            if not S.nextWork() then return end
-            if R.receipt(id) then
-                if repairs < 4 then process(id, nil); repairs = repairs + 1 end
-            else
+            local old = R.receipt(id) ~= nil
+            if not old or repairs < 4 then
+                if not S.nextWork() then return end
                 process(id, nil)
-                fresh = fresh + 1
+                if old then repairs = repairs + 1 else fresh = fresh + 1 end
                 if fresh >= 8 then return end
             end
         end

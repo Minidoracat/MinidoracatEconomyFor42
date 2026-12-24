@@ -2325,6 +2325,7 @@ local function drainProofReady()
     for name in pairs(readyQueue) do names[#names + 1] = name end
     readyQueue, readyCount = {}, 0
     for _, name in ipairs(names) do
+        if not S.nextWork() then return end     -- the others are judged again at the next start
         -- identity is re-established here: the answer is only applied to the player who is
         -- actually online under that name now, and to their current save.
         --

@@ -470,6 +470,7 @@ end
 local near = S.Terminal.near
 S.Terminal.near = function() return true end
 local SV = SandboxVars.MinidoracatEconomy
+local buyback = { SV.ShopBuybackEnabled, SV.ShopBuybackPerAccountDaily, SV.ShopBuybackServerDaily }
 local function sold()
     fresh()
     local boss, p = seat("boss"), seat("ann", 20)
@@ -587,10 +588,10 @@ end
 
 -- ===== rentals =====
 local E = EC.Entitlements
-local function product()
+local function product(waits)
     local src = assert(EC.v1.registerSource({ modId = "HaltMod", displayName = { EN = "Halt" }, currencies = { "survivor" },
         reasonCodes = { "entitlement_purchase", "entitlement_renewal", "entitlement_refund" } }))
-    assert(src.registerProduct({ id = "slot", nameKey = "K", instant = true, defaults = { permanentEnabled = false, permanentCurrency = "survivor",
+    assert(src.registerProduct({ id = "slot", nameKey = "K", instant = not waits, defaults = { permanentEnabled = false, permanentCurrency = "survivor",
         permanentPrice = 1000, permanentLimit = 3, rentalEnabled = true, rentalCurrency = "survivor", rentalPrice = 10, rentalLimit = 3,
         rentalDays = 1, graceHours = 24, reminderHours = 0, autoRenewAllowed = true } }).ok)
     return src
@@ -599,9 +600,9 @@ local function rent(src, name)
     pay(name, 100)
     assert(src.purchase(name, src.quote(name, "slot", "rental", 1).quote.id).ok)
 end
-local function renew(src, name, on)
+local function renew(src, name, on, nth)
     local e = src.getEntitlement(name, "slot")
-    assert(src.setAutoRenew(name, "slot", on, e.entitlement.revision, e.plan.revision, e.entitlement.rentals[1].id).ok)
+    assert(src.setAutoRenew(name, "slot", on, e.entitlement.revision, e.plan.revision, e.entitlement.rentals[nth or 1].id).ok)
 end
 do
     fresh()
@@ -635,20 +636,106 @@ do
     check(left() == "80 80 80" and rows('"type":"entitlement.order"') == 6 and L.conservation("survivor") == 0,
         "HU: the next start renews the others, each once")
 end
-do      -- payments that waited for the world save, proven at last
+do
     fresh()
-    local src, names = product(), { "ann", "bea", "cid" }
+    local src = product()
+    for i = 1, 2 do rent(src, "ann"); renew(src, "ann", true, i) end
+    tick(E.STEP_MS + 1)
+    local calls = during(L, "post", 1)
+    tick(25 * 3600000); tick()
+    local n, one = calls(), L.getBalance("ann", "survivor").available
+    for _ = 1, 2 do assert(start()); product(); for _ = 1, 3 do tick(E.STEP_MS + 1) end end
+    check(S.off == nil and n == 1 and one == 170 and L.getBalance("ann", "survivor").available == 160 and rows('"type":"entitlement.order"') == 4,
+        "HU: of two rentals of the same thing the one being renewed when the pause marker goes up is renewed, the other at the next start")
+end
+-- payments that waited for the world save, proven at last
+for _, names in ipairs({ { "ann", "bea", "cid" }, { "ann", "ann", "ann" } }) do
+    fresh()
+    local src = product(true)
     for _, name in ipairs(names) do rent(src, name) end
-    local status, seen = S.durableStatus, 0
+    local function begun()
+        local n, waiting = 0, 0
+        for _, row in pairs(world().entitlements.rows.HaltMod) do
+            for _, r in ipairs(row.slot.rentals) do if r.pend then waiting = waiting + 1 elseif r.lease then n = n + 1 end end
+        end
+        return n .. " " .. waiting
+    end
+    local before, status, commit, told = begun(), S.durableStatus, EC.Storage.commit, 0
     S.durableStatus = function() return { seq = 1e9 } end
-    src.onEntitlementChanged(function() seen = seen + 1; if seen == 1 then marker = true end end)
+    src.onEntitlementChanged(function() told = told + 1 end)
+    EC.Storage.commit = function(path, ...) if path == E.JOURNAL_FILE then marker = true end return commit(path, ...) end
     tick(E.STEP_MS + 1); tick()
-    local first = seen
-    marker = false
-    assert(start()); product()
-    tick(E.STEP_MS + 1); tick(E.STEP_MS + 1)
+    EC.Storage.commit = commit
+    local first, off, once = begun(), S.off, told
+    for _ = 1, 2 do assert(start()); product(true); tick(E.STEP_MS + 1); tick(E.STEP_MS + 1) end
     S.durableStatus = status
-    check(first == 1 and S.off == nil, "HU: of several payments the world save has just proven, one is told when the pause marker goes up, the next not begun")
+    check(before == "0 3" and off == "switch" and first == "1 2" and once == 1 and begun() == "3 0" and rows('"type":"entitlement.activated"') == 3
+        and L.conservation("survivor") == 0,
+        "HU: of three paid rentals the world save has just proven one begins when the pause marker goes up, the others at the next start, each once (" .. table.concat(names, " ") .. ")")
+end
+
+-- ===== what other mods, listings, files and record checks still wait for =====
+do
+    fresh()
+    local src = product()
+    local function credit(id) return src.credit("ann", "survivor", 5, { requestId = id, reasonCode = "entitlement_purchase" }) end
+    world().config.sources.HaltMod.dailyMintCap = 1000
+    assert(credit("a").ok)
+    broken = true
+    local refused, quote = credit("b"), src.quote("ann", "slot", "rental", 1)
+    broken = false
+    check(refused.error == "not_ready" and quote.error == "not_ready" and L.getBalance("ann", "survivor").available == 5 and credit("b").ok,
+        "HU: a payment another mod asks for while the disk does not answer is refused, not made without a record")
+    marker = true
+    local tx = credit("c").txId
+    tick()
+    check(S.off == "switch" and rows('"txId":"' .. tx .. '"') == 2 and credit("d").error == "not_ready",
+        "HU: one asked for as the pause marker goes up is made and recorded, the next one refused")
+end
+do
+    fresh()
+    local Mk, p = S.Market, seat("ann", 20)
+    pay("ann", 1000); online(p)
+    for _ = 1, 3 do
+        local nails = instanceItem("Base.Nails")
+        p.inventory:AddItem(nails)
+        local listed = cmd(p, "market.list", { itemId = nails:getID(), price = 50, currency = "survivor" })
+        assert(listed.ok, listed.error)
+    end
+    H.setOnline({})
+    for _, l in pairs(world().market.listings) do l.expiresAt = H.now() + 1000 end
+    local calls = during(Mk, "notify", 1)
+    tick(Mk.SWEEP_EVERY_MS + 1); tick()
+    local n, left = calls(), count(world().market.listings)
+    for _ = 1, 2 do assert(start()); tick(Mk.SWEEP_EVERY_MS + 1) end
+    check(n == 1 and left == 2 and count(world().market.listings) == 0 and M.unclaimed("ann") == 3,
+        "HU: the expired listing being sent back when the pause marker goes up is sent, the others at the next start")
+end
+do
+    fresh()
+    local text, taken = "a", { 0, 0 }
+    for i = 1, 2 do
+        S.watchFile("halt-" .. i, function() return text end, function() return nil end, function() taken[i] = taken[i] + 1; marker = true end)
+    end
+    tick(S.WATCH_MS + 1); tick(S.WATCH_SETTLE_MS + 1); tick()
+    text = nil
+    check(S.off == "switch" and taken[1] == 1 and taken[2] == 0, "HU: a file edited by hand is not taken in once the pause marker is up")
+end
+do      -- two players whose records have been read at the same moment
+    fresh()
+    local J, ready = S.RecoveryJournal, nil
+    local onReady, ticket, reconcile, seen = J.onReady, Rc.hasProofTicket, M.reconcile, {}
+    J.onReady = function(fn) ready = fn; return onReady(fn) end
+    assert(start())
+    J.onReady = onReady
+    H.setOnline({ seat("ann"), seat("bea") }); tick()
+    Rc.hasProofTicket = function() return true end
+    ready("ann"); ready("bea")
+    Rc.hasProofTicket = ticket
+    M.reconcile = function(p, ...) seen[#seen + 1] = p:getUsername(); marker = true; return reconcile(p, ...) end
+    tick(); tick()
+    M.reconcile = reconcile
+    check(S.off == "switch" and #seen == 1, "HU: of two players to be judged again one is judged when the pause marker goes up, the next not begun")
 end
 
 -- ===== listing decisions and settings =====
@@ -775,6 +862,7 @@ end
 fresh()
 for _, name in ipairs(REPLACED) do _G[name] = kept[name] end
 EC.log = plainLog
+S.Terminal.near, SV.ShopBuybackEnabled, SV.ShopBuybackPerAccountDaily, SV.ShopBuybackServerDaily = near, buyback[1], buyback[2], buyback[3]
 H.setOnline({})
 H.store()[EC.MODDATA_KEY] = {}
 H.fire("OnServerStarted")
