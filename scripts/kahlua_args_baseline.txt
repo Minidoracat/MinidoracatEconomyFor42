@@ -136,7 +136,6 @@
 2	server/MinidoracatEconomy/ECEntitlements.lua|priceOf|9<10
 10	server/MinidoracatEconomy/ECExchange.lua|fail|1<2
 10	server/MinidoracatEconomy/ECExport.lua|changed|1<2
-2	server/MinidoracatEconomy/ECExport.lua|flush|0<1
 2	server/MinidoracatEconomy/ECMailbox.lua|anomaly|3<4
 2	server/MinidoracatEconomy/ECMailbox.lua|carryHeavy|2<3
 1	server/MinidoracatEconomy/ECMailbox.lua|deliver|3<4

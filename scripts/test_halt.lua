@@ -1,0 +1,192 @@
+-- The pause marker in a running server, on a disk that keeps every byte: what is written, what waits for the
+-- restart, and what the next start makes of it. Every test pauses with the marker and restarts for real.
+local H = ...
+local check = H.check
+local EC = MinidoracatEconomy
+local S, L, X = EC.Server, EC.Ledger, EC.Export
+local base = getMyDocumentFolder()
+local ROOT = "MinidoracatEconomy/"
+local NEWP, OLDP = base .. "/mod_storage/minidoracateconomyfor42/", base .. "/Lua/"
+
+local REPLACED = { "fileExists", "cacheFileExists", "getFileWriter", "getFileReader", "getFileInput", "getModStorage",
+    "listFilesInZomboidLuaDirectory" }
+local kept = {}
+for _, name in ipairs(REPLACED) do kept[name] = _G[name] end
+local plainLog = EC.log
+
+-- ===== the disk =====
+-- disk: the new folder, path -> bytes. old: the 42.22 one. EOL: what writeln ends a row with on this host.
+local disk, old, marker, broken, EOL, order = {}, {}, false, false, "\n", {}
+local function under(tree, path)
+    if tree[path] then return true end
+    for p in pairs(tree) do if string.sub(p, 1, #path + 1) == path .. "/" then return true end end
+    return false
+end
+function fileExists(path)
+    if broken then error("the disk does not answer") end
+    if path == base .. "/MinidoracatEconomy.switch" then return marker end
+    if string.sub(path, 1, #NEWP) == NEWP then return under(disk, string.sub(path, #NEWP + 1)) end
+    if string.sub(path, 1, #OLDP) == OLDP then return under(old, string.sub(path, #OLDP + 1)) end
+    return false
+end
+-- the engine answers with the 42.22 file where the new folder has none
+local function bytesOf(path) return disk[path] or old[path] end
+function cacheFileExists(path) return bytesOf(path) ~= nil end
+function getFileWriter(path, _, append)
+    disk[path] = append and disk[path] or ""
+    order[#order + 1] = path
+    return { write = function(_, s) disk[path] = disk[path] .. s end,
+        writeln = function(_, s) disk[path] = disk[path] .. s .. EOL end, close = function() end }
+end
+function getFileReader(path)
+    local text, at = bytesOf(path), 1
+    if not text then return nil end
+    return { close = function() end, readLine = function()
+        if at > #text then return nil end
+        local stop = string.find(text, "\n", at, true) or #text + 1
+        local row = string.gsub(string.sub(text, at, stop - 1), "\r$", "")
+        at = stop + 1
+        return row
+    end }
+end
+function getFileInput(path)
+    local text, at = bytesOf(path), 0
+    if not text then return nil end
+    return { available = function() return #text end, skipBytes = function(_, n) at = at + n; return n end,
+        read = function() at = at + 1; return string.byte(text, at) or -1 end, close = function() end }
+end
+local function listing(folder)
+    local out = {}
+    for _, tree in ipairs({ disk, old }) do
+        for path in pairs(tree) do
+            local name = string.sub(path, 1, #folder + 1) == folder .. "/" and string.sub(path, #folder + 2)
+            if name and not string.find(name, "/", 1, true) then out[#out + 1] = name end
+        end
+    end
+    table.sort(out)
+    return { size = function() return #out end, get = function(_, i) return out[i + 1] end }
+end
+listFilesInZomboidLuaDirectory = listing
+function getModStorage() return { list = function(_, folder) return listing(folder) end } end
+
+-- ===== the server =====
+local logged = {}
+EC.log = function(text) logged[#logged + 1] = text end
+local function heard(text)
+    for _, line in ipairs(logged) do if string.find(line, text, 1, true) then return true end end
+    return false
+end
+local function deep(v)
+    if type(v) ~= "table" then return v end
+    local out = {}
+    for k, value in pairs(v) do out[k] = deep(value) end
+    return out
+end
+local function world() return H.store()[EC.MODDATA_KEY] end
+-- The next start of the server from the world it saved: `from`, or what it holds now.
+local function start(from)
+    H.store()[EC.MODDATA_KEY] = deep(from or world())
+    marker = false
+    S.AUTHORITY, S.off = true, nil
+    H.setNow(H.now() + 60000)
+    H.fire("OnServerStarted")
+    return S.off == nil
+end
+local function tick(ms) H.setNow(H.now() + (ms or 50)); H.fire("OnTickEvenPaused") end
+local function fresh()
+    disk, old, EOL, order, logged = {}, {}, "\n", {}, {}
+    H.setOnline({})
+    assert(start({}), S.off)
+    tick()
+end
+local paid = 0
+local function pay(name, amount)
+    paid = paid + 1
+    return assert(L.credit(name, "survivor", amount or 1, "SYSTEM_MINT", { requestId = "halt-" .. paid, reasonCode = "test" }).txId)
+end
+-- Rows on disk that name this text, and the files they stand in. A row counts once per time it is there.
+local function rows(text)
+    local n, where = 0, {}
+    for path, bytes in pairs(disk) do
+        for row in string.gmatch(bytes, "[^\r\n]+") do
+            if string.find(row, text, 1, true) then n = n + 1; where[path] = (where[path] or 0) + 1 end
+        end
+    end
+    return n, where
+end
+local function txRows(list)
+    local least, most
+    for _, tx in ipairs(list) do
+        local n = rows('"txId":"' .. tx .. '"')
+        least, most = math.min(least or n, n), math.max(most or n, n)
+    end
+    return least, most
+end
+local function count(tree) local n = 0; for _ in pairs(tree) do n = n + 1 end; return n end
+
+-- ===== what is still in memory when the marker goes up =====
+do
+    fresh()
+    local one = pay("alice", 5); tick()
+    local each = rows('"txId":"' .. one .. '"')
+    local txs = { pay("alice", 100), pay("bob", 200), pay("carol", 300) }
+    local waiting = X.queuedLines()
+    marker = true; tick(); tick()
+    local least, most = txRows(txs)
+    check(S.off == "switch" and waiting > 0 and X.queuedLines() == 0 and least == each and most == each,
+        "HU: the records of what was paid when the pause marker goes up are written like any other")
+    check(heard("the " .. waiting .. " record lines still in memory are written"), "HU: the console says that they are, and how many")
+    for _ = 1, 3 do assert(start()); tick(); tick() end
+    least, most = txRows(txs)
+    check(least == each and most == each and L.getBalance("carol", "survivor").available == 300,
+        "HU: three more starts write none of them again")
+end
+do
+    fresh()
+    local txs = {}
+    for i = 1, 400 do txs[i] = pay("u" .. i % 7, i) end
+    local queued = X.queuedLines()
+    tick(); marker = true; tick()
+    local least, most = txRows(txs)
+    local ordered, last = true, 0
+    for path, bytes in pairs(disk) do
+        if string.find(path, "/events-", 1, true) then
+            last = 0
+            for seq in string.gmatch(bytes, '"requestId":"halt%-(%d+)"') do ordered = ordered and tonumber(seq) > last; last = tonumber(seq) end
+        end
+    end
+    check(queued > 10 * X.MAX_LINES_PER_TICK and X.queuedLines() == 0 and least == 2 and most == 2 and ordered and last == paid,
+        "HU: many ticks' worth of records is written at once, each one once and in order")
+end
+for _, case in ipairs({
+    { "is gone", function() disk = {} end },
+    { "is gone and the 42.22 one is still there", function() old = disk; disk = {} end },
+    { "is another server's", function() disk = { [ROOT .. "epochs.json"] = '{"epoch":"1700000000000","n":1}\n' } end },
+}) do
+    fresh(); pay("alice", 1)
+    local waiting = X.queuedLines()
+    marker = true; case[2]()
+    local before = deep(disk)
+    tick(); tick()
+    local same = count(before) == count(disk)
+    for path, bytes in pairs(before) do same = same and disk[path] == bytes end
+    check(S.off == "switch" and same and X.queuedLines() == waiting and heard(waiting .. " of the " .. waiting .. " record lines still in memory could not be written"),
+        "HU: with the marker the folder " .. case[1] .. ": nothing is made in it, and the console says so")
+end
+do
+    fresh(); pay("alice", 1)
+    local waiting = X.queuedLines()
+    broken, order = true, {}
+    tick(); tick()
+    broken = false
+    check(S.off == "unknown" and #order == 0 and X.queuedLines() == waiting,
+        "HU: off because the disk does not answer, not for the marker: nothing is written")
+end
+
+-- ===== back to the plain harness =====
+fresh()
+for _, name in ipairs(REPLACED) do _G[name] = kept[name] end
+EC.log = plainLog
+H.setOnline({})
+H.store()[EC.MODDATA_KEY] = {}
+H.fire("OnServerStarted")

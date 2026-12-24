@@ -42,6 +42,7 @@ local queuedLines = 0
 local lastHeartbeat = 0
 local writerWarned = {}
 local failedPaths = {}
+local wroteLast = false               -- what was queued when Economy went off is dealt with
 local publicViews, adminViews, ownerViews = {}, {}, {}
 local viewsDirty = false
 
@@ -149,8 +150,10 @@ end
 
 -- The tick budget is shared by all paths. A partial path rotates to the back so a continuous
 -- event stream cannot starve a receipt/history read waiting behind it.
-function X.flush(budget)
-    if #queue == 0 or not S.storageActive() then return 0 end
+-- `last`: Economy is off already, and its folder is still this start's own (the end of this file).
+function X.flush(...)
+    local budget, last = ...
+    if #queue == 0 or not (last or S.storageActive()) then return 0 end
     budget = budget or X.MAX_LINES_PER_TICK
     local processed, written, waiting = 0, 0, {}
     while #queue > 0 and processed < budget do
@@ -158,7 +161,7 @@ function X.flush(budget)
         local n = #entry.lines
         -- The file's rows from before 42.23 come over first; until they have, nothing was written
         -- and the new rows wait. So they do when the storage stops meanwhile.
-        entry.waiting = not (EC.Storage.adopt(entry.path) and S.storageActive())
+        entry.waiting = not (EC.Storage.adopt(entry.path) and (last or S.storageActive()))
         local take = entry.waiting and 0 or math.min(n, budget - processed)
         if take > 0 then
             local writer
@@ -196,7 +199,7 @@ function X.flush(budget)
             queue[#queue + 1] = entry
         else
             waiting[#waiting + 1] = entry
-            if not S.storageActive() then break end     -- off now, not after the rest of this tick
+            if not last and not S.storageActive() then break end     -- off now, not after the rest of this tick
         end
     end
     for _, entry in ipairs(waiting) do queue[#queue + 1] = entry end
@@ -431,7 +434,7 @@ function X.init(root)
         ring.capacity = X.AUDIT_RING
     end
     queue, queueIndex, queuedLines = {}, {}, 0
-    failedPaths, writerWarned = {}, {}
+    failedPaths, writerWarned, wroteLast = {}, {}, false
     publicViews, adminViews, ownerViews, viewsDirty = {}, {}, {}, false
     if not listenerRegistered then
         L.onCommitted(onCommitted)
@@ -483,5 +486,26 @@ end
 S.Export = X
 S.onInit(X.init)
 S.addTick(X.onTick)
+
+-- Economy went off with lines still queued. The money behind them is in the world save and no later
+-- start knows of them, so they go to their files now, once and all of them. Only after the pause marker,
+-- and only into this start's own folder: its owner may have put another one there, or none.
+Events.OnTickEvenPaused.Add(function()
+    if wroteLast or not S.off or not md then return end
+    wroteLast = true
+    local n, wrote = queuedLines, 0
+    if S.off == "switch" and S.ownFolder() then
+        local left
+        repeat
+            left = queuedLines
+            wrote = wrote + X.flush(left, true)
+        until queuedLines == 0 or queuedLines == left
+    end
+    if wrote < n then
+        EC.log("Economy is off: " .. (n - wrote) .. " of the " .. n .. " record lines still in memory could not be written")
+    elseif S.off == "switch" then
+        EC.log("Economy is off: the " .. n .. " record lines still in memory are written")
+    end
+end)
 
 return X

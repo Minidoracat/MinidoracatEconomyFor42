@@ -1337,6 +1337,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 11   -- +11: the downtime behind a h
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a recovery month file the engine reads as its 42.22 copy once does not put a discarded listing back, and the next read decides (recovery journal scenario)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: a paid slot journal with too many rows is full, not unreadable, and is not read to its end (scripts/test_entitlements.lua)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 18   -- +18: new files nothing is built from looked at again when a joining goes on, paid slots of another world alike in both folders, a file with too many rows, the first look (scenario SM)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 8    -- +8: what is still in memory when the pause marker goes up is written, only into this start's own folder, and never twice (scenario HU, scripts/test_halt.lua)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -27259,6 +27260,14 @@ assert(loadfile("scripts/test_source_caps.lua"))({
     files = function() return files end, clearFiles = function() files = {} end,
     sent = function() return sentCommands end, clearSent = function() sentCommands = {} end,
     setOnline = function(list) onlinePlayers = list end, store = function() return modDataStore end,
+})
+
+io.write("scenario HU: the pause marker in a running server, and the start after it\n")
+assert(loadfile("scripts/test_halt.lua"))({
+    check = check, fire = fire, fakePlayer = fakePlayer, media = MEDIA,
+    now = function() return nowMs end, setNow = function(v) nowMs = v end, store = function() return modDataStore end,
+    sent = function() return sentCommands end, clearSent = function() sentCommands = {} end,
+    setOnline = function(list) onlinePlayers = list end,
 })
 
 io.write("scenario M: the first start on 42.23 brings the 42.22 folder over, or says why Economy is off\n")

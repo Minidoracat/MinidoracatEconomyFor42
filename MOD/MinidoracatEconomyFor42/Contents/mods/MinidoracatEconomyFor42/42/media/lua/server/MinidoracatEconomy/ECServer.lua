@@ -335,6 +335,14 @@ local function writeEpochLines(lines, mine)
     return EC.Storage.commit(S.EPOCHS_FILE, rows, 10000, append, #lines)
 end
 
+-- Does the folder still hold this start's own records? Its owner may have put another one there since, or
+-- none: then the engine answers with the 42.22 file of that name (here).
+function S.ownFolder()
+    local lines = EC.Storage.here(S.EPOCHS_FILE) and EC.Storage.read(S.EPOCHS_FILE, 10000)
+    local newest = lines and #lines > 0 and EC.jsonDecode(lines[#lines])
+    return md ~= nil and type(newest) == "table" and newest.epoch == md.meta.epoch
+end
+
 -- Is this the new half of a history that an earlier release cut in two, its old half taken away since?
 -- A trim leaves 30 rows and more: fewer, and not from start 1 on, are such a half. A half that began with
 -- a trim lists starts whose events and logins the new folder never held.
