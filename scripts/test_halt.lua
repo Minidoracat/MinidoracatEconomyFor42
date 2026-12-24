@@ -183,6 +183,64 @@ do
         "HU: off because the disk does not answer, not for the marker: nothing is written")
 end
 
+-- ===== rows and days =====
+for _, case in ipairs({
+    { "none, LF host", '{"old":1}', "\n", '{"old":1}\n<row>\n<row>\n' },
+    { "none, CRLF host", '{"old":1}', "\r\n", '{"old":1}\n<row>\r\n<row>\r\n' },
+    { "a CR without its LF", '{"old":1}\r', "\r\n", '{"old":1}\r\n<row>\r\n<row>\r\n' },
+    { "a row cut in half", '{"old":1}\n{"ol', "\n", '{"old":1}\n{"ol\n<row>\n<row>\n' },
+    { "whole", '{"old":1}\n', "\n", '{"old":1}\n<row>\n<row>\n' },
+    { "an empty file", "", "\n", "<row>\n<row>\n" },
+}) do
+    fresh(); EOL = case[3]
+    local path = X.receiptsPath("dave", H.now())
+    disk[path] = case[2]
+    pay("dave", 7); tick(); pay("dave", 8); tick()
+    check(string.gsub(disk[path], '{"[^\r\n]-"txId"[^\r\n]*}', "<row>") == case[4],
+        "HU: the first row a start adds to a file stands on its own line, no empty one before it (last row ends with: " .. case[1] .. ")")
+end
+local DAY = 86400000
+-- Just before midnight, with more of the old day queued than one tick writes and some of the new one.
+local function midnight(rowsOfDay)
+    fresh()
+    H.setNow(H.now() - H.now() % DAY + DAY - 200); H.fire("OnTickEvenPaused")
+    local before = X.eventsPath(H.now())
+    for i = 1, rowsOfDay do X.enqueue(before, '{"type":"old","i":' .. i .. '}') end
+    H.setNow(H.now() + 400)
+    local after = X.eventsPath(H.now())
+    for i = 1, 3 do X.enqueue(after, '{"type":"new","i":' .. i .. '}') end
+    order = {}
+    return before, after
+end
+local function inOrder(before, after)
+    local firstNew, lastOld
+    for i, path in ipairs(order) do
+        if path == after then firstNew = firstNew or i elseif path == before then lastOld = i end
+    end
+    return firstNew ~= nil and lastOld ~= nil and lastOld < firstNew
+end
+do
+    local before, after = midnight(130)
+    for _ = 1, 8 do tick() end
+    check(X.queuedLines() == 0 and inOrder(before, after) and rows('"type":"old"') == 130 and rows('"type":"new"') == 3,
+        "HU: at midnight the new day's file waits until the last row of the old day is written")
+    before, after = midnight(130)
+    tick(); marker = true; tick(); tick()
+    check(S.off == "switch" and X.queuedLines() == 0 and inOrder(before, after) and rows('"type":"old"') == 130 and rows('"type":"new"') == 3,
+        "HU: so it does when the pause marker goes up at midnight")
+end
+do
+    fresh()
+    local cut, today = X.eventsPath(H.now()), X.eventsPath(H.now() + DAY)
+    disk[cut] = disk[cut] .. '{"type":"half'
+    local expected = disk[cut] .. "\n"
+    local whole, empty = ROOT .. "events-20200101.json", ROOT .. "events-20200102.json"
+    disk[whole], disk[empty] = "{}\n", ""
+    H.setNow(H.now() + DAY - 60000); assert(start()); tick()
+    check(disk[cut] == expected and disk[today] ~= nil, "HU: a start on the next day ends the last row a crash cut off the day before")
+    check(disk[whole] == "{}\n" and disk[empty] == "", "HU: and leaves past days that end well and empty ones alone")
+end
+
 -- ===== back to the plain harness =====
 fresh()
 for _, name in ipairs(REPLACED) do _G[name] = kept[name] end

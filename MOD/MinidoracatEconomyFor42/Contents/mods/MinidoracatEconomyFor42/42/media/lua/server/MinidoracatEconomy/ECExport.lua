@@ -43,6 +43,7 @@ local lastHeartbeat = 0
 local writerWarned = {}
 local failedPaths = {}
 local wroteLast = false               -- what was queued when Economy went off is dealt with
+local ended = {}                      -- path -> true: this start knows that its last row has a line end
 local publicViews, adminViews, ownerViews = {}, {}, {}
 local viewsDirty = false
 
@@ -148,6 +149,35 @@ local function openWriter(path)
     return w
 end
 
+-- The website service reads the day files in order and never goes back to one: while rows of a day are
+-- still queued, the next day's file waits. Not for a day that cannot be written at all yet.
+local function dayOf(path)
+    return string.match(path, "/events%-(%d+)%.json$")
+end
+local function heldBack(path)
+    local day = dayOf(path)
+    if not day then return false end
+    for _, other in ipairs(queue) do
+        local before = dayOf(other.path)
+        if before and before < day and not other.waiting then return true end
+    end
+    return false
+end
+
+-- A crash can cut the last row of a day short. After midnight nothing is written there again, and the
+-- website service waits for that line end before it goes on. A row cut in half stays as it is, on its own.
+local function closeDays(today)
+    local names = getModStorage():list(X.ROOT)
+    for i = 0, names:size() - 1 do
+        local path = X.ROOT .. sep .. names:get(i)
+        local day = dayOf(path)
+        if day and day < today and EC.Storage.here(path) and EC.Storage.terminatedSize(path) == false then
+            local writer = openWriter(path)
+            if writer then writer:write("\n"); writer:close() end
+        end
+    end
+end
+
 -- The tick budget is shared by all paths. A partial path rotates to the back so a continuous
 -- event stream cannot starve a receipt/history read waiting behind it.
 -- `last`: Economy is off already, and its folder is still this start's own (the end of this file).
@@ -162,18 +192,23 @@ function X.flush(...)
         -- The file's rows from before 42.23 come over first; until they have, nothing was written
         -- and the new rows wait. So they do when the storage stops meanwhile.
         entry.waiting = not (EC.Storage.adopt(entry.path) and (last or S.storageActive()))
-        local take = entry.waiting and 0 or math.min(n, budget - processed)
+        local held = heldBack(entry.path)
+        local take = (entry.waiting or held) and 0 or math.min(n, budget - processed)
         if take > 0 then
+            -- a last row without its line end (a crash, an editor) would take the next one onto its line
+            local open = not ended[entry.path] and EC.Storage.terminatedSize(entry.path) == false
             local writer
             local called, success = pcall(function()
                 writer = openWriter(entry.path)
                 if not writer then return false end
+                if open then writer:write("\n") end
                 for i = 1, take do writer:writeln(entry.lines[i]) end
                 writer:close()
                 writer = nil
                 return true
             end)
             if writer then pcall(function() writer:close() end) end
+            ended[entry.path] = called and success == true or nil
             if called and success == true then
                 written = written + take
             else
@@ -195,7 +230,7 @@ function X.flush(...)
         end
         if #entry.lines == 0 then
             queueIndex[entry.path] = nil
-        elseif not entry.waiting then
+        elseif not entry.waiting and not held then
             queue[#queue + 1] = entry
         else
             waiting[#waiting + 1] = entry
@@ -434,7 +469,7 @@ function X.init(root)
         ring.capacity = X.AUDIT_RING
     end
     queue, queueIndex, queuedLines = {}, {}, 0
-    failedPaths, writerWarned, wroteLast = {}, {}, false
+    failedPaths, writerWarned, ended, wroteLast = {}, {}, {}, false
     publicViews, adminViews, ownerViews, viewsDirty = {}, {}, {}, false
     if not listenerRegistered then
         L.onCommitted(onCommitted)
@@ -442,6 +477,8 @@ function X.init(root)
     end
     local ms = EC.now()
     lastDay = EC.dayKey(ms)
+    local looked, err = pcall(closeDays, lastDay)
+    if not looked then EC.log("the event files of past days could not be looked at: " .. tostring(err)) end
     X.enqueue(eventsPath(ms), fileHeader(ms))
     X.emit("server.started", { loadedSeq = md.meta.loadedSeq, schemaVersion = md.schemaVersion, version = EC.VERSION,
         startIndex = S.startIndex })

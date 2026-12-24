@@ -632,7 +632,7 @@ local function sizeOnce(path)
     local ok, bytes = pcall(function()
         input = getFileInput(path)
         local n = input:available()
-        if n == 0 then return false end
+        if n == 0 then return nil end
         if n >= 2147483647 or input:skipBytes(n - 1) ~= n - 1 then return nil end
         local last = input:read()
         if last == 10 then return n end
@@ -643,7 +643,7 @@ local function sizeOnce(path)
 end
 
 -- A text reader loses the final line terminator. Only append in place after seeing the LF.
--- The size; false: the last row has none, or there is no row; nil: cannot be told. As in F.read, two looks have
+-- The size; false: the last row has none; nil: cannot be told, or there is no row. As in F.read, two looks have
 -- to agree where the 42.22 folder has this name too.
 function F.terminatedSize(path)
     local bytes = sizeOnce(path)
