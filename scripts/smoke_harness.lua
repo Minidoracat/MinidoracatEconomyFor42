@@ -1341,6 +1341,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 8    -- +8: what is still in memory 
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 10   -- +10: rows after a last row without its line end, the new day's file behind the old day's, past days whose last row was cut off (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 7    -- +7: work under way when the pause marker goes up is finished, in this start's own folder only (scenarios HU and M)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: a pause between two deposit orders, and an order the ledger could not take yet (scenario HU)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: letters handed over again around a pause, none missing and none twice (scenario HU)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")

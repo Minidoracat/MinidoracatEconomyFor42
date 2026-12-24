@@ -333,6 +333,39 @@ do
         "HU: an order the ledger could not take yet stays undecided and is paid at the next look")
 end
 
+-- Two letters of one login whose save is older than both claims: it holds neither thing.
+local function owed()
+    fresh()
+    local p, ids = seat("ann", 20), {}
+    online(p)
+    for i = 1, 2 do ids[i] = M.add("ann", { kind = "shop", item = "Base.Bandage", qty = 1 }).id end
+    for i = 1, 2 do assert(M.claim(p, ids[i]).ok); tick() end
+    local older = seat("ann", 5)
+    assert(start())
+    return older, ids
+end
+do
+    local p = owed()
+    H.setOnline({ p })
+    local calls = during(Rc, "anchorClaim", 1)
+    hello(p); hello(p)
+    local n, got = calls(), p.inventory.count("Base.Bandage")
+    check(S.off == "switch" and n == 2 and got == 2,
+        "HU: letters being handed over again when the pause marker goes up are all handed over")
+    p.hours = 21        -- played on while Economy was off, past the hours both letters were claimed at
+    for _ = 1, 2 do assert(start()); H.setOnline({ p }); hello(p); hello(p) end
+    check(p.inventory.count("Base.Bandage") == 2 and M.unclaimed("ann") == 0 and rows('"resolution":"redelivered"') == 2,
+        "HU: and the next starts hand over none of them again")
+end
+do
+    local p = owed()
+    H.setOnline({ p }); marker = true
+    hello(p); hello(p)
+    local none = p.inventory.count("Base.Bandage")
+    assert(start()); H.setOnline({ p }); hello(p); hello(p)
+    check(none == 0 and p.inventory.count("Base.Bandage") == 2, "HU: with the pause marker there first, the next start hands them over")
+end
+
 -- ===== back to the plain harness =====
 fresh()
 for _, name in ipairs(REPLACED) do _G[name] = kept[name] end
