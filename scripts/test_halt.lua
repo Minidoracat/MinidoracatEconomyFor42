@@ -162,6 +162,9 @@ for _, case in ipairs({
     { "is gone", function() disk = {} end },
     { "is gone and the 42.22 one is still there", function() old = disk; disk = {} end },
     { "is another server's", function() disk = { [ROOT .. "epochs.json"] = '{"epoch":"1700000000000","n":1}\n' } end },
+    { "is that of a server that started in the same millisecond", function()
+        disk = { [ROOT .. "epochs.json"] = '{"epoch":"' .. world().meta.epoch .. '","n":1,"realm":"realm-1700000000000"}\n' }
+    end },
 }) do
     fresh(); pay("alice", 1)
     local waiting = X.queuedLines()
@@ -268,6 +271,95 @@ do
     H.setNow(H.now() + DAY - 60000); assert(start()); tick()
     check(disk[cut] == expected and disk[today] ~= nil, "HU: a start on the next day ends the last row a crash cut off the day before")
     check(disk[whole] == "{}\n" and disk[empty] == "", "HU: and leaves past days that end well and empty ones alone")
+end
+do      -- a file whose end cannot be read, with and without the pause marker
+    local input, F = getFileInput, EC.Storage
+    fresh()
+    check(F.terminatedSize(ROOT .. "none.json") == 0, "HU: a file that is not there yet has no end to look at")
+    for _, blind in ipairs({ function() return nil end, function(...)
+        local i = input(...); i.skipBytes = function() return 0 end; return i
+    end }) do
+        fresh()
+        local path = X.receiptsPath("dave", H.now())
+        disk[path] = '{"old":1}'
+        getFileInput = function(p) if p == path then return blind(p) end return input(p) end
+        local tx = pay("dave", 7); tick(); tick()
+        local kept, events = disk[path] == '{"old":1}' and heard("the end of " .. path .. " cannot be read"), rows('"txId":"' .. tx .. '"')
+        getFileInput = input; tick()
+        check(kept and events == 1 and rows('"txId":"' .. tx .. '"') == 2 and string.sub(disk[path], 1, 11) == '{"old":1}\n{',
+            "HU: while the end of a file cannot be read its new rows wait, the other files go on")
+    end
+    fresh()
+    local path = X.receiptsPath("dave", H.now())
+    disk[path] = '{"old":1}'
+    getFileInput = function(p) if p == path then return nil end return input(p) end
+    pay("dave", 7)
+    local waiting = X.queuedLines()
+    marker = true; tick()
+    getFileInput = input
+    check(disk[path] == '{"old":1}' and heard("1 of the " .. waiting .. " record lines still in memory could not be written"),
+        "HU: and are named as not written when Economy goes off")
+end
+do      -- the last rows go to several files
+    fresh(); pay("alice", 1); pay("bob", 2)
+    local waiting, writer, n, epochs = X.queuedLines(), getFileWriter, 0, nil
+    marker = true
+    getFileWriter = function(...)
+        local w = writer(...)
+        local close = w.close
+        w.close = function() close(); n = n + 1; disk = { [ROOT .. "epochs.json"] = '{"epoch":"1700000000000","n":1}\n' } end
+        return w
+    end
+    tick()
+    getFileWriter = writer
+    check(n == 1 and count(disk) == 1 and heard(" of the " .. waiting .. " record lines still in memory could not be written"),
+        "HU: a folder taken away between two of the last files gets none of the rest")
+    fresh(); pay("alice", 1)
+    waiting = X.queuedLines()
+    getFileWriter = function() return { write = function() end, writeln = function() end, close = function() end } end
+    marker = true; tick()
+    getFileWriter = writer
+    check(heard(waiting .. " of the " .. waiting .. " record lines still in memory could not be written"), "HU: rows a full disk swallowed are not called written")
+end
+do      -- days that wait on each other
+    local F = EC.Storage
+    local adopt, writable = F.adopt, F.writable
+    local function days(...)
+        fresh(); order = {}
+        local paths = {}
+        for i, d in ipairs({ ... }) do paths[d] = X.eventsPath(H.now() + d * DAY); X.enqueue(paths[d], '{"type":"day","i":' .. i .. '}') end
+        return paths
+    end
+    local p = days(2, 1, 3)
+    tick(); tick(); tick()
+    check(order[1] == p[1] and order[2] == p[2] and order[3] == p[3] and X.queuedLines() == 0, "HU: three days in the queue are written in their order")
+    p = days(2, 1)
+    F.adopt = function(path) return path ~= p[1] end
+    marker = true; tick()
+    F.adopt = adopt
+    check(rows('"type":"day"') == 1 and order[#order] == p[2] and heard("1 of the "), "HU: a past day that cannot be written at all does not keep the next one from being written last")
+    local before, after = midnight(10)
+    local asked = 0
+    F.writable = function() asked = asked + 1; return asked > 1 and writable() end
+    tick(); tick()
+    F.writable = writable
+    check(asked > 1 and X.queuedLines() == 0 and inOrder(before, after), "HU: the disk that does not answer for a moment at midnight does not turn the days around")
+    fresh()
+    local near = { ROOT .. "events-1.json", ROOT .. "events-2024.json", ROOT .. "events-202001011.json" }
+    for _, path in ipairs(near) do disk[path] = "{" end
+    assert(start())
+    local same = true
+    for _, path in ipairs(near) do same = same and disk[path] == "{" end
+    check(same, "HU: a start ends the rows of day files only, not of files with a similar name")
+end
+do      -- the marker goes up while a start writes its first row
+    fresh()
+    local writer, path, saved = getFileWriter, ROOT .. "epochs.json", deep(world())
+    getFileWriter = function(p, ...) if p == path .. ".pending.json" then marker = true end return writer(p, ...) end
+    start(); tick()
+    getFileWriter = writer
+    local whole = disk[path .. ".pending.json"] == ""
+    check(S.off == "switch" and whole and start(saved), "HU: a pause marker that goes up while a start writes its first row leaves nothing for the next start to stumble on")
 end
 
 -- ===== players with a claimed letter =====

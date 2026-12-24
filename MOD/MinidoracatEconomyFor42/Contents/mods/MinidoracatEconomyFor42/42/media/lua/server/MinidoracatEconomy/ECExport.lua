@@ -140,26 +140,29 @@ function X.queuedLines()
     return queuedLines
 end
 
+local function warnOnce(path, text)
+    if writerWarned[path] then return end
+    writerWarned[path] = true
+    EC.log(text)
+end
+
 local function openWriter(path)
     local w = getFileWriter(path, true, true)
-    if not w and not writerWarned[path] then
-        writerWarned[path] = true
-        EC.log("getFileWriter failed for " .. path)
-    end
+    if not w then warnOnce(path, "getFileWriter failed for " .. path) end
     return w
 end
 
 -- The website service reads the day files in order and never goes back to one: while rows of a day are
 -- still queued, the next day's file waits. Not for a day that cannot be written at all yet.
 local function dayOf(path)
-    return string.match(path, "/events%-(%d+)%.json$")
+    return string.match(path, "/events%-(%d%d%d%d%d%d%d%d)%.json$")
 end
 local function heldBack(path)
     local day = dayOf(path)
     if not day then return false end
-    for _, other in ipairs(queue) do
-        local before = dayOf(other.path)
-        if before and before < day and not other.waiting then return true end
+    for other, entry in pairs(queueIndex) do
+        local before = dayOf(other)
+        if before and before < day and not entry.waiting then return true end
     end
     return false
 end
@@ -171,7 +174,7 @@ local function closeDays(today)
     for i = 0, names:size() - 1 do
         local path = X.ROOT .. sep .. names:get(i)
         local day = dayOf(path)
-        if day and day < today and EC.Storage.here(path) and EC.Storage.terminatedSize(path) == false then
+        if day and day < today and EC.Storage.here(path) and EC.Storage.terminatedSize(path) == false and EC.Storage.writable() then
             local writer = openWriter(path)
             if writer then writer:write("\n"); writer:close() end
         end
@@ -180,32 +183,37 @@ end
 
 -- The tick budget is shared by all paths. A partial path rotates to the back so a continuous
 -- event stream cannot starve a receipt/history read waiting behind it.
--- `last`: Economy is off already, and its folder is still this start's own (the end of this file).
+-- `last`: Economy is off already (the end of this file), and nobody looks at these rows again.
 function X.flush(...)
     local budget, last = ...
     if #queue == 0 or not (last or S.storageActive()) then return 0 end
     budget = budget or X.MAX_LINES_PER_TICK
     local processed, written, waiting = 0, 0, {}
     while #queue > 0 and processed < budget do
+        -- Asked again for each file: the folder may go away in between. The rows left keep their order.
+        if not (last and S.ownFolder() or not last and EC.Storage.writable()) then break end
         local entry = table.remove(queue, 1)
         local n = #entry.lines
-        -- The file's rows from before 42.23 come over first; until they have, nothing was written
-        -- and the new rows wait. So they do when the storage stops meanwhile.
-        entry.waiting = not (EC.Storage.adopt(entry.path) and (last or EC.Storage.writable()))
+        -- The file's rows from before 42.23 come over first; until they have, and while the end of the file
+        -- cannot be read, nothing is written there and the new rows wait.
+        local over = EC.Storage.adopt(entry.path)
+        local size = over and (not last and ended[entry.path] or EC.Storage.terminatedSize(entry.path))
+        entry.waiting = not over or size == nil
+        if over and size == nil then warnOnce(entry.path, "the end of " .. entry.path .. " cannot be read; its new rows wait") end
         local held = heldBack(entry.path)
         local take = (entry.waiting or held) and 0 or math.min(n, budget - processed)
         if take > 0 then
-            -- a last row without its line end (a crash, an editor) would take the next one onto its line
-            local open = not ended[entry.path] and EC.Storage.terminatedSize(entry.path) == false
             local writer
             local called, success = pcall(function()
                 writer = openWriter(entry.path)
                 if not writer then return false end
-                if open then writer:write("\n") end
+                -- a last row without its line end (a crash, an editor) would take the next one onto its line
+                if size == false then writer:write("\n") end
                 for i = 1, take do writer:writeln(entry.lines[i]) end
                 writer:close()
                 writer = nil
-                return true
+                -- a full disk does not make the writer fail, but the file does not grow
+                return not last or (EC.Storage.terminatedSize(entry.path) or 0) > (size or 0)
             end)
             if writer then pcall(function() writer:close() end) end
             ended[entry.path] = called and success == true or nil
@@ -214,10 +222,7 @@ function X.flush(...)
             else
                 entry.failed = true
                 failedPaths[entry.path] = true
-                if not writerWarned[entry.path] then
-                    writerWarned[entry.path] = true
-                    EC.log("export write failed for " .. entry.path .. ": " .. tostring(success))
-                end
+                warnOnce(entry.path, "export write failed for " .. entry.path .. ": " .. tostring(success))
             end
             -- Keep the existing no-replay policy after a writer failure: an append may have
             -- partially reached disk. Mark reads failed instead of replaying uncertain rows.
@@ -230,11 +235,10 @@ function X.flush(...)
         end
         if #entry.lines == 0 then
             queueIndex[entry.path] = nil
-        elseif not entry.waiting and not held then
-            queue[#queue + 1] = entry
-        else
+        elseif entry.waiting or held then
             waiting[#waiting + 1] = entry
-            if not last and not EC.Storage.writable() then break end     -- off at the next tick
+        else
+            queue[#queue + 1] = entry
         end
     end
     for _, entry in ipairs(waiting) do queue[#queue + 1] = entry end
@@ -531,12 +535,13 @@ Events.OnTickEvenPaused.Add(function()
     if wroteLast or not S.off or not md then return end
     wroteLast = true
     local n, wrote = queuedLines, 0
-    if S.off == "switch" and S.ownFolder() then
+    if S.off == "switch" then
+        wrote = X.flush(n, true)        -- may do no more than find a past day that cannot be written at all
         local left
         repeat
             left = queuedLines
             wrote = wrote + X.flush(left, true)
-        until queuedLines == 0 or queuedLines == left
+        until queuedLines == left
     end
     if wrote < n then
         EC.log("Economy is off: " .. (n - wrote) .. " of the " .. n .. " record lines still in memory could not be written")

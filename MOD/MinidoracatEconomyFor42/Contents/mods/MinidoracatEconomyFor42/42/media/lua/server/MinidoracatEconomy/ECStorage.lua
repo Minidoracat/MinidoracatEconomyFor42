@@ -639,8 +639,10 @@ local function sizeOnce(path)
     local input
     local ok, bytes = pcall(function()
         input = getFileInput(path)
+        -- (a call on nil is an engine error in the console, inside a pcall as well)
+        if not input then return F.exists(path) == false and 0 or nil end
         local n = input:available()
-        if n == 0 then return nil end
+        if n == 0 then return 0 end
         if n >= 2147483647 or input:skipBytes(n - 1) ~= n - 1 then return nil end
         local last = input:read()
         if last == 10 then return n end
@@ -651,8 +653,8 @@ local function sizeOnce(path)
 end
 
 -- A text reader loses the final line terminator. Only append in place after seeing the LF.
--- The size; false: the last row has none; nil: cannot be told, or there is no row. As in F.read, two looks have
--- to agree where the 42.22 folder has this name too.
+-- The size, 0 where there is no row; false: the last row has no LF; nil: cannot be told. As in F.read, two
+-- looks have to agree where the 42.22 folder has this name too.
 function F.terminatedSize(path)
     local bytes = sizeOnce(path)
     if at(OLD, path) == false or sizeOnce(path) == bytes then return bytes end
@@ -690,7 +692,8 @@ function F.commit(path, lines, limit, ...)
     elseif expected and #old ~= expected then return false end
     local pending = path .. PENDING
     local bytes = append and #lines == 1 and #old > 0 and F.terminatedSize(path)
-    if bytes then
+    local inPlace = bytes and bytes > 0
+    if inPlace then
         -- The verified prefix stays on disk. A partial tail can be isolated at this byte offset.
         if not F.write(pending, { "previous-bytes=" .. tostring(bytes), lines[1] }) then return false end
     else
@@ -698,7 +701,7 @@ function F.commit(path, lines, limit, ...)
         if not F.write(pending, old) then return false end
         table.remove(old, 1)
     end
-    local wrote, why = F.write(path, lines, append and old or nil, bytes ~= nil and bytes ~= false)
+    local wrote, why = F.write(path, lines, append and old or nil, inPlace)
     if not wrote then
         -- Even an unsuccessful open can have truncated the destination.
         if why == "open" then

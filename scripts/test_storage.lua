@@ -84,6 +84,9 @@ check(not F.commit(p, { "new" }, 10) and not F.clear(p) and files[p .. ".pending
     "failed open after truncation retains the complete pre-write history")
 files[p].lines = { "a", "b" }
 files[p .. ".pending.json"] = nil
+-- the end of this file cannot be read, so it is written anew instead of added to
+local originalInput = getFileInput
+getFileInput = function(path) if path ~= p then return originalInput(path) end end
 getFileWriter = function(path, create, append)
     local w = writer(path, create, append)
     if path == p then
@@ -121,7 +124,6 @@ check(F.commit(p, { "C" }, 10, true, 2) and bytes == "A\nB\nC", "unterminated B 
 cut = false
 check(not F.commit(p, { "D" }, 10, true, 3) and bytes == "A\nB\nC\nD\n" and not F.clear(p)
     and files[p .. ".pending.json"].lines[4] == "C", "lost final LF and failed read-back preserve A/B/C for review")
-local originalInput = getFileInput
 bytes, rejectRead = "A\nB\n", false
 files[p .. ".pending.json"] = nil
 getFileInput = function()

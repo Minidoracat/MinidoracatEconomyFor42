@@ -179,14 +179,18 @@ function listFilesInZomboidLuaDirectory(dir)
     table.sort(names)
     return javaList(names)
 end
--- 假二進位檔：getFileInput(path) 回 DataInputStream 形狀（available／read／close）
+-- 假二進位檔：getFileInput(path) 回 DataInputStream 形狀（available／skipBytes／read／close）；文字檔也讀得到，每列以 LF 結尾
 binFiles = {}                    -- path -> byte string（全域：主函式已逼近 200 個 local）
 function getFileInput(path)
     local data = binFiles[path]
-    if not data then return nil end
+    if not data then
+        if not files[path] then return nil end
+        data = table.concat(files[path].lines, "\n") .. (#files[path].lines > 0 and "\n" or "")
+    end
     local pos = 0
     return {
         available = function() return #data - pos end,
+        skipBytes = function(_, n) pos = pos + n; return n end,
         read = function()
             if pos >= #data then return -1 end
             pos = pos + 1
@@ -1350,6 +1354,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: a pause between two rent
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: a pause between two outside listing decisions, and between two lost answers (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: a refused listing setting left on the disk (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: the save interval and a late item notice after the stop (scenario HU)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 12   -- +12: 一批寫檔時逐檔再確認資料夾、檔尾讀不到就等、多天順序、相近檔名不動、開服第一列寫完（HU）
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
