@@ -1349,6 +1349,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: the journal of ended ren
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: a pause between two rentals (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: a pause between two outside listing decisions, and between two lost answers (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: a refused listing setting left on the disk (scenario HU)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: the save interval and a late item notice after the stop (scenario HU)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")

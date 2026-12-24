@@ -638,6 +638,47 @@ do      -- the desk's change is refused, and the disk takes nothing back either
     check(refused and again and not Lq.info().enabled and not on(), "HU: the desk's change made again and accepted stays")
 end
 
+-- ===== what is still owed after the stop =====
+do
+    fresh()
+    local option = { value = 0 }
+    function option.getValue() return option.value end
+    function option.setValue(_, v) option.value = v end
+    local options = getServerOptions
+    getServerOptions = function() return { getOptionByName = function(_, name) return name == "SaveWorldEveryMinutes" and option or nil end } end
+    local function asked()
+        assert(start()); tick(3600000); S.needWorldSave(world().meta.seq + 1); tick(3600000)
+        return option.value
+    end
+    local set = asked()
+    marker = true; tick(); tick()
+    local after = option.value
+    option.value = set; tick(); tick()          -- from here on it is somebody else's
+    local later = option.value
+    option.value = 0
+    local again = asked()
+    option.value = 45           -- its owner chose something else meanwhile
+    marker = true; tick(); tick()
+    local kept = option.value
+    getServerOptions = options
+    check(set > 0 and after == 0 and later == set and again > 0 and kept == 45,
+        "HU: the world save interval Economy had set for itself goes back once, unless someone changed it since")
+
+    fresh()
+    local hal, item, told = H.fakePlayer("hal"), instanceItem("Base.Axe"), 0
+    item.getContainer = function() return {} end           -- in a bag: the notice waits until the player stands somewhere
+    hal.current = nil
+    local sync = syncItemModData
+    syncItemModData = function() told = told + 1 end
+    S.syncItem(hal, item)
+    marker = true; tick()
+    local before = told
+    hal.current = {}
+    for _ = 1, 5 do tick() end
+    syncItemModData = sync
+    check(S.off == "switch" and before == 0 and told == 1, "HU: a player who could not be told of an item change yet is still told after the stop, once")
+end
+
 -- ===== back to the plain harness =====
 fresh()
 for _, name in ipairs(REPLACED) do _G[name] = kept[name] end

@@ -1441,8 +1441,31 @@ function S.flushItemSyncs()
     itemSyncs = waiting
 end
 
+-- What Economy still owes once it is off: the save interval it had set for itself goes back to what the server
+-- had, once and only if nobody changed it since.
+local function giveBackSaveInterval()
+    if world.assist ~= "set" then return end
+    world.assist = "restored"
+    local ok, done = pcall(function()
+        local opt = saveEveryOption()
+        if opt:getValue() ~= world.assistTo then return false end
+        opt:setValue(world.assistFrom)
+        return true
+    end)
+    if ok and not done then return end
+    EC.log("SaveWorldEveryMinutes " .. (ok and "set back" or "could not be set back") .. " from " .. tostring(world.assistTo)
+        .. " to " .. tostring(world.assistFrom) .. ": Economy is off")
+end
+
 Events.OnTickEvenPaused.Add(function()
-    if not md or not S.nextWork() then return end
+    if not md then return end
+    if not S.nextWork() then
+        if S.off then
+            S.flushItemSyncs()                  -- changes already made that a client has not been told yet
+            giveBackSaveInterval()
+        end
+        return
+    end
     readDurable(false)
     S.pollWatched()
     S.flushItemSyncs()
