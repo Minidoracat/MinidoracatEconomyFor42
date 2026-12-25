@@ -103,6 +103,8 @@
   "Sandbox_MinidoracatEconomy_ShopMaxItems_tooltip": "ショップカタログ（catalog.json）に置ける商品数の上限（最大 1000）。\nカタログを変更するたびにカタログ全体がオンラインの全プレイヤーへ送られるため、商品が多いほど毎回の送信量が増えます。\n下げても既存の商品は削除されず、数が上限を下回るまで追加できなくなるだけです。販売停止中の商品も枠を使います。\n不要な商品は経済管理コンソールの「ショップ」で削除できます。既定 200",
   "Sandbox_MinidoracatEconomy_ShopMaxPerOrder": "ショップの 1 回あたりの単位数上限",
   "Sandbox_MinidoracatEconomy_ShopMaxPerOrder_tooltip": "プレイヤーがショップで同じ商品を 1 回に購入または買い取りに出せる単位数の上限（最大 100）。1 回の取引は 100 個までなので、1 単位あたりの個数が多い商品ほど選べる単位数は少なくなります（1 単位 20 個なら最大 5 単位）。1 日の購入上限と買い取り枠はそのまま適用されます。既定 10",
+  "Sandbox_MinidoracatEconomy_ShopRestockNotice": "ショップの入荷通知",
+  "Sandbox_MinidoracatEconomy_ShopRestockNotice_tooltip": "有効にすると、毎日ランダム入荷の商品が入荷したとき、オンラインのプレイヤーの画面右上に通知します。\n1人につき30分に1回まで、上限まで購入済みの人には通知せず、各自が経済センターの「設定」でオフにできます。\nランダム入荷の商品がなければ何も表示されません。既定は有効",
   "Sandbox_MinidoracatEconomy_ShopBuybackEnabled": "システム買い取りを有効化",
   "Sandbox_MinidoracatEconomy_ShopBuybackEnabled_tooltip": "有効にすると、プレイヤーは端末でカタログの「買い取り」対象アイテムをサーバーに売って新規発行のコインを得られます。\n無効にすると即座に停止し、残高は影響を受けません。既定は無効。ダッシュボードで発行／消却量を確認してから開放してください",
   "Sandbox_MinidoracatEconomy_ShopBuybackPerAccountDaily": "1 人あたりの 1 日買い取り上限（サバイバーコイン）",

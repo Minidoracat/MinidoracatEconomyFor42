@@ -118,7 +118,8 @@ end
 --
 -- Every row is a label, a track, a pair of step chips and the value. The chips are not decoration:
 -- Skin.slider is a stateless painter, so a slider is mouse-only, and the chips are what a keyboard
--- user presses — no new ECKeyboard descriptor kind needed for either row.
+-- user presses — no new ECKeyboard descriptor kind needed for either row. The restock notice is
+-- a switch: one chip that says its state and flips it.
 local PREFS_W = 340
 local TOAST_STEP = 1
 local PrefsPopover = ISPanel:derive("MinidoracatEconomyPrefsPopover")
@@ -129,6 +130,11 @@ function PrefsPopover:onStep(button)
     if v < spec.min then v = spec.min elseif v > spec.max then v = spec.max end
     spec.set(v, false)
     spec.flush()
+end
+
+function PrefsPopover:onRestock()
+    EC.Options.setRestockNotice(not EC.Options.restockNotice())
+    self:layoutInside()
 end
 
 function PrefsPopover:onClose()
@@ -159,6 +165,9 @@ function PrefsPopover:createChildren()
         function(v) return tostring(v) .. "%" end)
     self:addRow(TOAST_SPEC, "Prefs_Toast", TOAST_STEP,
         function(v) return getText(T .. "Prefs_Seconds", tostring(v)) end)
+    self.restockButton = Button.create(0, 0, 60, math.max(CHIP_H, fontH.small + 10), "", self,
+        PrefsPopover.onRestock, "chip")
+    self:addChild(self.restockButton)
     local close = getText(T .. "Prefs_Close")
     self.closeButton = Button.create(0, 0, textWidth(close) + 24, math.max(CHIP_H, fontH.small + 10),
         close, self, PrefsPopover.onClose, "chip")
@@ -184,6 +193,16 @@ function PrefsPopover:layoutInside()
         row.valueY = y + math.floor((band - fontH.small) / 2)
         y = y + band + PAD
     end
+    -- the switch on the right, its label wrapped beside it
+    local b, on = self.restockButton, EC.Options.restockNotice()
+    local onText, offText = getText(T .. "Admin_On"), getText(T .. "Admin_Off")
+    b:setWidth(math.max(textWidth(onText), textWidth(offText)) + 24)
+    b:setX(w - PAD - b.width); b:setY(y)
+    b.active = on
+    U.setButtonTitle(b, on and onText or offText)
+    self.restockY = y
+    self.restockLines = U.wrapText(getText(T .. "Prefs_Restock"), b.x - PAD * 2, math.huge)
+    y = y + math.max(b.height, #self.restockLines * (fontH.small + 2)) + PAD
     self.noteY = y
     y = y + fontH.small + PAD
     self.closeButton:setX(w - PAD - self.closeButton.width)
@@ -201,6 +220,10 @@ function PrefsPopover:prerender()
         text(self, fitText(getText(T .. row.labelKey), w - PAD * 2), PAD, row.labelY, "textMuted")
         textRight(self, row.readout(row.spec.get()), row.readoutR, row.valueY, "text")
     end
+    local pad = #self.restockLines == 1 and math.floor((self.restockButton.height - fontH.small) / 2) or 0
+    for i, line in ipairs(self.restockLines) do
+        text(self, line, PAD, self.restockY + pad + (i - 1) * (fontH.small + 2), "textMuted")
+    end
     text(self, fitText(getText(T .. "Prefs_ModOptionsNote"), w - PAD * 2), PAD, self.noteY, "textFaint")
 end
 
@@ -212,6 +235,7 @@ function PrefsPopover:keyboardTargets()
         out[#out + 1] = { kind = "group", controls = { row.minus, row.plus },
             label = getText(T .. row.labelKey), captionSide = "none" }
     end
+    out[#out + 1] = { kind = "button", control = self.restockButton, label = getText(T .. "Prefs_Restock") }
     out[#out + 1] = { kind = "button", control = self.closeButton, label = getText(T .. "Prefs_Close") }
     return out
 end

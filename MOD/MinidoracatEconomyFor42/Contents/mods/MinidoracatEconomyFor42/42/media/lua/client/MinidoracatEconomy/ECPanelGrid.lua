@@ -124,11 +124,11 @@ local function shopWords(e, w)
     -- A buyback-only tile has no purchase limit competing for its last line.
     local sub, token = nil, "textFaint"
     if e.soldOut then
-        sub, token = getText(T .. "Shop_SoldOutButton"), "negative"
-    elseif e.delisted or (e.buybackRowText and (e.dailyCap or 0) == 0) then
+        sub, token = e.buyLabel, e.shut == "restock_wait" and "warn" or "negative"
+    elseif e.delisted or (e.buybackRowText and e.buyMax == nil) then
         sub, token = e.buybackRowText, e.buybackRowToken
-    elseif (e.dailyCap or 0) > 0 then
-        sub = getText(T .. "Shop_TileLeft", tostring(math.max(0, e.remaining or e.dailyCap)))
+    elseif e.buyMax ~= nil then
+        sub = getText(T .. "Shop_TileLeft", tostring(e.left))
     elseif e.buyback and e.bidPrice ~= nil then
         sub = getText(T .. "Shop_BidLine", amountText(e.bidPrice))
     elseif not e.hasQuote then

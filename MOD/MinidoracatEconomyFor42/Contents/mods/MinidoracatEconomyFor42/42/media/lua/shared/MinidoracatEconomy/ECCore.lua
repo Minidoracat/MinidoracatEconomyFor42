@@ -832,6 +832,8 @@ EC.OPTIONS = {
     -- is ECShop.ITEMS_PER_BUY_MAX: a share is at least one item, and no order carries more items
     -- than that; ECShop.COUNT_MAX reads it from here
     { key = "ShopMaxPerOrder", group = "shop", kind = "int", min = 1, max = 100, step = 10, default = 10 },
+    -- tells online players when a randomly restocked item arrives (ECShop); each player can turn it off
+    { key = "ShopRestockNotice", group = "shop", kind = "bool", default = true },
     { key = "ShopBuybackEnabled", group = "shop", kind = "bool", default = false },
     { key = "ShopBuybackPerAccountDaily", group = "shop", kind = "int", min = 0, max = 100000000, step = 100, default = 500, unit = "coin", zeroOff = true },
     { key = "ShopBuybackServerDaily", group = "shop", kind = "int", min = 0, max = 100000000, step = 1000, default = 20000, unit = "coin", zeroOff = true },

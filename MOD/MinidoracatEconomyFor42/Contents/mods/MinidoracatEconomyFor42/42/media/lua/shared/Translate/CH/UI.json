@@ -4,6 +4,8 @@
   "UI_MinidoracatEconomy_Options": "Minidoracat 經濟中心",
   "UI_MinidoracatEconomy_ToastSeconds": "通知顯示秒數",
   "UI_MinidoracatEconomy_ToastSeconds_tooltip": "經濟中心的右上角通知（售出、下架、領取等）停留幾秒",
+  "UI_MinidoracatEconomy_RestockNotice": "限量商品補貨通知",
+  "UI_MinidoracatEconomy_RestockNotice_tooltip": "隨機補貨的商品到貨時，在畫面右上角通知，30 分鐘最多一則；你今天已買滿的商品不通知。",
   "UI_MinidoracatEconomy_PanelOpacity": "視窗不透明度（%%）",
   "UI_MinidoracatEconomy_PanelOpacity_tooltip": "經濟中心視窗底色的不透明度；可在側欄「設定」調整",
   "UI_MinidoracatEconomy_NavCollapsedPlayer": "經濟中心：導覽只顯示圖示",

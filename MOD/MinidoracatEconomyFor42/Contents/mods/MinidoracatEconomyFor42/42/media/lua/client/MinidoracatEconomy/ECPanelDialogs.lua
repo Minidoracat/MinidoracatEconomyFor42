@@ -292,9 +292,7 @@ function BuyDialog:maxCount()
     if itemsMax then
         max = math.min(max, math.floor(itemsMax / math.max(1, math.floor(tonumber(row.qty) or 1))))
     end
-    if row.dailyCap > 0 and row.remaining then
-        max = math.min(max, math.max(0, math.floor(row.remaining)))
-    end
+    if row.buyMax then max = math.min(max, row.buyMax) end
     return max
 end
 
@@ -481,9 +479,10 @@ function BuyDialog:buildFacts(width)
             addRemain(getText(T .. "Shop_SellPackRoom", tostring(math.floor(tonumber(c.count) or 0)),
                 tostring(self:maxCount())), "textMuted", 2)
         end
-    elseif row.dailyCap > 0 and row.remaining ~= nil then
-        addRemain(getText(T .. "Shop_Left_" .. row.dailyCapScope,
-            tostring(math.max(0, math.floor(row.remaining)))), "textMuted", 2)
+    elseif row.buyMax ~= nil then
+        addRemain(getText(T .. (row.restocks and "Shop_LeftShelf" or "Shop_Left_" .. row.dailyCapScope),
+            tostring(row.left)), "textMuted", 2)
+        if row.own then addRemain(getText(T .. "Shop_Left_player", tostring(row.own)), "textMuted", 2) end
     end
     -- copies the shop takes too, but as a lot of their own (shop.candidates `later`): not refused
     if sell and c and (tonumber(c.later) or 0) > 0 then
@@ -576,10 +575,7 @@ function BuyDialog:summaryLines()
         out[#out + 1] = detailLine("Shop_Col_Remaining", row.remainFull)
         -- a limited sku says which count it is limited by and how much of that count is
         -- already spent, so an order is never confirmed against a number the row had to cut
-        if row.dailyCap > 0 then
-            out[#out + 1] = detailLine("Shop_CapScope", row.capScopeText)
-            out[#out + 1] = detailLine("Shop_Used", row.usedText)
-        end
+        W.shopLimitLines(row, out)
         capacityLines(out, self.preview)
     end
     -- every currency this sku is quoted in, so the choice above is made with both prices in view

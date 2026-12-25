@@ -4,6 +4,8 @@
   "UI_MinidoracatEconomy_Options": "Minidoracat Economy",
   "UI_MinidoracatEconomy_ToastSeconds": "Notification duration (seconds)",
   "UI_MinidoracatEconomy_ToastSeconds_tooltip": "How long economy notifications (sales, delists, claims...) stay on screen",
+  "UI_MinidoracatEconomy_RestockNotice": "Limited-stock restock notices",
+  "UI_MinidoracatEconomy_RestockNotice_tooltip": "Shows a top-right notice when a randomly restocked shop item arrives, at most one every 30 minutes. Items you already bought your daily limit of are left out.",
   "UI_MinidoracatEconomy_PanelOpacity": "Window opacity (%%)",
   "UI_MinidoracatEconomy_PanelOpacity_tooltip": "Opacity of the economy window background; adjust it from Settings in the sidebar",
   "UI_MinidoracatEconomy_NavCollapsedPlayer": "Economy Center: icon-only navigation",

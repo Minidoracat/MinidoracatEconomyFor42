@@ -4,6 +4,8 @@
   "UI_MinidoracatEconomy_Options": "Minidoracat Economy",
   "UI_MinidoracatEconomy_ToastSeconds": "Bildirim süresi (saniye)",
   "UI_MinidoracatEconomy_ToastSeconds_tooltip": "Ekonomi bildirimlerinin (satışlar, ilandan kaldırmalar, teslim almalar...) ekranda kalma süresi",
+  "UI_MinidoracatEconomy_RestockNotice": "Sınırlı ürün stok bildirimleri",
+  "UI_MinidoracatEconomy_RestockNotice_tooltip": "Rastgele stoklanan bir ürün geldiğinde sağ üstte bildirim gösterir, en fazla 30 dakikada bir. Günlük sınırını doldurduğunuz ürünler bildirilmez.",
   "UI_MinidoracatEconomy_PanelOpacity": "Pencere opaklığı (%%)",
   "UI_MinidoracatEconomy_PanelOpacity_tooltip": "Ekonomi penceresi arka planının opaklığı; kenar çubuğundaki Ayarlar'dan değiştirin",
   "UI_MinidoracatEconomy_NavCollapsedPlayer": "Ekonomi Merkezi: yalnızca simgeli gezinme",

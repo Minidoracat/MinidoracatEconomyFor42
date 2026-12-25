@@ -1362,6 +1362,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: a listing switch the des
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: the bytes a row takes in the file are counted; another folder at the first row of a start (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a start whose row cannot be finished; a file emptied while a row is added (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: who had left before the pause marker went up (scenario HU)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 21   -- +21: the shop's sale side dealt out by a daily random restock, the per-player limit and its notices (RK-1..20, GV-4b)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -21862,25 +21863,35 @@ catalog(huge)
 local tooBig = cmd(boss, "admin.catalog", { action = "reload" })
 check(tooBig.ok == false and tooBig.error == "catalog_invalid" and Shop.fileStatus().count == 200,
     "SD-11: a catalog.json over the hard ceiling is refused at load and the previous catalog stays")
-catalog({
-    { id = "w", item = "Base.Twine", qty = 50, dailyCap = 1000000, dailyCapScope = "lifetime", buybackCap = 1000000,
+local function longest(over)
+    local raw = { id = "w", item = "Base.Twine", qty = 50, dailyCap = 1000000, dailyCapScope = "lifetime", buybackCap = 1000000,
+        buybackSchedule = "R:1:1:1000000:1000000:1439:1439:1",
         category = "x", prices = { survivor = { price = 1000000000, bidPrice = 999999999, buyback = true },
-            cat = { price = 1000000000, bidPrice = 999999999, buyback = true } } },
-    { id = "v", item = "Base.Nails", qty = 1, category = "x", prices = { survivor = { price = 5 } } },
-})
-cmd(boss, "admin.catalog", { action = "reload" })
-local snap = Shop.snapshot("sd-zed", nowMs)
-local row = nil
-for _, it in ipairs(snap.items) do if it.id == "w" then row = it end end
-row.id, row.item, row.category = string.rep("i", Shop.ID_MAX), string.rep("t", 128), string.rep("\228\184\173", Shop.CATEGORY_MAX)
-row.name = string.rep("\228\184\173", Shop.NAME_MAX)   -- a send name at its longest, every character 3 bytes
-snap.items = {}
-local per, rest = S.wireBytes(row), S.wireBytes(snap)
--- the margin is 10% of S.REPLY_MAX_BYTES (itself 10% under the engine's 1,000,000-byte buffer):
--- a 48-character send name in 3-byte characters takes a full row to about 790 bytes
-check(row.remaining ~= nil and row.buybackRemaining ~= nil and row.prices.cat ~= nil
-    and per * Shop.MAX_SKUS + rest < S.REPLY_MAX_BYTES * 0.9,
-    "SD-12: a catalog at the hard ceiling with every row at its longest, send name included, fits one reply with room to spare (" .. per .. " bytes a row)")
+            cat = { price = 1000000000, bidPrice = 999999999, buyback = true } } }
+    for k, v in pairs(over) do raw[k] = v end
+    catalog({ raw, { id = "v", item = "Base.Nails", qty = 1, category = "x", prices = { survivor = { price = 5 } } } })
+    cmd(boss, "admin.catalog", { action = "reload" })
+    -- the player's list and the administrator's, as they really go out: every key counts
+    local worst = 0
+    for _, reply in ipairs({ cmd(zed, "shop.list"), cmd(boss, "admin.catalog", { action = "read" }) }) do
+        local row = nil
+        for _, it in ipairs(reply.items) do if it.id == "w" then row = it end end
+        assert(row.remaining and row.buybackRemaining and row.bs and row.prices.cat, "SD-12 row")
+        row.id, row.item, row.category = string.rep("i", Shop.ID_MAX), string.rep("t", 128), string.rep("\228\184\173", Shop.CATEGORY_MAX)
+        row.name = string.rep("\228\184\173", Shop.NAME_MAX)   -- a send name at its longest, every character 3 bytes
+        for i = 1, Shop.MAX_SKUS do reply.items[i] = row end
+        worst = math.max(worst, S.wireBytes(reply))
+    end
+    return worst
+end
+-- What is left under S.REPLY_MAX_BYTES (itself 10% under the engine's 1,000,000-byte buffer) is
+-- all a new catalog field may take: a number costs each of the 1000 rows about 20 bytes.
+local plain = longest({})
+local each = longest({ dailyCapScope = "global", perPlayerCap = 1000000 })
+local restocked = longest({ dailyCapScope = "global", perPlayerCap = 1000000, restockSchedule = "R:1:1:1000000:1000000:0:0:1" })
+check(math.max(plain, each, restocked) < S.REPLY_MAX_BYTES - 20000,
+    "SD-12: a catalog at the hard ceiling with every row at its longest, send name, per-player limit and restock included, still fits one reply ("
+    .. plain .. " / " .. each .. " / " .. restocked .. " bytes)")
 -- 全部刪光：空目錄，重啟也不會寫回預設商品
 local emptied = cmd(boss, "admin.catalog", { action = "remove", ids = { "w", "v" }, reason = "sd" })
 fire("OnServerStarted")
@@ -24108,6 +24119,10 @@ local off = call(O.gridView, "market")
 check(okO and fresh == false and wrote == true and on == true and off == false and saves == saves0 + 1
     and call(O.gridView, "auction") == false and call(O.setGridView, "zz", true) == nil and call(O.gridView, "zz") == false,
     "GV-4: every page starts as the table, the switch stores the grid, a stored list reads as a list (one ini write each), an unknown page stores nothing")
+local told, saves1 = call(O.restockNotice), saves
+call(O.setRestockNotice, false)
+check(told == true and call(O.restockNotice) == false and saves == saves1 + 1,
+    "GV-4b: the restock notice is on until the player turns it off, and that is one ini write")
 -- GV-5: tiles per strip keep the scrollbar's room, share the spare width out, and never drop below one
 local n1, w1 = call(G.columns, 1270, 112)
 local n2, w2 = call(G.columns, 100, 112)
@@ -24117,9 +24132,9 @@ check(okG and n1 == 11 and w1 == 114 and n2 == 1 and w2 == 112 and n3 == 3 and w
 -- GV-6: a shop tile's last line holds one fact: sold out, then the share left, then the buyback
 -- price; a buyback-only row prices the buyback; a sku with no price here names its other currency
 local soldOut = { name = "Antibiotics", qty = 1, hasQuote = true, priceText = "60", currency = "survivor", soldOut = true,
-    dailyCap = 5, remaining = 0, buyback = true, bidPrice = 9 }
-local capped = { name = "Corn", qty = 2, hasQuote = true, priceText = "20", currency = "survivor", dailyCap = 5,
-    remaining = 3, buyback = true, bidPrice = 5 }
+    shut = "daily_cap", buyLabel = say("Shop_SoldOutButton"), left = 0, buyMax = 0, buyback = true, bidPrice = 9 }
+local capped = { name = "Corn", qty = 2, hasQuote = true, priceText = "20", currency = "survivor",
+    left = 3, buyMax = 3, buyback = true, bidPrice = 5 }
 local bidRow = { name = "Bandage", qty = 1, hasQuote = true, priceText = "12", currency = "survivor", dailyCap = 0,
     buyback = true, bidPrice = 5 }
 local onlyBuyback = { name = "Rag", qty = 1, delisted = true, tagText = say("Shop_Tag_BuybackOnly"), currency = "survivor",
@@ -24218,7 +24233,7 @@ local panel = { submitBuy = function(_, d) sent = d.count end }
 local function dialog(row) return setmetatable({ row = row, sell = false, count = 1, panel = panel, countEntry = box }, { __index = Buy }) end
 EC.Client.shop = { countMax = 30, itemsMax = 100 }
 local nails = dialog({ id = "nails", qty = 20, dailyCap = 0 })
-local capped = dialog({ id = "pack", qty = 1, dailyCap = 10, remaining = 7 })
+local capped = dialog({ id = "pack", qty = 1, dailyCap = 10, left = 7, buyMax = 7 })
 local twine = dialog({ id = "twine", qty = 1, dailyCap = 0 })
 check(okD and call(Buy.maxCount, nails) == 5 and call(Buy.maxCount, capped) == 7 and call(Buy.maxCount, twine) == 30,
     "BQ-9: the most an order may carry is the host's limit, cut to 100 items (5 shares of 20 nails) and to what the daily cap leaves")
@@ -25072,7 +25087,7 @@ server("shop.slots", { revision = "same", items = { { id = "food", buybackRemain
 check(not C.shop and C.unclaimed == 1, "RC-10: a late list and a release cannot restore the former wallet")
 server("shop.list", { account = "other", revision = "same", items = { { id = "food", buybackRemaining = 19 } },
     buyback = { byCurrency = { survivor = { accountRemaining = 30 } } } })
-server("shop.slots", { revision = "same", items = { { id = "food", buybackRemaining = 39 } } })
+server("shop.slots", { revision = "same", items = { { id = "food", buybackRemaining = 39, bs = -1 } } })
 check(C.shop and C.shop.items[1].buybackRemaining == 39 and C.shop.buyback.byCurrency.survivor.accountRemaining == 30,
     "RC-11: the next release updates shares and keeps the second wallet's budget")
 do
@@ -27264,6 +27279,7 @@ assert(loadfile("scripts/test_buyback_schedule.lua"))({
     files = function() return files end, clearFiles = function() files = {} end,
     sent = function() return sentCommands end, clearSent = function() sentCommands = {} end,
     setOnline = function(list) onlinePlayers = list end, store = function() return modDataStore end,
+    media = MEDIA,
 })
 
 -- ===== 上架白名單申請（情境在 scripts/test_listing_requests.lua；共用本檔的假全域與 check）=====

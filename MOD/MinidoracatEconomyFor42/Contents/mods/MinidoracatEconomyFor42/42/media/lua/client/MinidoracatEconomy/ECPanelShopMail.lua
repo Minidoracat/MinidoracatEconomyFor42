@@ -228,7 +228,8 @@ function M.layoutShop(self, workBottom, toolBand, capH, watch)
     -- one button per row: buy, or sell on a delisted buyback-only row (it fits "Sell 1,000,000",
     -- so the columns never move when the faucet opens)
     sc.buyW = math.max(textWidth(getText(T .. "Shop_Buy")) + 22, textWidth(getText(T .. "Shop_SoldOutButton")) + 22,
-        textWidth(getText(T .. "Shop_Sell", "1,000,000")) + 16)
+        textWidth(getText(T .. "Shop_WaitButton")) + 22, textWidth(getText(T .. "Shop_FullButton")) + 22,
+        textWidth(getText(T .. "Shop_DoneButton")) + 22, textWidth(getText(T .. "Shop_Sell", "1,000,000")) + 16)
     sc.buyX = math.max(sc.name, inner - sc.buyW - PAD)
     sc.remainR = sc.buyX - PAD
     -- the column holds the widest thing it ever paints: its header, a count, or "unlimited"

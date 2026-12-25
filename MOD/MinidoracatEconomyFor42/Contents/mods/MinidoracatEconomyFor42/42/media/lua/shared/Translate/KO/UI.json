@@ -4,6 +4,8 @@
   "UI_MinidoracatEconomy_Options": "Minidoracat Economy",
   "UI_MinidoracatEconomy_ToastSeconds": "알림 표시 시간 (초)",
   "UI_MinidoracatEconomy_ToastSeconds_tooltip": "경제 알림(판매, 등록 해제, 수령...)이 화면에 표시되는 시간",
+  "UI_MinidoracatEconomy_RestockNotice": "한정 상품 입고 알림",
+  "UI_MinidoracatEconomy_RestockNotice_tooltip": "무작위로 입고되는 상품이 들어오면 화면 오른쪽 위에 알립니다. 30분에 최대 한 번이며, 오늘 한도까지 산 상품은 알리지 않습니다.",
   "UI_MinidoracatEconomy_PanelOpacity": "창 불투명도 (%%)",
   "UI_MinidoracatEconomy_PanelOpacity_tooltip": "경제 창 배경의 불투명도. 사이드바의 설정에서 조정할 수 있습니다",
   "UI_MinidoracatEconomy_NavCollapsedPlayer": "경제 센터: 아이콘만 표시하는 내비게이션",

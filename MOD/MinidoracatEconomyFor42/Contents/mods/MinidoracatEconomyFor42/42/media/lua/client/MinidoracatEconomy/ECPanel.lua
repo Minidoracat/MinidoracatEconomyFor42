@@ -621,6 +621,7 @@ function Panel:showPrefs(show)
     if not pop then return end
     pop:setVisible(show == true and not self.isCollapsed)
     if pop:getIsVisible() then
+        pop:layoutInside() -- the main menu's options may have flipped the restock switch
         Keys.blurInputs(self)
         self:closeCombos()
     end
@@ -1825,7 +1826,7 @@ function Panel:submitBuy(dlg)
     -- Recheck allowance on submit; a reduced order still requires confirmation.
     local allowed = dlg:maxCount()
     if allowed < 1 then
-        dlg.message = shopError(dlg.row.dailyCapScope == "lifetime" and "lifetime_cap" or "daily_cap")
+        dlg.message = shopError(dlg.row.shut or "daily_cap")
         return
     end
     if dlg.count > allowed then
@@ -2848,10 +2849,7 @@ function Panel:detailText(kind, e)
         -- whose share the cap counts (this account per day, the whole server per day, or this
         -- account for good) and how much of it is already spent. The row cannot say either in
         -- its column, and "per player per day" is not a fact for every sku.
-        if e.dailyCap > 0 and not e.delisted then
-            out[#out + 1] = detailLine("Shop_CapScope", e.capScopeText)
-            out[#out + 1] = detailLine("Shop_Used", e.usedText)
-        end
+        if not e.delisted then W.shopLimitLines(e, out) end
         if e.buyback then
             out[#out + 1] = detailLine("Shop_Col_Bid", W.moneyText(e.bidPrice, e.currency))
             local bs = e.buybackState

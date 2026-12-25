@@ -1152,7 +1152,8 @@ S.handlers["admin.seasons"] = function(player, args)
 end
 
 -- admin.catalog {action=list|schedule|set|add|batch|remove|reload, id?, ids?, fields?, item?, qty?,
--- category?, dailyCap?, dailyCapScope?, enabled?, buybackCap?, prices?, revision?, reason?,
+-- category?, dailyCap?, dailyCapScope?, perPlayerCap?, restockSchedule?, enabled?, buybackCap?,
+-- buybackSchedule?, prices?, revision?, reason?,
 -- requestId}: list = the catalog with this admin's own remaining caps (read gate); set = edit one
 -- SKU in catalog.json, add = append a new SKU to it, batch = apply the same explicitly chosen
 -- fields to a selection of SKUs, remove = take the listed SKUs out of it (all four: write gate,
@@ -1222,8 +1223,9 @@ S.handlers["admin.catalog"] = function(player, args)
     if action == "schedule" then
         res = Shop.scheduleDetail(args.id, args.revision, EC.now())
     elseif args and type(args) == "table" and args.revision == nil
-        and (((action == "set" or action == "add") and args.buybackSchedule ~= nil)
-            or (action == "batch" and type(args.fields) == "table" and args.fields.buybackTimes ~= nil)) then
+        and (((action == "set" or action == "add") and (args.buybackSchedule ~= nil or args.restockSchedule ~= nil))
+            or (action == "batch" and type(args.fields) == "table"
+                and (args.fields.buybackTimes ~= nil or args.fields.restockSchedule ~= nil))) then
         res = { ok = false, error = "catalog_stale" }
     elseif action == "set" then
         if type(args.id) ~= "string" or badPrices or args.buybackTimes ~= nil then

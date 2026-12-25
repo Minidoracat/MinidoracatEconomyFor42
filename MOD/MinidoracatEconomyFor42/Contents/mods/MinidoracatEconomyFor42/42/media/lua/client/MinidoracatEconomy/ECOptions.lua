@@ -2,6 +2,8 @@
 -- engine into ModOptions.ini; the main-menu "Mod Options" page shows them too).
 --
 --   ToastSeconds   how long a notification stays (2-10 s, default 5)
+--   RestockNotice  does a restocked limited shop item show a notification (default on); the
+--                  window's preference popover writes the same option
 --   PanelOpacity   opacity of the economy window's chrome (30-100 %, default 100); the slider in
 --                  the window's title row writes the same option (and saves it at once)
 --   NavCollapsed*  one per window (player / admin): is the navigation strip a narrow icon rail
@@ -89,6 +91,25 @@ function O.setToastSeconds(seconds, deferSave)
     else
         O.fallbackToast = v
     end
+end
+
+-- Never `and`/`or` over the value itself: false is an answer here.
+local restockFallback = true
+function O.restockNotice()
+    local opt = option("RestockNotice")
+    if opt == nil then return restockFallback end
+    return opt:getValue() ~= false
+end
+
+function O.setRestockNotice(on)
+    local opt = option("RestockNotice")
+    if opt == nil then
+        restockFallback = on
+        return
+    end
+    opt:setValue(on)
+    dirty = true
+    O.flush()
 end
 
 function O.flush()
@@ -190,6 +211,8 @@ if PZAPI and PZAPI.ModOptions then
     options = PZAPI.ModOptions:create("MinidoracatEconomy", "UI_MinidoracatEconomy_Options")
     options:addSlider("ToastSeconds", "UI_MinidoracatEconomy_ToastSeconds", O.TOAST_MIN, O.TOAST_MAX, 1, O.TOAST_DEFAULT,
         "UI_MinidoracatEconomy_ToastSeconds_tooltip")
+    options:addTickBox("RestockNotice", "UI_MinidoracatEconomy_RestockNotice", true,
+        "UI_MinidoracatEconomy_RestockNotice_tooltip")
     options:addSlider("PanelOpacity", "UI_MinidoracatEconomy_PanelOpacity", O.OPACITY_MIN, O.OPACITY_MAX, 5, O.OPACITY_DEFAULT,
         "UI_MinidoracatEconomy_PanelOpacity_tooltip")
     -- Off = icons with words, on = the narrow icon rail. Named per window, because that is the

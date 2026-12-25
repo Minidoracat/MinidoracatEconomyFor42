@@ -4,6 +4,8 @@
   "UI_MinidoracatEconomy_Options": "Minidoracat Economy",
   "UI_MinidoracatEconomy_ToastSeconds": "Duração das notificações (segundos)",
   "UI_MinidoracatEconomy_ToastSeconds_tooltip": "Quanto tempo as notificações da economia (vendas, remoções, resgates...) ficam na tela",
+  "UI_MinidoracatEconomy_RestockNotice": "Avisos de reposição de itens limitados",
+  "UI_MinidoracatEconomy_RestockNotice_tooltip": "Mostra um aviso no canto superior direito quando chega um item de reposição aleatória, no máximo um a cada 30 minutos. Itens cujo limite diário você já comprou ficam de fora.",
   "UI_MinidoracatEconomy_PanelOpacity": "Opacidade da janela (%%)",
   "UI_MinidoracatEconomy_PanelOpacity_tooltip": "Opacidade do fundo da janela da economia; ajuste em Configurações na barra lateral",
   "UI_MinidoracatEconomy_NavCollapsedPlayer": "Central Econômica: navegação só com ícones",

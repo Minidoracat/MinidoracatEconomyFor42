@@ -2,7 +2,8 @@
 Configurable shop buyback schedules (ECBuybackSchedule / ECShop / ECAdmin) - behaviour scenarios,
 run by scripts/smoke_harness.lua. The harness passes its fake PZ globals, clock and `check`;
 money, ModData, mailbox, recovery journal, catalog files, events and commands all go through the
-real modules. Every check counts toward the harness EXPECTED_ASSERTIONS (BS-1..53).
+real modules. The sale side (daily random restock, per-player limit, notices) runs on the same helpers.
+Every check counts toward the harness EXPECTED_ASSERTIONS (BS-1..53, RK-1..20).
 ]]
 
 local ctx = ...
@@ -920,7 +921,7 @@ end)()
                 cat = { price = 1000000000, bidPrice = 999999999, buyback = true } } },
     })
     assert(cmd(boss, "admin.catalog", { action = "reload" }).ok)
-    local worstSnap = Shop.snapshot(buyer:getUsername(), bulkDay + 86400000)
+    local worstSnap = cmd(buyer, "shop.list")
     local worstRow = findRow(worstSnap, "w")
     local hasCompactBs = worstRow ~= nil and type(worstRow.bs) == "number" and worstRow.buybackSchedule == nil
     local bsWire = hasCompactBs and (S.wireBytes("bs") + S.wireBytes(worstRow.bs)) or 0
@@ -932,14 +933,14 @@ end)()
         worstRow.category = string.rep("\228\184\173", Shop.CATEGORY_MAX)
         worstRow.name = string.rep("\228\184\173", Shop.NAME_MAX)
     end
-    worstSnap.items = {}
     local per = worstRow and S.wireBytes(worstRow) or 0
-    local rest = S.wireBytes(worstSnap)
+    for i = 1, Shop.MAX_SKUS do worstSnap.items[i] = worstRow end
+    local whole = S.wireBytes(worstSnap)
     check(tooBigReq.ok == false and tooBigReq.error == "reply_too_large" and droppedPush == 0
         and hasCompactBs and bsWire == 14
         and wn == 1440 and wc == "00:01" and wq == 998561 and wt == false
-        and per * Shop.MAX_SKUS + rest <= S.REPLY_MAX_BYTES,
-        "BS-29: S.REPLY_MAX_BYTES guards oversized 1000-row replies and pushes; packed numeric bs (14B) keeps 1000 max-length rows under limit (" .. per .. " bytes/row)")
+        and whole <= S.REPLY_MAX_BYTES,
+        "BS-29: S.REPLY_MAX_BYTES guards oversized 1000-row replies and pushes; packed numeric bs (14B) keeps 1000 max-length rows under limit (" .. per .. " bytes/row, " .. whole .. " in all)")
 end)()
 
 -- The file list stays compact; opening its key restores the complete catalog change.
@@ -1381,6 +1382,587 @@ end)()
     check(sold.ok and paid == 5 and fixed.ok and L.getBalance(login, "survivor").available == 5
         and room.sku == 39 and room.account == 99995 and room.server == 999995,
         "BS-53: a repayment while the catalog is unavailable charges the receipt's SKU once on the repayment day")
+end)()
+
+-- ===== 8. the sale side: daily random restock, the per-player limit and its notices (RK-1..22) =====
+local RULE, RULE_SP = "R:3:5:3:8:60:1380:60", { 3, 5, 3, 8, 60, 1380, 60 }
+local MIN = 60000
+
+local function restockToday(admin, id, cap)
+    local r = cmd(admin, "admin.catalog", { action = "schedule", id = id, revision = Shop.revision() })
+    return r.restockToday, r.restockToday and B.parse(r.restockToday, cap), r
+end
+
+local function rich(...)
+    for i, p in ipairs({ ... }) do
+        local name = S.principal(p)
+        for _, cur in ipairs({ "survivor", "cat" }) do
+            assert(L.credit(name, cur, 100000, "SYSTEM_MINT", { requestId = "rk-" .. name .. cur .. serial .. i, reasonCode = "t", kind = "admin_adjust" }).ok)
+        end
+    end
+end
+
+local function buy(p, id, count, currency)
+    return cmd(p, "shop.buy", { id = id, count = count or 1, currency = currency or "survivor", revision = Shop.revision(), acceptMail = true })
+end
+
+-- One SKU a restock deals out: 20 lots a day server-wide, at most `each` for one player.
+local function stocked(tag, over)
+    local boss, mod, buyer, day = fresh(tag)
+    local other = fakePlayer(tag .. "-other"); other.x, other.y = 101, 200; other.inventory = fakeInventory(500)
+    ctx.setOnline({ boss, mod, buyer, other })
+    local args = { action = "add", id = "rk", item = "Base.Twine", qty = 1, dailyCap = 20, dailyCapScope = "global",
+        restockSchedule = RULE, prices = quote(10, 5, false), revision = Shop.revision() }
+    for k, v in pairs(over or {}) do args[k] = v end
+    assert(cmd(boss, "admin.catalog", args).ok, tag)
+    rich(buyer, other)
+    return boss, buyer, other, day
+end
+
+local function rowFor(p, id, ms) return findRow(Shop.snapshot(S.principal(p), ms or ctx.now()), id or "rk") end
+
+-- Every message of one kind since `from`, optionally one player's.
+local function heard(command, from, p)
+    local out = {}
+    local sent = ctx.sent()
+    for i = from, #sent do
+        if sent[i].command == command and (p == nil or sent[i].player == p) then out[#out + 1] = sent[i].args end
+    end
+    return out
+end
+
+local function tickAt(ms)
+    ctx.setNow(ms)
+    local from = #ctx.sent() + 1
+    fire("OnTickEvenPaused")
+    return from
+end
+
+;(function()
+    local boss = fresh("rk-off")
+    local start = fileText()
+    local base = { action = "add", id = "rk", item = "Base.Twine", qty = 1, dailyCap = 20, dailyCapScope = "global",
+        prices = quote(10, 5, false), revision = Shop.revision() }
+    assert(cmd(boss, "admin.catalog", base).ok)
+    local plain = fileText()
+    local function set(fields)
+        fields.action, fields.id, fields.revision = "set", "rk", Shop.revision()
+        return cmd(boss, "admin.catalog", fields)
+    end
+    local on = set({ perPlayerCap = 2, restockSchedule = RULE })
+    local written = fileText()
+    local off = set({ perPlayerCap = 0, restockSchedule = "" })
+    local list = cmd(boss, "shop.list")
+    local extra = false
+    for _, it in ipairs(list.items) do
+        if it.rs ~= nil or it.mine ~= nil or it.perPlayerCap ~= nil then extra = true end
+    end
+    check(not holds({ start }, "restock") and not holds({ start }, "perPlayerCap") and ctx.files()[Shop.SEED_FILE] ~= nil
+        and on.ok and holds({ written }, RULE) and holds({ written }, '"perPlayerCap":2') and off.ok and fileText() == plain and not extra,
+        "RK-1: the default catalog uses neither new field, switching both on and off again leaves the file byte for byte as it was, and rows without them carry nothing new")
+
+    -- what is refused, with the code the editor words, and nothing written
+    local before, rev = fileText(), Shop.revision()
+    local wrong = {}
+    local function refused(label, args, code, id)
+        args.id = args.action ~= "batch" and (args.id or "rk") or nil
+        if args.revision == nil then args.revision = rev elseif args.revision == false then args.revision = nil end
+        local r = cmd(boss, "admin.catalog", args)
+        local got = r.error == "invalid_args" and (r.extra and r.extra.code or "invalid_args") or r.error
+        if r.ok or got ~= code or (id and r.extra.id ~= id) then wrong[#wrong + 1] = label .. "=" .. tostring(got) end
+    end
+    refused("each on a per-player row", { action = "set", dailyCapScope = "player", perPlayerCap = 2 }, "needs_global")
+    refused("restock on a lifetime row", { action = "set", dailyCapScope = "lifetime", restockSchedule = RULE }, "needs_global")
+    refused("no daily limit", { action = "set", dailyCap = 0, restockSchedule = RULE }, "invalid_schedule")
+    refused("limit under the range", { action = "set", dailyCap = 14, restockSchedule = RULE }, "invalid_schedule")
+    refused("limit over the range", { action = "set", dailyCap = 25, restockSchedule = RULE }, "invalid_schedule")
+    refused("fixed times", { action = "set", restockSchedule = "0:10,60:10" }, "invalid_schedule")
+    refused("not text", { action = "set", restockSchedule = 5 }, "invalid_args")
+    refused("no revision", { action = "set", restockSchedule = RULE, revision = false }, "catalog_stale")
+    refused("no revision to clear", { action = "set", restockSchedule = "", revision = false }, "catalog_stale")
+    for _, bad in ipairs({ -1, 1.5, "2", Shop.CAP_MAX + 1 }) do
+        refused("each " .. tostring(bad), { action = "set", perPlayerCap = bad }, "invalid_args")
+    end
+    refused("new row", { action = "add", id = "rk2", item = "Base.Nails", qty = 1, perPlayerCap = 1, prices = quote(5, 1, false) }, "needs_global")
+    refused("one row of a batch", { action = "batch", ids = { "rk", "bandage" }, fields = { restockSchedule = RULE } }, "needs_global", "bandage")
+    refused("batch without a revision", { action = "batch", ids = { "rk" }, fields = { restockSchedule = RULE }, revision = false }, "catalog_stale")
+    check(#wrong == 0 and fileText() == before and Shop.revision() == rev,
+        "RK-2: a per-player limit or a restock off a server-wide limit, a limit the draw cannot reach, fixed times, bad numbers and a missing revision are refused by their code with nothing written: " .. table.concat(wrong, ", "))
+
+    local whole = cmd(boss, "admin.catalog", { action = "batch", ids = { "rk", "bandage" }, revision = rev,
+        fields = { dailyCap = 16, dailyCapScope = "global", restockSchedule = RULE, perPlayerCap = 2 } })
+    local still = set({ dailyCap = 20 })
+    local misfit = set({ dailyCap = 30 })
+    local away = set({ dailyCapScope = "player" })
+    local cleared = set({ dailyCapScope = "player", perPlayerCap = 0, restockSchedule = "" })
+    -- the shared audit ring reaches every reader: it names the change but not the hidden numbers
+    local told, named = false, false
+    for _, e in ipairs(X.auditEntries(50)) do
+        if e.target == "rk" and (e.field == "restockSchedule" or e.field == "dailyCap") then
+            named = true
+            if e.before ~= nil or e.after ~= nil then told = true end
+        end
+    end
+    check(named and not told and whole.ok and Shop.sku("bandage").dailyCap == 16 and Shop.sku("bandage").perPlayerCap == 2 and rowFor(boss, "bandage").rs ~= nil
+        and still.ok and misfit.error == "invalid_args" and misfit.extra.code == "invalid_schedule"
+        and away.error == "invalid_args" and away.extra.code == "needs_global" and cleared.ok and rowFor(boss, "rk").rs == nil,
+        "RK-3: one batch sets the scope, the limit and the restock together; a later limit is taken while the draw still reaches it and refused once it does not; leaving the server-wide scope has to clear both; the audit list names these changes without their values")
+end)()
+
+;(function()
+    -- the seed: made by the first random rule of either direction, and never guessed at
+    local boss = fresh("rk-seed")
+    writeCatalogFile({ { id = "rk", item = "Base.Twine", qty = 1, category = "material", dailyCap = 20, dailyCapScope = "global",
+        prices = quote(10, 5, false) } })
+    ctx.files()[Shop.SEED_FILE] = nil
+    fire("OnServerStarted")
+    local none = ctx.files()[Shop.SEED_FILE] == nil
+    local made = cmd(boss, "admin.catalog", { action = "set", id = "rk", restockSchedule = RULE, revision = Shop.revision() })
+    local seeded = ctx.files()[Shop.SEED_FILE] ~= nil and #ctx.files()[Shop.SEED_FILE].lines == 1
+    local t0 = restockToday(boss, "rk", 20)
+    fire("OnServerStarted")
+    local again = restockToday(boss, "rk", 20)
+    assert(cmd(boss, "admin.catalog", { action = "set", id = "rk", restockSchedule = "", revision = Shop.revision() }).ok)
+    local before, rev = fileText(), Shop.revision()
+    ctx.files()[Shop.SEED_FILE] = { lines = { "damaged" }, opens = 0 }
+    fire("OnServerStarted")   -- the seed is read once per start
+    local refused = cmd(boss, "admin.catalog", { action = "set", id = "rk", restockSchedule = RULE, revision = rev })
+    check(none and made.ok and seeded and type(t0) == "string" and again == t0 and refused.error == "buyback_seed"
+        and fileText() == before and Shop.revision() == rev,
+        "RK-4: the first sale restock makes the seed file, a restart draws the same table, and a damaged seed refuses the rule with nothing written")
+end)()
+
+;(function()
+    -- one SKU, both directions: two tables, and the buyback's is the one it always had
+    local boss, _, _, day = fresh("rk-both")
+    assert(cmd(boss, "admin.catalog", { action = "add", id = "rk", item = "Base.Twine", qty = 1, buybackCap = 20,
+        buybackSchedule = RULE, prices = quote(10, 5, true), revision = Shop.revision() }).ok)
+    local alone = today(boss, "rk", 20)
+    assert(cmd(boss, "admin.catalog", { action = "set", id = "rk", dailyCap = 20, dailyCapScope = "global",
+        restockSchedule = RULE, revision = Shop.revision() }).ok)
+    local bought, _, detail = today(boss, "rk", 20)
+    local different, fine, tables = false, true, {}
+    for d = 0, 11 do
+        local at = day + d * DAY
+        local det = Shop.scheduleDetail("rk", Shop.revision(), at)
+        local p = B.parse(det.restockToday, 20)
+        if det.restockToday ~= det.buybackToday then different = true end
+        tables[det.restockToday] = true
+        if not fits(RULE_SP, p, 20) then fine = false end
+        for i, m in ipairs(p and p.minutes or {}) do
+            local was = Shop.snapshot("rk-both-buyer", at + m * MIN - 1)
+            local now = Shop.snapshot("rk-both-buyer", at + m * MIN)
+            local a, z = findRow(was, "rk"), findRow(now, "rk")
+            if a.remaining ~= (p.totals[i - 1] or 0) or z.remaining ~= p.totals[i] or a.rs ~= B.RANDOM_MORE
+                or z.rs ~= (i == #p.minutes and B.RANDOM_LAST or B.RANDOM_MORE) then fine = false end
+        end
+    end
+    check(alone == bought and detail.buybackSchedule == RULE and detail.restockSchedule == RULE and different
+        and fine and EC.countKeys(tables) > 6,
+        "RK-5: a sale restock leaves the same product's buyback draw as it was and draws its own; over 12 days each table adds up to the limit and the shelf follows it to the millisecond, starting empty again every day")
+end)()
+
+;(function()
+    local boss, buyer, other, day = stocked("rk-hide", { perPlayerCap = 4 })
+    local text, p = restockToday(boss, "rk", 20)
+    local wide = holds({ text }, ":")
+    ctx.setNow(day + p.minutes[1] * MIN)
+    local from = #ctx.sent() + 1
+    local list = cmd(buyer, "shop.list")
+    local bought = buy(buyer, "rk", 1)
+    local refused = buy(buyer, "rk", 9)
+    local peek = cmd(buyer, "admin.catalog", { action = "schedule", id = "rk", revision = Shop.revision() })
+    tickAt(day + p.minutes[2] * MIN)
+    local leaks = {}
+    for i = from, #ctx.sent() do
+        local s = ctx.sent()[i]
+        if s.player == buyer or s.player == other then
+            if holds(s.args, text) or holds(s.args, RULE) or holds(s.args, "restockToday") or holds(s.args, "restockSchedule") then
+                leaks[#leaks + 1] = s.command
+            end
+            local row = type(s.args.items) == "table" and (s.command == "shop.list" or s.command == "shop.slots") and findRow(s.args, "rk")
+            if row and (row.dailyCap ~= nil or row.used ~= nil) then leaks[#leaks + 1] = s.command .. " row" end
+            if (s.command == "shop.stock" or s.command == "shop.buy") and s.args.used ~= nil then leaks[#leaks + 1] = s.command .. " used" end
+        end
+    end
+    local row, admin = findRow(list, "rk"), findRow(cmd(boss, "admin.catalog", { action = "read" }), "rk")
+    check(wide and #leaks == 0 and row.remaining == p.totals[1] and row.rs == B.RANDOM_MORE and row.perPlayerCap == 4 and row.mine == 0
+        and bought.ok and bought.mine == 1 and bought.remaining == p.totals[1] - 1 and refused.error == "player_cap"
+        and peek.error == "forbidden" and peek.restockToday == nil
+        and admin.dailyCap == 20 and admin.used == 1 and admin.remaining == p.totals[2] - 1 and admin.mine == nil
+        and not holds(ctx.store(), text) and not holds(ctx.store(), RULE),
+        "RK-6: no player message carries the day's total, what the server sold of it, the rule or the table; the administrator's own copy does; world data holds neither rule nor table: " .. table.concat(leaks, ", "))
+end)()
+
+;(function()
+    -- two buyers, one lot left
+    local boss, buyer, other, day = stocked("rk-race")
+    local _, p = restockToday(boss, "rk", 20)
+    ctx.setNow(day + p.minutes[1] * MIN - 5000)
+    local early = buy(buyer, "rk", 1)
+    ctx.setNow(day + p.minutes[1] * MIN)
+    local first = buy(buyer, "rk", p.totals[1] - 1)
+    local cash, owed = L.getBalance(S.principal(other), "survivor").available, M.unclaimed(S.principal(other))
+    local serialBefore = L.getBalance(Shop.BURN_ACCOUNT, "survivor").available
+    local won = buy(buyer, "rk", 1)
+    local lost = buy(other, "rk", 1)
+    local row = rowFor(other)
+    check(early.error == "restock_wait" and first.ok and won.ok and lost.ok == false and lost.error == "restock_wait"
+        and lost.remaining == 0 and lost.mine == 0 and L.getBalance(S.principal(other), "survivor").available == cash
+        and L.getBalance(Shop.BURN_ACCOUNT, "survivor").available == serialBefore + 10
+        and M.unclaimed(S.principal(other)) == owed and other.inventory.count("Base.Twine") == 0 and row.remaining == 0 and row.mine == 0,
+        "RK-7: of two buyers after the last lot of a restock one gets it; the other is refused with no coin moved, no letter and no share counted")
+    -- the last restock of the day sold out
+    ctx.setNow(day + p.minutes[#p.minutes] * MIN)
+    local rest = 20 - p.totals[1]
+    while rest > 0 do
+        local n = math.min(rest, Shop.countMax())
+        assert(buy(buyer, "rk", n).ok)
+        rest = rest - n
+    end
+    local gone = buy(other, "rk", 1)
+    local closed = rowFor(other)
+    ctx.setNow(day + DAY + 1000)
+    local nextDay = rowFor(other)
+    check(gone.error == "daily_cap" and closed.remaining == 0 and closed.rs == B.RANDOM_LAST
+        and nextDay.remaining == 0 and nextDay.rs == B.RANDOM_MORE and Shop.used("x", "rk", ctx.now()) == 0,
+        "RK-8: once the day's last restock is gone the refusal is the daily limit, and the next day starts empty with restocks to come")
+end)()
+
+;(function()
+    -- what never counts against the shelf or the player: a resend, another order under the same id, a refused payment
+    local boss, buyer, _, day = stocked("rk-idem", { perPlayerCap = 3 })
+    local _, p = restockToday(boss, "rk", 20)
+    ctx.setNow(day + p.minutes[1] * MIN)
+    local order = { id = "rk", count = 2, currency = "survivor", revision = Shop.revision(), acceptMail = true, requestId = "rk-one" }
+    local first = cmd(buyer, "shop.buy", copy(order))
+    local again = cmd(buyer, "shop.buy", copy(order))
+    local changed = copy(order); changed.count = 1
+    local conflict = cmd(buyer, "shop.buy", changed)
+    local poor = fakePlayer("rk-idem-poor"); poor.x, poor.y = 101, 200; poor.inventory = fakeInventory(50)
+    ctx.setOnline({ boss, buyer, poor })
+    local broke = buy(poor, "rk", 1)
+    check(first.ok and again.ok and again.duplicate == true and again.txId == first.txId and again.mine == 2
+        and conflict.ok == false and broke.error == "insufficient_funds" and broke.mine == 0
+        and rowFor(buyer).mine == 2 and rowFor(buyer).remaining == p.totals[1] - 2
+        and L.getBalance(S.principal(buyer), "survivor").available == 100000 - 20,
+        "RK-9: a resent order, the same id for another order and an order without the money take nothing from the shelf or the player's limit")
+end)()
+
+;(function()
+    -- the per-player limit: across restocks, currencies and logins of one wallet, back at the reset
+    local both = { survivor = { price = 10, bidPrice = 5, buyback = false }, cat = { price = 10, bidPrice = 5, buyback = false } }
+    local boss, buyer, other, day = stocked("rk-each", { perPlayerCap = 2, prices = both })
+    legacyRoute("rk-each-alt", S.principal(buyer))
+    local alt = fakePlayer("rk-each-alt"); alt.x, alt.y = 101, 200; alt.inventory = fakeInventory(50)
+    ctx.setOnline({ boss, buyer, other, alt })
+    local _, p = restockToday(boss, "rk", 20)
+    ctx.setNow(day + p.minutes[1] * MIN)
+    local tooMany = buy(buyer, "rk", 3)
+    local one, two = buy(buyer, "rk", 1), buy(buyer, "rk", 1, "cat")
+    ctx.setNow(day + p.minutes[2] * MIN)
+    local later, coins, twin = buy(buyer, "rk", 1), buy(buyer, "rk", 1, "cat"), buy(alt, "rk", 1)
+    local free = buy(other, "rk", 2)
+    ctx.setNow(day + DAY + 1000)
+    local _, tomorrow = restockToday(boss, "rk", 20)
+    ctx.setNow(day + DAY + tomorrow.minutes[1] * MIN)
+    local fresh2 = buy(buyer, "rk", 2)
+    check(tooMany.error == "player_cap" and one.ok and two.ok and two.mine == 2 and later.error == "player_cap" and coins.error == "player_cap"
+        and S.principal(alt) == S.principal(buyer) and twin.error == "player_cap" and free.ok and fresh2.ok and fresh2.mine == 2,
+        "RK-10: a player who bought the limit in the morning is refused at the next restock in either currency and through another login of the same wallet, while others buy; the next day it is open again")
+
+    -- without a restock: beside a shared total, and on its own
+    assert(cmd(boss, "admin.catalog", { action = "set", id = "rk", restockSchedule = "", dailyCap = 3, revision = Shop.revision() }).ok)
+    ctx.setNow(day + 2 * DAY + 1000)
+    local a, b, c = buy(buyer, "rk", 2), buy(buyer, "rk", 1), buy(other, "rk", 2)
+    local d = buy(other, "rk", 1)
+    local shared = rowFor(other)
+    assert(cmd(boss, "admin.catalog", { action = "set", id = "rk", dailyCap = 0, revision = Shop.revision() }).ok)
+    ctx.setNow(day + 3 * DAY + 1000)
+    local e, f = buy(buyer, "rk", 2), buy(buyer, "rk", 1)
+    local open = rowFor(buyer)
+    check(a.ok and b.error == "player_cap" and c.error == "daily_cap" and d.ok and shared.remaining == 0 and shared.used == 3
+        and shared.dailyCap == 3 and shared.mine == 1 and e.ok and f.error == "player_cap" and open.remaining == nil and open.mine == 2 and open.rs == nil,
+        "RK-11: the per-player limit also holds beside a shared total that is all out at the reset, and alone when the total is unlimited")
+end)()
+
+;(function()
+    -- nothing is stored per restock: whatever happens in between, today's sales plus the shelf are what the table let out
+    local boss, buyer, _, day = stocked("rk-steady")
+    local text, p = restockToday(boss, "rk", 20)
+    ctx.setNow(day + p.minutes[1] * MIN)
+    assert(buy(buyer, "rk", 2).ok)
+    local wrong = {}
+    local function is(label, want)
+        local row = rowFor(buyer)
+        if not row or row.remaining ~= want then wrong[#wrong + 1] = label .. "=" .. tostring(row and row.remaining) end
+    end
+    is("after the sale", p.totals[1] - 2)
+    fire("OnServerStarted")
+    is("restarted", p.totals[1] - 2)
+    ctx.setNow(day + p.minutes[3] * MIN + 1)   -- the server was down over two restocks
+    ctx.clearSent()
+    fire("OnServerStarted")
+    fire("OnTickEvenPaused")
+    is("down over two restocks", p.totals[3] - 2)
+    local quiet = #heard("shop.restocked", 1) == 0
+    local same = restockToday(boss, "rk", 20)
+    local function set(fields)
+        fields.action, fields.id, fields.revision = "set", "rk", Shop.revision()
+        return cmd(boss, "admin.catalog", fields).ok
+    end
+    assert(set({ dailyCap = 16 }))
+    local _, p16 = restockToday(boss, "rk", 16)
+    is("a smaller limit", math.max(0, openAt(p16, p.minutes[3]) - 2))
+    assert(set({ restockSchedule = "" }))
+    is("all at reset", 14)
+    assert(set({ dailyCap = 20, restockSchedule = RULE }))
+    is("the rule back", p.totals[3] - 2)
+    assert(cmd(boss, "admin.catalog", { action = "remove", ids = { "rk" }, reason = "rk" }).ok)
+    assert(cmd(boss, "admin.catalog", { action = "add", id = "rk", item = "Base.Twine", qty = 1, dailyCap = 20, dailyCapScope = "global",
+        restockSchedule = RULE, prices = quote(10, 5, false), revision = Shop.revision() }).ok)
+    is("removed and added again", p.totals[3] - 2)
+    ctx.setNow(day + p.minutes[1] * MIN)
+    is("the clock put back", p.totals[1] - 2)
+    ctx.setNow(day + 1439 * MIN)
+    is("the end of the day", 18)
+    check(#wrong == 0 and quiet and same == text,
+        "RK-12: a restart, a stop over two restocks, a changed limit or rule, a row removed and added again and a clock put back never put out a lot twice nor lose one, and a start announces nothing: " .. table.concat(wrong, ", "))
+end)()
+
+;(function()
+    -- the notice
+    local boss, buyer, other, day = stocked("rk-tell", { perPlayerCap = 2 })
+    local _, p = restockToday(boss, "rk", 20)
+    tickAt(day + p.minutes[1] * MIN - 1)
+    fire("OnTickEvenPaused")
+    local early = #heard("shop.restocked", 1)
+    local from = tickAt(day + p.minutes[1] * MIN)
+    local mine, slots = heard("shop.restocked", from, buyer), heard("shop.slots", from, buyer)
+    local all = #heard("shop.restocked", from)
+    local extra = {}
+    for k in pairs(mine[1] or {}) do extra[#extra + 1] = k end
+    from = tickAt(day + p.minutes[1] * MIN + 1000)
+    local repeated = #heard("shop.restocked", from)
+    assert(buy(buyer, "rk", 2).ok)
+    from = tickAt(day + p.minutes[2] * MIN)
+    local full, theirs = #heard("shop.restocked", from, buyer), #heard("shop.restocked", from, other)
+    from = tickAt(day + p.minutes[2] * MIN - 5000)              -- the clock steps back over the restock and runs on
+    tickAt(day + p.minutes[2] * MIN)
+    local back = #heard("shop.restocked", from)
+    check(early == 0 and #mine == 1 and all == 4 and #slots == 1 and #mine[1].ids == 1 and mine[1].ids[1] == "rk"
+        and mine[1].account == S.principal(buyer) and mine[1].through == slots[1].shopSeq and #extra == 3
+        and repeated == 0 and full == 0 and theirs == 1 and back == 0,
+        "RK-13: a restock is told once to every player online, by product only and tied to the push that carries it; a player at the limit hears nothing, and a clock put back does not repeat it")
+    -- off, off the shelf, and an edit in between
+    assert(cmd(boss, "admin.option", { key = "ShopRestockNotice", value = false }).ok)
+    from = tickAt(day + p.minutes[3] * MIN)
+    local off, moved = #heard("shop.restocked", from), #heard("shop.slots", from, buyer)
+    assert(cmd(boss, "admin.option", { key = "ShopRestockNotice", value = true }).ok)
+    from = #ctx.sent() + 1
+    assert(cmd(boss, "admin.catalog", { action = "set", id = "rk", dailyCap = 21, revision = Shop.revision() }).ok)
+    assert(cmd(boss, "admin.catalog", { action = "reload" }).ok)
+    fire("OnTickEvenPaused")
+    local edited = #heard("shop.restocked", from)
+    assert(cmd(boss, "admin.catalog", { action = "set", id = "rk", enabled = false, revision = Shop.revision() }).ok)
+    ctx.setNow(day + DAY + 1000)
+    fire("OnTickEvenPaused")
+    local _, q = restockToday(boss, "rk", 21)
+    from = tickAt(day + DAY + q.minutes[1] * MIN)
+    local shelf = #heard("shop.restocked", from)
+    check(off == 0 and moved == 1 and edited == 0 and shelf == 0,
+        "RK-14: the host's switch silences the notice but not the restock; an edit, a reload and a row off the shelf tell nobody")
+end)()
+
+;(function()
+    -- a restock in the very first minute of a day, and both directions of one product in one minute
+    local boss, buyer, _, day = stocked("rk-minute", { dailyCap = 20, restockSchedule = "R:1:1:20:20:0:0:1", buybackCap = 5,
+        buybackSchedule = "R:2:2:2:3:0:720:720", prices = quote(10, 5, true) })
+    ctx.setNow(day + DAY - 1000)
+    fire("OnTickEvenPaused")
+    local from = tickAt(day + DAY)
+    local midnight = heard("shop.restocked", from, buyer)
+    local list = heard("shop.list", from, buyer)
+    assert(cmd(boss, "admin.catalog", { action = "set", id = "rk", restockSchedule = "R:2:2:10:10:0:720:720", revision = Shop.revision() }).ok)
+    tickAt(day + DAY + 720 * MIN - 1)
+    from = tickAt(day + DAY + 720 * MIN)
+    local push = heard("shop.slots", from, buyer)
+    local rows = push[1] and push[1].items or {}
+    check(#midnight == 1 and #list == 1 and midnight[1].through <= list[1].shopSeq and findRow(list[1], "rk").remaining == 20
+        and #push == 1 and #rows == 1 and rows[1].remaining == 20 and rows[1].rs == B.RANDOM_LAST
+        and rows[1].buybackRemaining == 5 and rows[1].bs == B.RANDOM_LAST,
+        "RK-15: a restock at the reset itself is told with the new day's list, and a minute that opens both directions of one product sends one row with both")
+end)()
+
+;(function()
+    -- UTC-12 to UTC+12 keeps the instant a day starts and moves its date: the running server has to follow
+    local boss, _, buyer = fresh("rk-zone")
+    assert(cmd(boss, "admin.option", { key = "RewardTimezoneUTC", value = -12 }).ok)
+    assert(cmd(boss, "admin.catalog", { action = "add", id = "rz", item = "Base.Twine", qty = 1, enabled = false,
+        buybackCap = 100, buybackSchedule = "R:2:4:20:60:300:1200:60", prices = quote(10, 1, true), revision = Shop.revision() }).ok)
+    local start = R.dayStartMs(ctx.now()) + DAY
+    ctx.setNow(start + 1000)
+    fire("OnTickEvenPaused")
+    local old = today(boss, "rz", 100)
+    assert(cmd(boss, "admin.option", { key = "RewardTimezoneUTC", value = 12 }).ok)
+    fire("OnTickEvenPaused")
+    local text, p = today(boss, "rz", 100)
+    local same, wrong = R.dayStartMs(ctx.now()) == start, {}
+    for i, m in ipairs(p.minutes) do
+        tickAt(start + m * MIN - 1)
+        fire("OnTickEvenPaused")
+        local from = tickAt(start + m * MIN)
+        local n, push = countPushes(buyer, from)
+        local row = push and findRow(push, "rz")
+        if n ~= 1 or not row or row.buybackRemaining ~= p.totals[i] then wrong[#wrong + 1] = m end
+    end
+    check(same and old ~= text and #wrong == 0,
+        "RK-16: a time zone moved by a whole day pushes the new date's releases at their own minutes, not the old date's: " .. table.concat(wrong, ","))
+end)()
+
+-- The player's side, through the real client: when the notice is shown and what a card says.
+;(function()
+    local saved = { require = require, client = EC.Client, events = Events, isClient = isClient, send = sendClientCommand,
+        getPlayer = getPlayer, getText = getText, getTextOrNull = getTextOrNull, options = EC.Options,
+        v1client = EC.v1 and EC.v1.Client, ISButton = ISButton, ISPanel = ISPanel }
+    local added, ticks = {}, {}
+    Events = setmetatable({}, { __index = function(_, name)
+        return { Add = function(fn) added[name] = fn; if name == "OnTick" then ticks[fn] = true end end,
+            Remove = function(fn) if name == "OnTick" then ticks[fn] = nil end end }
+    end })
+    require = function(name)
+        if name == "MinidoracatEconomy/ECReadGate" then dofile(ctx.media .. "/client/MinidoracatEconomy/ECReadGate.lua")
+        elseif name == "MinidoracatEconomy/ECEntitlementClient" then EC.Client.Entitlements = { RENTAL_PERIODS_MAX = 12 } end
+        return true
+    end
+    isClient = function() return true end
+    sendClientCommand = function() end
+    getPlayer = function() return {} end
+    getText = function(key, ...)
+        local out = { (string.gsub(key, "^IGUI_MinidoracatEconomy_", "")) }
+        for _, v in ipairs({ ... }) do out[#out + 1] = tostring(v) end
+        return table.concat(out, "|")
+    end
+    getTextOrNull = function() return nil end
+    local want = true
+    EC.Options = { restockNotice = function() return want end }
+    EC.Client = nil
+    dofile(ctx.media .. "/client/MinidoracatEconomy/ECClient.lua")
+    local C = EC.Client
+    local toasts = {}
+    C.toast = function(text) toasts[#toasts + 1] = text end
+    C.itemLabel = function(ft) return ft end
+    C.moveableSprite = function() return nil end
+    local host = true
+    C.option = function(key) if key == "ShopRestockNotice" then return host end end
+    local function server(command, args) added.OnServerCommand(EC.COMMAND_MODULE, command, args) end
+    local function pump()
+        local list = {}
+        for fn in pairs(ticks) do list[#list + 1] = fn end
+        for _, fn in ipairs(list) do fn() end
+    end
+    added.OnGameStart()
+    pump()
+    server("hello.ack", { login = "a", account = "a", unclaimed = 0 })
+    local function sale(id, over)
+        local it = { id = id, item = "Base." .. id, name = id, qty = 1, remaining = 5, rs = -1, dailyCapScope = "global", mine = 0,
+            prices = { survivor = { price = 10, enabled = true } } }
+        for k, v in pairs(over or {}) do it[k] = v end
+        return it
+    end
+    local function shelf(seq, items, account)
+        local prior = C.shop
+        server("shop.list", { ok = true, account = account or "a", revision = "r", shopSeq = seq, through = seq, items = items, buyback = { byCurrency = {} } })
+        assert(C.shop ~= prior, "the list is taken")
+    end
+    shelf(1, { sale("Axe", { remaining = 0 }), sale("Saw"), sale("Pen", { perPlayerCap = 2, mine = 2 }), sale("Off", { enabled = false }) })
+    pump()
+    local t0 = ctx.now()
+    server("shop.restocked", { account = "a", ids = { "Axe" }, through = 2 })
+    pump(); pump()
+    local held = #toasts                                       -- the restock itself has not arrived yet
+    server("shop.slots", { revision = "r", shopSeq = 2, prev = 1, nowMinute = 1, items = { { id = "Axe", remaining = 4, rs = -1 } } })
+    pump()
+    local first = #toasts == 1 and toasts[1]
+    ctx.setNow(t0 + 29 * MIN)
+    server("shop.restocked", { account = "a", ids = { "Saw" }, through = 2 })
+    server("shop.restocked", { account = "a", ids = { "Axe", "Pen", "Off", "gone" }, through = 2 })
+    pump()
+    local waited = #toasts == 1
+    ctx.setNow(t0 + 30 * MIN)
+    pump(); pump()
+    check(held == 0 and first == "Shop_RestockedOne|Axe" and waited and #toasts == 2 and toasts[2] == "Shop_RestockedTwo|Axe|Saw",
+        "RK-17: the notice waits for the restock it speaks of, then at most one per 30 minutes names everything that came in, without what is off the shelf or already at the player's limit (" .. tostring(toasts[2]) .. ")")
+    -- the switches, another wallet and nothing left to buy
+    local n = #toasts
+    local function tell(ids)
+        ctx.setNow(ctx.now() + 31 * MIN)
+        server("shop.restocked", { account = "a", ids = ids, through = 2 })
+        pump()
+        return #toasts - n
+    end
+    want = false
+    local mineOff = tell({ "Saw" })
+    want, host = true, false
+    local hostOff = tell({ "Saw" })
+    host = true
+    server("shop.restocked", { account = "b", ids = { "Saw" }, through = 2 })
+    pump()
+    local foreign = #toasts - n
+    local pumps = EC.countKeys(ticks)
+    local nothing = tell({ "Pen" })
+    local idle = EC.countKeys(ticks) <= pumps
+    local many = tell({ "Axe", "Saw" }) == 1
+    n = #toasts
+    ctx.setNow(ctx.now() + 5 * MIN)
+    server("shop.restocked", { account = "a", ids = { "Saw" }, through = 2 })
+    server("identity.unverified", { seq = 100 })
+    server("hello.ack", { login = "b", account = "b", unclaimed = 0 })
+    shelf(3, { sale("Saw") }, "b")
+    ctx.setNow(ctx.now() + 31 * MIN)
+    pump()
+    check(mineOff == 0 and hostOff == 0 and foreign == 0 and nothing == 0 and idle and many
+        and #toasts == n + 1 and toasts[#toasts] == "Identity_Unverified",
+        "RK-18: the player's switch, the host's switch, another wallet's notice and a product nobody here can still buy show nothing, and a wallet left behind takes its waiting notice with it")
+
+    -- the four states of a card, from the row the page builds
+    ISButton, ISPanel = { derive = function(self) return setmetatable({}, { __index = self }) end }, { derive = function(self) return setmetatable({}, { __index = self }) end }
+    dofile(ctx.media .. "/client/MinidoracatEconomy/ECWidgets.lua")
+    dofile(ctx.media .. "/client/MinidoracatEconomy/ECPanelWidgets.lua")
+    local W = C.PanelWidgets
+    local bb = { enabled = false, byCurrency = {} }
+    local function row(over) return W.shopRow(sale("Axe", over), "survivor", bb, { items = {} }) end
+    local open = row({ remaining = 3, perPlayerCap = 2, mine = 1 })
+    local waiting = row({ remaining = 0, perPlayerCap = 2, mine = 1 })
+    local fullUp = row({ remaining = 0, rs = -2, perPlayerCap = 2, mine = 2 })
+    local gone = row({ remaining = 0, rs = -2 })
+    check(open.buyLabel == "Shop_Buy" and open.soldOut == false and open.buyMax == 1 and open.left == 3 and open.own == 1 and open.usedText == "1"
+            and open.restockText == "Shop_RestockMore" and open.remainFull == "Card_Lots|3"
+        and waiting.buyLabel == "Shop_WaitButton" and waiting.shut == "restock_wait" and waiting.remainFull == "Shop_ShelfEmpty"
+        and fullUp.buyLabel == "Shop_FullButton" and fullUp.shut == "player_cap"
+        and gone.buyLabel == "Shop_DoneButton" and gone.shut == "daily_cap" and gone.restockText == "Shop_RestockLast"
+            and gone.remainFull == "Shop_DoneButton" and gone.each == nil,
+        "RK-19: a restocked row reads buy, waiting for a restock, bought your limit or sold out today, and what may be bought is the smaller of the shelf and the player's own room")
+    -- an item without `rs` keeps the words it always had
+    local function plain(over)
+        local it = sale("Axe", over)
+        it.rs, it.mine = nil, over.mine
+        return W.shopRow(it, "survivor", bb, { items = {} })
+    end
+    local old = plain({ remaining = 0, dailyCap = 5, used = 5 })
+    local forever = plain({ remaining = 0, dailyCap = 5, used = 5, dailyCapScope = "lifetime" })
+    local soloItem = sale("Axe", { dailyCap = 0, perPlayerCap = 3, mine = 1 })
+    soloItem.rs, soloItem.remaining = nil, nil
+    local solo = W.shopRow(soloItem, "survivor", bb, { items = {} })
+    check(old.buyLabel == "Shop_SoldOutButton" and old.remainFull == "Shop_SoldOut" and old.restockText == nil and old.usedText == "5"
+        and forever.shut == "lifetime_cap" and forever.remainFull == "Shop_SoldOutLifetime"
+        and solo.dailyCapScope == "player" and solo.dailyCap == 3 and solo.buyMax == 2 and solo.remainFull == "2 / 3" and solo.each == nil,
+        "RK-20: a plain limited row keeps its words and counts, and a per-player limit without a shared total reads as a per-player daily limit")
+
+    require, EC.Client, Events, isClient = saved.require, saved.client, saved.events, saved.isClient
+    sendClientCommand, getPlayer, getText, getTextOrNull, EC.Options = saved.send, saved.getPlayer, saved.getText, saved.getTextOrNull, saved.options
+    ISButton, ISPanel = saved.ISButton, saved.ISPanel
+    if EC.v1 then EC.v1.Client = saved.v1client end
 end)()
 
 -- Restore shared harness globals so following scenarios start clean

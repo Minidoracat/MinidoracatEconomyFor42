@@ -986,9 +986,14 @@ end
 -- A sku the admin took off the shelf (enabled = false) sells in no currency, whatever its quotes
 -- still hold, and carries a "buyback only" tag with its bid on the second line; its buyback is
 -- untouched (ECShop: the sale switch closes the way in only), so on the page it is a sell-only row.
+--
+-- A row restocked at random hours (`rs`: more today, or not) comes without its daily total or what
+-- the server has sold of it: only what is on the shelf now. `perPlayerCap` / `mine` are this
+-- account's own daily limit and count on a server-wide row.
 local function shopRow(it, currency, buyback, snap)
     local cap = tonumber(it.dailyCap) or 0
     local remaining = tonumber(it.remaining)
+    local rs, each, mine = tonumber(it.rs), tonumber(it.perPlayerCap) or 0, tonumber(it.mine)
     -- Three cap modes share this one column, and the scope is what says which sentence "used
     -- up" is: a per-day count (this account's or the whole server's) or one that never resets.
     -- An older snapshot carries no `used` count at all, and none is not zero.
@@ -996,19 +1001,33 @@ local function shopRow(it, currency, buyback, snap)
     scope = (scope == "global" or scope == "server") and "global"
         or (scope == "lifetime" and "lifetime" or "player")
     local used = tonumber(it.used)
+    if each > 0 and cap == 0 and rs == nil then
+        -- no total to share, only a limit for each player: exactly a per-player daily cap
+        cap, scope, used, remaining, each = each, "player", mine, math.max(0, each - (mine or 0)), 0
+    end
+    -- What closes the sale, as the server's own refusal code. The player's own limit comes first:
+    -- nothing that arrives later today lifts it.
+    local left = remaining or (cap > 0 and cap or nil)
+    local own = each > 0 and math.max(0, each - (mine or 0)) or nil
+    local shut = nil
+    if own == 0 then shut = "player_cap"
+    elseif left ~= nil and left <= 0 then
+        shut = rs == EC.BuybackSchedule.RANDOM_MORE and "restock_wait"
+            or (scope == "lifetime" and "lifetime_cap" or "daily_cap")
+    end
     -- The column is scope-agnostic ("left"): the count alone, the cap and the scope sentence go to
     -- the record (remainFull) and the buy dialog's spec, and a used-up share is the row's own
-    -- disabled "sold out" button rather than a sentence squeezed into the column.
-    local remainText, remainToken, soldOut = getText(T .. "Shop_Unlimited"), "textMuted", false
+    -- disabled button rather than a sentence squeezed into the column.
+    local remainText, remainToken = getText(T .. "Shop_Unlimited"), "textMuted"
     local remainFull = remainText
-    if cap > 0 then
-        local left = remaining or cap
-        soldOut = left <= 0
+    if left ~= nil then
         remainText = tostring(math.max(0, left))
-        remainFull = soldOut
-            and getText(T .. (scope == "lifetime" and "Shop_SoldOutLifetime" or "Shop_SoldOut"))
-            or (tostring(left) .. " / " .. tostring(cap))
-        remainToken = soldOut and "textFaint" or "text"
+        if left > 0 then
+            remainFull = rs and getText(T .. "Card_Lots", remainText) or (remainText .. " / " .. tostring(cap))
+        elseif shut == "restock_wait" then remainFull = getText(T .. "Shop_ShelfEmpty")
+        elseif rs then remainFull = getText(T .. "Shop_DoneButton")
+        else remainFull = getText(T .. (scope == "lifetime" and "Shop_SoldOutLifetime" or "Shop_SoldOut")) end
+        remainToken = left <= 0 and "textFaint" or "text"
     end
     local qty = tonumber(it.qty) or 1
     local delisted = it.enabled == false
@@ -1036,11 +1055,11 @@ local function shopRow(it, currency, buyback, snap)
     end
     -- a delisted buyback-only row has no purchase allowance: show its buyback share room instead
     if delisted then
-        soldOut = false
+        shut = nil
         if canBuyback and bbRem ~= nil then
-            local left = math.max(0, math.floor(bbRem))
-            remainText = tostring(left)
-            remainToken = left <= 0 and "warn" or "text"
+            local room = math.max(0, math.floor(bbRem))
+            remainText = tostring(room)
+            remainToken = room <= 0 and "warn" or "text"
             remainFull = bbCap > 0 and (remainText .. " / " .. tostring(bbCap)) or remainText
         elseif canBuyback and bbCap <= 0 then
             remainText, remainToken, remainFull = getText(T .. "Shop_Unlimited"), "textMuted", getText(T .. "Shop_Unlimited")
@@ -1083,9 +1102,14 @@ local function shopRow(it, currency, buyback, snap)
         -- whose count this cap is, and how much of it this account has spent: the detail window
         -- and the buy dialog both read these, so the sentence is built once
         capScopeText = getText(T .. "Shop_Scope_" .. scope),
-        usedText = used ~= nil and tostring(math.floor(used))
+        usedText = (mine or used) ~= nil and tostring(math.floor(mine or used))
             or getText(T .. "Shop_NoQuote"),
-        remaining = remaining, soldOut = soldOut, currency = currency,
+        -- left: what is on the shelf (nil = no cap); own: what this account may still buy of it
+        left = left and math.max(0, math.floor(left)), own = own, each = own and each or nil,
+        buyMax = left and own and math.min(left, own) or left or own,
+        shut = shut, soldOut = shut ~= nil, currency = currency, restocks = rs ~= nil,
+        restockText = rs and getText(T .. (rs == EC.BuybackSchedule.RANDOM_MORE and "Shop_RestockMore"
+            or "Shop_RestockLast")) or nil,
         currencyText = currencyLabel(currency), quotes = quotes,
         name = sent or itemName(it.item), altName = sent and itemName(it.item) or itemBaseName(it.item),
         texture = itemTexture(it.item),
@@ -1097,7 +1121,8 @@ local function shopRow(it, currency, buyback, snap)
             or (price ~= nil and amountText(price) or getText(T .. "Shop_NoQuote")),
         remainText = remainText, remainToken = remainToken, remainFull = remainFull,
         tagText = tagText, tagW = tagText and textWidth(tagText) or 0,
-        buyLabel = getText(T .. (soldOut and "Shop_SoldOutButton" or "Shop_Buy")),
+        buyLabel = getText(T .. (shut == nil and "Shop_Buy" or shut == "player_cap" and "Shop_FullButton"
+            or shut == "restock_wait" and "Shop_WaitButton" or rs and "Shop_DoneButton" or "Shop_SoldOutButton")),
         -- Keep the configured price visible while the server-wide switch pauses buyback.
         bidPrice = bid, buyback = canBuyback, buybackOpen = open,
         buybackCap = bbCap, buybackRemaining = bbRem,
@@ -1114,6 +1139,16 @@ local function shopRow(it, currency, buyback, snap)
         buybackRowToken = bbState and bbState.token or nil,
         sellLabel = getText(T .. "Shop_Sell", bid ~= nil and amountText(bid) or getText(T .. "Shop_NoQuote")),
     }
+end
+
+-- What limits a purchase of this row, a line each: the record and the buy dialog's reader both
+-- spell it out, because the row's column only holds a count.
+local function shopLimitLines(row, out)
+    if row.buyMax == nil then return end
+    out[#out + 1] = detailLine("Shop_CapScope", row.capScopeText)
+    out[#out + 1] = detailLine("Shop_Used", row.usedText)
+    if row.each then out[#out + 1] = detailLine("Shop_Each", getText(T .. "Shop_EachValue", tostring(row.each))) end
+    if row.restockText then out[#out + 1] = detailLine("Shop_Restock", row.restockText) end
 end
 
 -- Shop row: icon + name (and the "buyback only" tag) over "N per lot", the unit price, what the
@@ -1868,6 +1903,7 @@ W.itemRowHeight = itemRowHeight
 W.tileSize = tileSize
 W.newEntry = newEntry
 W.detailLine = detailLine
+W.shopLimitLines = shopLimitLines
 W.readerHeight = readerHeight
 W.setSummary = setSummary
 W.summaryMoved = summaryMoved

@@ -4,6 +4,8 @@
   "UI_MinidoracatEconomy_Options": "Minidoracat Economy",
   "UI_MinidoracatEconomy_ToastSeconds": "Benachrichtigungsdauer (Sekunden)",
   "UI_MinidoracatEconomy_ToastSeconds_tooltip": "Wie lange Wirtschaftsbenachrichtigungen (Verkäufe, Rückzüge, Abholungen...) auf dem Bildschirm bleiben",
+  "UI_MinidoracatEconomy_RestockNotice": "Hinweis bei Nachschub limitierter Artikel",
+  "UI_MinidoracatEconomy_RestockNotice_tooltip": "Zeigt oben rechts einen Hinweis, wenn ein zufällig nachgelieferter Shop-Artikel eintrifft, höchstens einen alle 30 Minuten. Artikel, deren Tageslimit du schon ausgeschöpft hast, werden ausgelassen.",
   "UI_MinidoracatEconomy_PanelOpacity": "Fensterdeckkraft (%%)",
   "UI_MinidoracatEconomy_PanelOpacity_tooltip": "Deckkraft des Hintergrunds des Wirtschaftsfensters; stelle sie unter Einstellungen in der Seitenleiste ein",
   "UI_MinidoracatEconomy_NavCollapsedPlayer": "Wirtschaftszentrum: Navigation nur mit Symbolen",

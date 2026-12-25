@@ -4,6 +4,8 @@
   "UI_MinidoracatEconomy_Options": "Minidoracat Economy",
   "UI_MinidoracatEconomy_ToastSeconds": "Длительность уведомлений (секунды)",
   "UI_MinidoracatEconomy_ToastSeconds_tooltip": "Сколько уведомления экономики (продажи, снятия с продажи, получения...) остаются на экране",
+  "UI_MinidoracatEconomy_RestockNotice": "Уведомления о поступлении лимитированных товаров",
+  "UI_MinidoracatEconomy_RestockNotice_tooltip": "Показывает уведомление справа вверху, когда поступает товар со случайными поступлениями, не чаще раза в 30 минут. Товары, дневной лимит которых вы уже выбрали, не упоминаются.",
   "UI_MinidoracatEconomy_PanelOpacity": "Непрозрачность окна (%%)",
   "UI_MinidoracatEconomy_PanelOpacity_tooltip": "Непрозрачность фона окна экономики; меняется в Настройках на боковой панели",
   "UI_MinidoracatEconomy_NavCollapsedPlayer": "Экономический центр: только значки в навигации",

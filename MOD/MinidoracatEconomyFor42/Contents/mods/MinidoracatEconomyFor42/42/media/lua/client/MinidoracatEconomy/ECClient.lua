@@ -602,9 +602,11 @@ handlers["shop.slots"] = function(args)
     for _, row in ipairs(args.items) do changed[row.id] = row end
     for _, item in ipairs(shop.items) do
         local row = changed[item.id]
-        if row then
+        -- one row carries either direction or both, told apart by the state each one brings
+        if row and row.bs then
             item.buybackRemaining, item.bs, item.slotSeq = row.buybackRemaining, row.bs, args.shopSeq
         end
+        if row and row.rs then item.remaining, item.rs = row.remaining, row.rs end
     end
     shop.nowMinute = args.nowMinute
     notify(C.shopListeners, "shop", "slots", shop)
@@ -623,9 +625,63 @@ handlers["shop.stock"] = function(args)
     end
 end
 
+-- Restock notices: one toast per half hour at most, naming everything that arrived since the last.
+-- Names wait here until then and are checked against the catalog as it stands when they are shown,
+-- so a row that sold out, left the shelf or reached this account's own limit meanwhile stays out.
+local RESTOCK_GAP_MS = 30 * 60000
+local restocked, restockThrough, restockNextAt = nil, 0, 0
+
+local function restockWanted(item)
+    if not restocked[item.id] or item.enabled == false or (tonumber(item.remaining) or 0) < 1 then return false end
+    local each = tonumber(item.perPlayerCap) or 0
+    if each > 0 and (tonumber(item.mine) or 0) >= each then return false end
+    for _, quote in pairs(item.prices or {}) do
+        if quote.enabled ~= false and tonumber(quote.price) then return true end
+    end
+    return false
+end
+
+local function restockPump()
+    local shop, now = C.shop, EC.now()
+    -- a notice may overtake the restock it speaks of (deltaBase asks for whatever got lost)
+    if now < restockNextAt or not shop or latestShopSeq(shop) < restockThrough then return end
+    Events.OnTick.Remove(restockPump)
+    local names = {}
+    if C.option("ShopRestockNotice") ~= false and EC.Options.restockNotice() then
+        for _, item in ipairs(shop.items or {}) do
+            if restockWanted(item) then names[#names + 1] = item.name or C.itemLabel(item.item) end
+        end
+    end
+    restocked = nil
+    if #names == 0 then return end
+    restockNextAt = now + RESTOCK_GAP_MS
+    if #names > 2 then
+        C.toast(getText("IGUI_MinidoracatEconomy_Shop_RestockedMany", names[1], names[2], tostring(#names)))
+    elseif #names == 2 then
+        C.toast(getText("IGUI_MinidoracatEconomy_Shop_RestockedTwo", names[1], names[2]))
+    else
+        C.toast(getText("IGUI_MinidoracatEconomy_Shop_RestockedOne", names[1]))
+    end
+end
+
+local function dropRestocks()
+    if restocked then Events.OnTick.Remove(restockPump) end
+    restocked, restockThrough = nil, 0
+end
+
+handlers["shop.restocked"] = function(args)
+    if not C.session or args.account ~= C.session.account then return end
+    if not restocked then
+        restocked = {}
+        Events.OnTick.Add(restockPump)
+    end
+    for _, id in ipairs(args.ids) do restocked[id] = true end
+    restockThrough = math.max(restockThrough, args.through or 0)
+end
+
 -- Reply of one purchase: { ok, error?, requestId, txId?, item, qty, total, currency, delivered,
 -- deliveryError?, deliveredQty, remainingQty, childMailId?, balance, revision,
--- used?, remaining?, unclaimed }. Qty fields count pieces; used/remaining count shares.
+-- used?, remaining?, mine?, unclaimed }. Qty fields count pieces; used/remaining/mine count shares.
 -- The catalog refresh below owns the snapshot; purchase replies do not patch it.
 handlers["shop.buy"] = function(args)
     setUnclaimed(args)
@@ -1472,6 +1528,7 @@ local function clearAccount()
     seasonGeneration, leaderboardSentGeneration = seasonGeneration + 1, nil
     C.leaderboard, C.leaderboardError = nil, nil
     C.shop, C.shopError = nil, nil
+    dropRestocks()
     C.mail, C.recoveryHeld = nil, 0
     C.market = nil
     C.myListings, C.myListingsError = nil, nil

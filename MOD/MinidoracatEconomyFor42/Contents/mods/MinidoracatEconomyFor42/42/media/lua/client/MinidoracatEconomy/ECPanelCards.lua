@@ -150,22 +150,30 @@ function K.shop(panel, e, list, key, title)
     if e.delisted then
         chips[1] = { value = tr("Shop_Tag_BuybackOnly"), token = "warn", dot = true }
         c.note = e.statusText
-    elseif e.dailyCap > 0 then
+    elseif e.buyMax ~= nil then
         local lifetime = e.dailyCapScope == "lifetime"
-        if e.soldOut then
-            chips[1] = { value = e.remainFull, token = "negative", dot = true }
+        if e.left == 0 then
+            chips[1] = { value = e.remainFull, token = e.shut == "restock_wait" and "warn" or "negative", dot = true }
+        elseif e.restocks then
+            chips[1] = { label = tr("Shop_ShelfLeft"), value = e.remainFull }
         else
             chips[1] = { label = tr("Card_Left_" .. e.dailyCapScope),
-                value = tr("Card_LotsOf", tostring(math.max(0, e.remaining or e.dailyCap)), tostring(e.dailyCap)) }
+                value = tr("Card_LotsOf", tostring(e.left), tostring(e.dailyCap)) }
         end
         chips[#chips + 1] = { label = tr("Shop_CapScope"), value = e.capScopeText }
         local ends = C.shop and tonumber(C.shop.dayEndsMs)
-        if ends ~= nil and not lifetime then
-            chips[#chips + 1] = { label = tr("Shop_PillReset"),
-                value = tr("Shop_ResetIn", U.durationText(math.max(0, ends - EC.now()))) }
+        local resetIn = ends and U.durationText(math.max(0, ends - EC.now()))
+        if resetIn and not lifetime and not e.restocks then
+            chips[#chips + 1] = { label = tr("Shop_PillReset"), value = tr("Shop_ResetIn", resetIn) }
         end
+        local full = e.shut == "player_cap"
         addRow(c, tr(lifetime and "Card_BoughtEver" or "Card_BoughtToday"),
-            tonumber(e.usedText) and tr("Card_Lots", e.usedText) or e.usedText)
+            tonumber(e.usedText) and tr("Card_Lots", e.usedText) or e.usedText, nil, full and "warn" or nil, nil)
+        if e.each then
+            addRow(c, tr("Shop_Each"), full and resetIn and tr("Shop_EachFull", tostring(e.each), resetIn)
+                or tr("Shop_EachValue", tostring(e.each)), nil, nil, nil)
+        end
+        if e.restockText then addRow(c, tr("Shop_Restock"), e.restockText, nil, nil, nil) end
     else
         chips[1] = { label = tr("Shop_Col_Remaining"), value = tr("Shop_Unlimited") }
     end

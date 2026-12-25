@@ -567,6 +567,14 @@ option MinidoracatEconomy.ShopMaxPerOrder
     translation = MinidoracatEconomy_ShopMaxPerOrder,
 }
 
+option MinidoracatEconomy.ShopRestockNotice
+{
+    type = boolean,
+    default = true,
+    page = MinidoracatEconomy,
+    translation = MinidoracatEconomy_ShopRestockNotice,
+}
+
 option MinidoracatEconomy.ShopBuybackEnabled
 {
     type = boolean,

@@ -4,6 +4,8 @@
   "UI_MinidoracatEconomy_Options": "Minidoracat Economy",
   "UI_MinidoracatEconomy_ToastSeconds": "Durée des notifications (secondes)",
   "UI_MinidoracatEconomy_ToastSeconds_tooltip": "Durée d'affichage à l'écran des notifications économiques (ventes, retraits, récupérations...)",
+  "UI_MinidoracatEconomy_RestockNotice": "Avis d'arrivage des articles limités",
+  "UI_MinidoracatEconomy_RestockNotice_tooltip": "Affiche un avis en haut à droite quand un article à réapprovisionnement aléatoire arrive, au plus un toutes les 30 minutes. Les articles dont vous avez déjà atteint la limite du jour sont ignorés.",
   "UI_MinidoracatEconomy_PanelOpacity": "Opacité de la fenêtre (%%)",
   "UI_MinidoracatEconomy_PanelOpacity_tooltip": "Opacité du fond de la fenêtre économique ; réglable depuis Réglages dans la barre latérale",
   "UI_MinidoracatEconomy_NavCollapsedPlayer": "Centre économique : navigation en icônes seules",

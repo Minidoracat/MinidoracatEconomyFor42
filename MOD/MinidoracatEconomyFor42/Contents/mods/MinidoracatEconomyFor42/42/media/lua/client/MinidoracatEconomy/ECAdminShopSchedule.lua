@@ -5,6 +5,8 @@
 -- validation, detail text) and offline tests read the same rules. The overlay itself
 -- (C.AdminShopSchedule.create(page)) edits one SKU's per-batch schedule or a batch selection's
 -- shared release times inside the shop page. Only the header and action bar stay pinned.
+-- The sale side is the same window opened with `restock`: the random draw deals the daily purchase
+-- limit out onto the shelf, so it has its own words (RESTOCK_WORDS) and no fixed times.
 --
 -- Nothing here sends a command: ECAdminShop owns the catalog snapshot, async action="schedule"
 -- reads and Apply/Cancel persistence. Every displayed clock time is shifted by the server's
@@ -43,6 +45,26 @@ local Button = U.Button
 local entryText, setEntryText, setEntryEditable = U.entryText, U.setEntryText, U.setEntryEditable
 
 local function tr(key) return getText(T .. key) end
+
+-- What the restock side says instead; a key that is not here reads right for both.
+local RESTOCK_WORDS = {
+    Admin_Shop_Sched = "Admin_Shop_Restock", Admin_Shop_SchedTitleBatch = "Admin_Shop_RestockTitleBatch",
+    Admin_Shop_BuybackCap = "Admin_Shop_Cap", Admin_Shop_SchedCapUnit = "Admin_Shop_RestockUnit",
+    Admin_Shop_SchedAllDay = "Admin_Shop_RestockOnce", Admin_Shop_SchedClear = "Admin_Shop_RestockClear",
+    Admin_Shop_SchedKeep = "Admin_Shop_RestockKeep", Admin_Shop_SchedErrCap = "Admin_Shop_RestockErrCap",
+    Admin_Shop_SchedErrCapZero = "Admin_Shop_RestockErrCapZero",
+    Admin_Shop_SchedBatchKeepNote = "Admin_Shop_RestockKeepNote",
+    Admin_Shop_SchedBatchClearNote = "Admin_Shop_RestockClearNote",
+    Admin_Shop_RandNote = "Admin_Shop_RestockNote", Admin_Shop_RandWindow = "Admin_Shop_RestockWindow",
+    Admin_Shop_RandCapRange = "Admin_Shop_RestockCapRange",
+    Admin_Shop_RandTodayTitle = "Admin_Shop_RestockTodayTitle",
+    Admin_Shop_RandTodayUsed = "Admin_Shop_RestockTodayUsed",
+    Admin_Shop_RandTodayMissing = "Admin_Shop_RestockTodayMissing",
+    Admin_Shop_SchedColTime = "Admin_Shop_RestockColTime", Admin_Shop_SchedColCum = "Admin_Shop_RestockColCum",
+    Admin_Shop_RandOpen = "Admin_Shop_RestockDone", Admin_Shop_RandWaiting = "Admin_Shop_RestockWaiting",
+    Admin_Shop_SchedLoadFail = "Admin_Shop_RestockLoadFail", Admin_Shop_SchedLeave = "Admin_Shop_RestockLeave",
+}
+local function say(restock, key) return restock and RESTOCK_WORDS[key] or key end
 local function lineH() return fontH.small + 6 end
 local function chipH() return math.max(24, fontH.small + 6) end
 local function entryH() return math.max(26, fontH.small + 12) end
@@ -445,7 +467,7 @@ local function randomSingle(ev, state, resetMin)
     ev.rand = rv
     if ev.problem == nil then
         if ev.cap <= 0 then
-            ev.problem = tr("Admin_Shop_SchedErrCapZero")
+            ev.problem = tr(say(state.restock, "Admin_Shop_SchedErrCapZero"))
         elseif rv.problem ~= nil then
             ev.problem = rv.problem
         else
@@ -474,7 +496,7 @@ function S.evaluateSingle(state, resetMin)
         encoded = nil, simMain = "", simSub = "", simToken = "textFaint",
     }
     if not capOk then
-        ev.problem = getText(T .. "Admin_Shop_SchedErrCap", amountText(CAP_MAX))
+        ev.problem = getText(T .. say(state.restock, "Admin_Shop_SchedErrCap"), amountText(CAP_MAX))
     elseif state.multi and cap == 0 then
         ev.problem = tr("Admin_Shop_SchedErrCapZero")
     end
@@ -801,6 +823,9 @@ function Body:render() end
 
 local Modal = ISPanel:derive("MinidoracatEconomyShopSchedule")
 
+function Modal:key(key) return say(self.restock, key) end
+function Modal:word(key) return tr(self:key(key)) end
+
 local function styleEntry(entry, bad, tip)
     if entry == nil then return end
     local bg = U.color(bad and "errorSurface" or "well")
@@ -996,6 +1021,7 @@ end
 function Modal:openLoading(opts)
     self.phase = "loading"
     self.kind = "single"
+    self.restock = opts.restock == true
     self.itemName = opts.itemName or ""
     self.qtyText = opts.qtyText or ""
     self.resetMin = opts.resetMin or 0
@@ -1027,6 +1053,7 @@ end
 function Modal:openSingle(opts)
     self.phase = "edit"
     self.kind = "single"
+    self.restock = opts.restock == true
     self.itemName = opts.itemName or ""
     self.qtyText = opts.qtyText or ""
     self.resetMin = opts.resetMin or 0
@@ -1043,6 +1070,7 @@ function Modal:openSingle(opts)
     self.todayStored = opts.stored
     self.today = S.todayTable(opts.stored, opts.today, opts.day, opts.used, opts.nowOffset)
     self.state = {
+        restock = self.restock,
         capText = tostring(opts.capText or "0"),
         usedText = tostring(math.max(0, math.floor(tonumber(opts.used) or 0))),
         multi = multi,
@@ -1076,6 +1104,7 @@ end
 function Modal:openBatch(opts)
     self.phase = "edit"
     self.kind = "batch"
+    self.restock = opts.restock == true
     self.itemName = ""
     self.qtyText = ""
     self.resetMin = opts.resetMin or 0
@@ -1241,8 +1270,8 @@ function Modal:applyVisualStates()
         self.modeCustomButton:setEnable(w and ev.capOk and ev.cap > 0)
         self.modeRandomButton:setEnable(w and ev.capOk and ev.cap > 0)
         local capBad = (not ev.capOk) or ((st.multi or random) and ev.cap == 0) or ev.capErr ~= nil
-        local capTip = (not ev.capOk) and getText(T .. "Admin_Shop_SchedErrCap", amountText(CAP_MAX))
-            or ev.capErr or tr("Admin_Shop_SchedErrCapZero")
+        local capTip = (not ev.capOk) and getText(T .. self:key("Admin_Shop_SchedErrCap"), amountText(CAP_MAX))
+            or ev.capErr or self:word("Admin_Shop_SchedErrCapZero")
         styleEntry(self.capEntry, capBad, capTip)
         styleEntry(self.usedEntry, not ev.usedOk, getText(T .. "Admin_Shop_SchedErrUsed", amountText(CAP_MAX)))
         setEntryEditable(self.capEntry, w)
@@ -1691,7 +1720,7 @@ function Modal:placeHeader(y, w)
     local reset = getText(T .. "Admin_Shop_SchedReset", S.clockForOffset(self.resetMin, 0), S.tzLabel(self.zoneMin))
     local endX
     if single then
-        local cap, unit = tr("Admin_Shop_BuybackCap"), tr("Admin_Shop_SchedCapUnit")
+        local cap, unit = self:word("Admin_Shop_BuybackCap"), self:word("Admin_Shop_SchedCapUnit")
         local fieldW = math.max(72, tw("1000000") + 18)
         local x = tw(cap) + 8
         label(body, cap, 0, y + 6, x - 8)
@@ -1709,9 +1738,13 @@ function Modal:placeHeader(y, w)
     y = y + eh + 8
     if self.baseMoved then y = wrapped(body, tr("Admin_Shop_Changed"), 0, y, w, "warn") end
     if not self.canWrite then y = wrapped(body, tr("Admin_Shop_SchedReadOnly"), 0, y, w, "warn") end
-    self.modeAllButton.fullTitle = tr(single and "Admin_Shop_SchedAllDay" or "Admin_Shop_SchedClear")
-    local modes = single and { self.modeAllButton, self.modeCustomButton, self.modeRandomButton }
-        or { self.modeKeepButton, self.modeAllButton, self.modeCustomButton, self.modeRandomButton }
+    self.modeKeepButton.fullTitle = self:word("Admin_Shop_SchedKeep")
+    self.modeAllButton.fullTitle = self:word(single and "Admin_Shop_SchedAllDay" or "Admin_Shop_SchedClear")
+    local modes = {}
+    if not single then modes[1] = self.modeKeepButton end
+    modes[#modes + 1] = self.modeAllButton
+    if not self.restock then modes[#modes + 1] = self.modeCustomButton end
+    modes[#modes + 1] = self.modeRandomButton
     local cols = #modes
     for _, b in ipairs(modes) do
         if tw(b.fullTitle) + 16 > math.floor((w + 4) / #modes) - 4 then cols = 2 end
@@ -1734,9 +1767,9 @@ local RANDOM_ROWS = {
 function Modal:placeRandom(y, w)
     local body, rv, boxes = self.body, self.ev.rand, self.randomEntries
     local eh, lh = entryH(), lineH()
-    y = wrapped(body, tr("Admin_Shop_RandNote"), 0, y, w, "textMuted") + 4
+    y = wrapped(body, self:word("Admin_Shop_RandNote"), 0, y, w, "textMuted") + 4
     local labelW = 0
-    for _, row in ipairs(RANDOM_ROWS) do labelW = math.max(labelW, tw(tr(row[1]))) end
+    for _, row in ipairs(RANDOM_ROWS) do labelW = math.max(labelW, tw(self:word(row[1]))) end
     labelW = math.min(labelW + 12, math.floor(w * 0.4))
     local fieldW = math.max(76, tw("1000000") + 18)
     local to = tr("Admin_Shop_RandTo")
@@ -1744,10 +1777,10 @@ function Modal:placeRandom(y, w)
     for _, row in ipairs(RANDOM_ROWS) do
         local x, labelY = labelW, y
         if stacked then
-            label(body, tr(row[1]), 0, y, w, "textMuted")
+            label(body, self:word(row[1]), 0, y, w, "textMuted")
             x, y = 0, y + lh
         else
-            label(body, tr(row[1]), 0, y + 6, labelW - 8, "textMuted")
+            label(body, self:word(row[1]), 0, y + 6, labelW - 8, "textMuted")
         end
         placeCtl(body, boxes[row[2]], x, y, fieldW, eh, labelY)
         if row[3] then
@@ -1762,7 +1795,7 @@ function Modal:placeRandom(y, w)
             S.clockLabel(self.resetMin, v.finish), tostring(v.finish - v.start)), 0, y, w, "textMuted")
     end
     if rv.lo ~= nil then
-        y = wrapped(body, getText(T .. "Admin_Shop_RandCapRange", amountText(rv.lo), amountText(rv.hi)),
+        y = wrapped(body, getText(T .. self:key("Admin_Shop_RandCapRange"), amountText(rv.lo), amountText(rv.hi)),
             0, y, w, self.ev.capErr ~= nil and "errorText" or "textMuted")
     end
     return y + 8
@@ -1775,23 +1808,24 @@ function Modal:placeToday(y, w)
         if not isRandom(self.state) then return y end
         return wrapped(body, tr("Admin_Shop_RandTodayNone"), 0, y, w, "textMuted") + 8
     end
-    if today.missing then return wrapped(body, tr("Admin_Shop_RandTodayMissing"), 0, y, w, "warn") + 8 end
+    if today.missing then return wrapped(body, self:word("Admin_Shop_RandTodayMissing"), 0, y, w, "warn") + 8 end
     local lh, top, x, inner = lineH(), y, PAD, w - PAD * 2
-    y = wrapped(body, getText(T .. "Admin_Shop_RandTodayTitle", today.day), x, y + 6, inner, "accent")
-    y = wrapped(body, getText(T .. "Admin_Shop_RandTodayUsed", amountText(today.used),
+    local openText, waitText = self:word("Admin_Shop_RandOpen"), self:word("Admin_Shop_RandWaiting")
+    y = wrapped(body, getText(T .. self:key("Admin_Shop_RandTodayTitle"), today.day), x, y + 6, inner, "accent")
+    y = wrapped(body, getText(T .. self:key("Admin_Shop_RandTodayUsed"), amountText(today.used),
         amountText(today.remaining), amountText(today.total)), x, y, inner, "text")
     if self.ev.encoded ~= self.todayStored or self.ev.cap ~= today.total then
         y = wrapped(body, tr("Admin_Shop_RandTodayStored"), x, y, inner, "warn")
     end
-    local stateW = math.max(tw(tr("Admin_Shop_RandOpen")), tw(tr("Admin_Shop_RandWaiting")), tw(tr("Admin_Shop_RandColState")))
+    local stateW = math.max(tw(openText), tw(waitText), tw(tr("Admin_Shop_RandColState")))
     local timeX = x + math.floor(inner * 0.12)
     local qtyX = x + math.floor(inner * 0.42)
     local cumX = x + math.floor(inner * 0.62)
     local cumW = x + inner - stateW - 8 - cumX
     label(body, tr("Admin_Shop_SchedLot"), x, y + 4, timeX - x - 6, "textMuted")
-    label(body, tr("Admin_Shop_SchedColTime"), timeX, y + 4, qtyX - timeX - 6, "textMuted")
+    label(body, self:word("Admin_Shop_SchedColTime"), timeX, y + 4, qtyX - timeX - 6, "textMuted")
     label(body, tr("Admin_Shop_SchedColAdd"), qtyX, y + 4, cumX - qtyX - 6, "textMuted")
-    label(body, tr("Admin_Shop_SchedColCum"), cumX, y + 4, cumW, "textMuted")
+    label(body, self:word("Admin_Shop_SchedColCum"), cumX, y + 4, cumW, "textMuted")
     label(body, tr("Admin_Shop_RandColState"), x, y + 4, inner, "textMuted", true)
     y = y + lh + 6
     for i, row in ipairs(today.rows) do
@@ -1801,7 +1835,7 @@ function Modal:placeToday(y, w)
         label(body, S.clockLabel(self.resetMin, row.offset), timeX, y + 3, qtyX - timeX - 6, tok)
         label(body, getText(T .. "Admin_Shop_SchedGain", amountText(row.qty)), qtyX, y + 3, cumX - qtyX - 6, tok)
         label(body, getText(T .. "Card_Lots", amountText(row.cum)), cumX, y + 3, cumW, tok)
-        label(body, tr(row.open and "Admin_Shop_RandOpen" or "Admin_Shop_RandWaiting"), x, y + 3, inner,
+        label(body, row.open and openText or waitText, x, y + 3, inner,
             row.open and "accent" or "textMuted", true)
         y = y + lh + 4
     end
@@ -2089,13 +2123,16 @@ function Modal:placeEditorBody(w)
         y = self:placeRandom(y, w)
         return single and y or self:placeBatch(y, w)
     end
-    if single then
+    if single and self.restock then
+        -- the whole limit at reset: there is no timeline to try out
+        y = wrapped(body, tr("Admin_Shop_RestockOnceNote"), 0, y, w, "textMuted") + 8
+    elseif single then
         y = self:placeTrial(y, w)
         if custom then y = self:placeSlots(y, w) end
     else
         if not custom then
             local note = st.mode == "keep" and "Admin_Shop_SchedBatchKeepNote" or "Admin_Shop_SchedBatchClearNote"
-            y = wrapped(body, tr(note), 0, y, w, "textMuted")
+            y = wrapped(body, self:word(note), 0, y, w, "textMuted")
         end
         y = self:placeBatch(y, w)
     end
@@ -2177,7 +2214,7 @@ function Modal:layout()
     self.closeButton:setX(w - PAD - ch)
     self.closeButton:setY(math.floor((titleH - ch) / 2))
 
-    local titleStr = self.kind == "batch" and tr("Admin_Shop_SchedTitleBatch") or tr("Admin_Shop_Sched")
+    local titleStr = self:word(self.kind == "batch" and "Admin_Shop_SchedTitleBatch" or "Admin_Shop_Sched")
     if self.kind == "single" and self.phase == "edit" then
         titleStr = titleStr .. "  -  " .. self.itemName .. "  " .. self.qtyText
     end
@@ -2232,7 +2269,7 @@ end
 function Modal:keyboardTargets()
     if not self:getIsVisible() then return {} end
     local out = {}
-    local body = self.body
+    local body, title = self.body, self:word("Admin_Shop_Sched")
     local function add(kind, label, control, inBody)
         if control == nil then return end
         if inBody and control.ecFormY == nil then return end
@@ -2255,23 +2292,23 @@ function Modal:keyboardTargets()
         if self.retryButton:getIsVisible() then btns[#btns + 1] = self.retryButton end
         btns[#btns + 1] = self.cancelButton
         btns[#btns + 1] = self.closeButton
-        group(tr("Admin_Shop_Sched"), btns, false)
+        group(title, btns, false)
         return out
     end
     if body:maxScrollOffset() > 0 then
-        out[#out + 1] = { kind = "scroll", label = tr("Admin_Shop_Sched"), control = body, focusable = false }
+        out[#out + 1] = { kind = "scroll", label = title, control = body, focusable = false }
     end
     if self.kind == "single" then
-        add("entry", tr("Admin_Shop_BuybackCap"), self.capEntry, true)
-        group(tr("Admin_Shop_Sched"), { self.modeAllButton, self.modeCustomButton, self.modeRandomButton }, true)
+        add("entry", self:word("Admin_Shop_BuybackCap"), self.capEntry, true)
+        group(title, { self.modeAllButton, self.modeCustomButton, self.modeRandomButton }, true)
     else
-        group(tr("Admin_Shop_Sched"),
+        group(title,
             { self.modeKeepButton, self.modeAllButton, self.modeCustomButton, self.modeRandomButton }, true)
     end
     local random = isRandom(self.state)
     if random then
         for _, row in ipairs(RANDOM_ROWS) do
-            local name = tr(row[1])
+            local name = self:word(row[1])
             if row[3] == nil then
                 add("entry", name, self.randomEntries[row[2]], true)
             else
@@ -2299,7 +2336,7 @@ function Modal:keyboardTargets()
     if custom then
         if self:totalPages() > 1 then
             add("button", self.prevPageButton.fullTitle, self.prevPageButton, true)
-            add("combo", tr("Admin_Shop_Sched"), self.pageCombo, true)
+            add("combo", title, self.pageCombo, true)
             add("button", self.nextPageButton.fullTitle, self.nextPageButton, true)
         end
         for k = 1, PAGE_SIZE do
@@ -2310,9 +2347,9 @@ function Modal:keyboardTargets()
                 add("button", row.removeButton.fullTitle, row.removeButton, true)
             end
         end
-        group(tr("Admin_Shop_Sched"), { self.addRowButton, self.equalButton }, true)
+        group(title, { self.addRowButton, self.equalButton }, true)
     end
-    group(tr("Admin_Shop_Sched"), { self.cancelButton, self.applyButton, self.closeButton }, false)
+    group(title, { self.cancelButton, self.applyButton, self.closeButton }, false)
     return out
 end
 

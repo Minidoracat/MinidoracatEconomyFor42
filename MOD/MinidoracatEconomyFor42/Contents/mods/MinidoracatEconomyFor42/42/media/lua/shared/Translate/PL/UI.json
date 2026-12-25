@@ -4,6 +4,8 @@
   "UI_MinidoracatEconomy_Options": "Minidoracat Economy",
   "UI_MinidoracatEconomy_ToastSeconds": "Czas wyświetlania powiadomień (sekundy)",
   "UI_MinidoracatEconomy_ToastSeconds_tooltip": "Jak długo powiadomienia ekonomii (sprzedaże, wycofania, odbiory...) pozostają na ekranie",
+  "UI_MinidoracatEconomy_RestockNotice": "Powiadomienia o dostawach limitowanych towarów",
+  "UI_MinidoracatEconomy_RestockNotice_tooltip": "Pokazuje w prawym górnym rogu powiadomienie, gdy pojawi się towar z losowych dostaw, najwyżej raz na 30 minut. Pomija towary, których dzienny limit już wykupiono.",
   "UI_MinidoracatEconomy_PanelOpacity": "Krycie okna (%%)",
   "UI_MinidoracatEconomy_PanelOpacity_tooltip": "Krycie tła okna ekonomii; możesz je zmienić w Ustawieniach na pasku bocznym",
   "UI_MinidoracatEconomy_NavCollapsedPlayer": "Centrum Ekonomii: nawigacja tylko z ikonami",

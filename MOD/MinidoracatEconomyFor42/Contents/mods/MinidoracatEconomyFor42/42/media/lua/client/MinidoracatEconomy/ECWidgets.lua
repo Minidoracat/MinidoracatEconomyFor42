@@ -171,7 +171,7 @@ end
 local FILE_ERR_ARGS = {
     json = {}, unavailable = {}, row_not_object = {}, no_price = {}, duplicate_id = {}, duplicate_key = { "field" },
     json_line = { "line" }, not_array = { "field" }, not_object = { "field" }, bad_scope = { "field" },
-    invalid_schedule = { "field" },
+    invalid_schedule = { "field" }, needs_global = { "field" },
     not_boolean = { "field" }, mixed_prices = { "field" }, buyback_needs_bid = { "field" },
     no_items = { "field" }, too_many = { "field", "max" }, bad_entry = { "field", "entry", "max" },
     bad_id = { "field", "max" }, bad_text = { "field", "max" }, unknown_item = { "field", "item" },
@@ -222,9 +222,10 @@ end
 -- older lines that carried a sentence in `after` - those read as they were stored.
 function U.catalogAuditText(e)
     if type(e) ~= "table" or (e.action ~= "catalog" and e.action ~= "whitelist") then return nil end
-    if e.action == "catalog" and e.field == "buybackSchedule" and (e.before ~= nil or e.after ~= nil) then
-        local allDay = getText(T .. "Admin_Shop_SchedAllDay")
-        return getText(T .. "Admin_Audit_Change", getText(T .. "Admin_Audit_Field_buybackSchedule"),
+    if e.action == "catalog" and (e.field == "buybackSchedule" or e.field == "restockSchedule")
+        and (e.before ~= nil or e.after ~= nil) then
+        local allDay = getText(T .. (e.field == "buybackSchedule" and "Admin_Shop_SchedAllDay" or "Admin_Shop_RestockOnce"))
+        return getText(T .. "Admin_Audit_Change", getText(T .. "Admin_Audit_Field_" .. e.field),
             (e.before or "") == "" and allDay or e.before, (e.after or "") == "" and allDay or e.after)
     end
     if e.field == "reload" and type(e.ok) == "boolean" then
@@ -240,8 +241,10 @@ function U.catalogAuditText(e)
                     U.amountText(q.price), U.amountText(q.bidPrice))
             end
         end
-        if e.buybackSchedule and e.buybackSchedule ~= "" then
-            parts[#parts + 1] = getText(T .. "Detail_Line", getText(T .. "Admin_Audit_Field_buybackSchedule"), e.buybackSchedule)
+        for _, field in ipairs({ "buybackSchedule", "restockSchedule" }) do
+            if e[field] and e[field] ~= "" then
+                parts[#parts + 1] = getText(T .. "Detail_Line", getText(T .. "Admin_Audit_Field_" .. field), e[field])
+            end
         end
         return getText(T .. "Admin_Audit_CatalogAdd", U.itemName(e.item), tostring(tonumber(e.qty) or 1),
             #parts > 0 and table.concat(parts, getText(T .. "Admin_Set_ListSep")) or "-")
