@@ -211,6 +211,14 @@ do
     disk = { [ROOT .. "epochs.json"] = '{"epoch":"1700000000000","n":1}\n' }; order = {}
     check(not F.commit(path, { "three" }, 9) and not F.write(path, { "three" }) and #order == 0,
         "HU: but nothing is written once another server's folder has taken the place of this one's")
+    fresh(); assert(F.commit(path, { "one" }, 9))
+    local size, write = F.terminatedSize, F.write
+    F.terminatedSize = function(p) disk[p] = ""; return size(p) end
+    F.write = function(p, ...) if p == path then return false end return write(p, ...) end
+    done = F.commit(path, { "two" }, 9, true)
+    F.terminatedSize, F.write = size, write
+    check(not done and disk[path .. ".pending.json"] == "previous-lines=1\none\n",
+        "HU: the rows of a file that somebody else empties while one is added stay in the note beside it")
     fresh(); marker = true; tick()
     order = {}
     check(not F.write(path, { "four" }) and #order == 0, "HU: nor once Economy is off")
@@ -451,25 +459,60 @@ do      -- the marker goes up while a start writes its first row
     getFileWriter = function(p, ...) if p == path .. ".pending.json" then marker = true end return writer(p, ...) end
     start(); tick()
     getFileWriter = writer
-    local whole = disk[path .. ".pending.json"] == ""
-    check(S.off == "switch" and whole and start(saved), "HU: a pause marker that goes up while a start writes its first row leaves nothing for the next start to stumble on")
+    check(S.off ~= nil and world().meta.epoch == saved.meta.epoch, "HU: a pause marker that goes up while a start writes its first row stops that start; the world stays as it was")
     local write = EC.Storage.write
-    for _, case in ipairs({ { "another folder" }, { "a folder with the same start of another world" }, { "a folder whose first row is cut short, at the first start of a world,", true } }) do
+    for _, case in ipairs({ { "another folder" }, { "a folder with the same start of another world" }, { "a folder whose first row is cut short, at the first start of a world,", true },
+        { "a folder that holds only a first row another start had not finished", true, true },
+        { "the same from an earlier release", true, true, "previous-lines=0\n" } }) do
         fresh()
         local other = '{"epoch":"1700000000000","n":1}\n'
         if string.find(case[1], "same start", 1, true) then other = EC.jsonEncode({ epoch = world().meta.epoch, n = 1, realm = "realm-2" }) .. "\n" end
-        local from
+        local from, note
         if case[2] then other, from, disk = '{"epoch":"17', {}, {} end
+        local put = { [path] = not case[3] and other or nil, [path .. ".pending.json"] = case[4] or case[2] and 'previous-bytes=0\n{"epoch":"1700000000000","loadedSeq":0,"n":1}\n' or other }
         EC.Storage.write = function(p, ...)
             local ok = write(p, ...)
-            if p == path .. ".pending.json" and not marker then marker = true; disk = { [path] = other, [p] = other } end
+            if p == path .. ".pending.json" and not marker then marker = true; note = disk[p]; disk = deep(put) end
             return ok
         end
         start(from); tick()
         EC.Storage.write = write
-        check(S.off ~= nil and count(disk) == 2 and disk[path] == other and disk[path .. ".pending.json"] == other,
+        assert(not case[2] or note == "previous-lines=0\n")         -- (what 0.40.0 left there)
+        check(S.off ~= nil and count(disk) == count(put) and disk[path] == put[path] and disk[path .. ".pending.json"] == put[path .. ".pending.json"],
             "HU: " .. case[1] .. " put there in the middle of that is left alone")
     end
+end
+
+do      -- the folder of the start before is put back right after this start's row was written
+    fresh(); assert(start())
+    local before, saved, write = deep(disk), deep(world()), EC.Storage.write
+    EC.Storage.write = function(p, ...)
+        local ok = write(p, ...)
+        if p == ROOT .. "epochs.json" and not marker then marker = true; disk = deep(before) end
+        return ok
+    end
+    local up = start(saved); tick()
+    EC.Storage.write = write
+    check(not up and world().meta.epoch == saved.meta.epoch and start(world()), "HU: a start whose own row is gone again leaves the world to the files that are there")
+end
+
+for _, at in ipairs({ ".pending.json", "" }) do
+    fresh(); assert(start()); local older = deep(disk)
+    older[ROOT .. "epochs.json.pending.json"] = "previous-bytes=9\nits own\n"
+    fresh(); assert(start())
+    local saved, write = deep(world()), EC.Storage.write
+    older[ROOT .. "epochs.json"] = disk[ROOT .. "epochs.json"]
+    local put
+    EC.Storage.write = function(p, ...)
+        local ok = write(p, ...)
+        if p == ROOT .. "epochs.json" .. at and not put then put = older; marker = true; disk = deep(older) end
+        return ok
+    end
+    local up = start(saved); tick()
+    EC.Storage.write = write
+    local same = put ~= nil and not up and count(disk) == count(older)
+    for path, text in pairs(older) do same = same and disk[path] == text end
+    check(same and world().meta.epoch == saved.meta.epoch, "HU: a start whose row cannot be finished leaves the files as it finds them" .. (at == "" and ", the note beside them too" or ""))
 end
 
 -- ===== players with a claimed letter =====
@@ -685,6 +728,16 @@ do      -- what one tick of the mailbox, and of the listing files other tools re
         "HU: a player's records are not looked at again, nor the mailbox tidied, once the pause marker is up")
     assert(start()); H.setOnline({}); tick(M.PRUNE_EVERY_MS + 1); tick()
     check(M.entryOf("ann", id) == nil, "HU: the next start tidies the mailbox")
+end
+do
+    fresh()
+    local p, id = claimed("ann")
+    p.dead = true; H.setOnline({})
+    local calls = during(Rc, "observeSessions", 1)
+    tick(M.PRUNE_EVERY_MS + 1)
+    calls(); tick()
+    check(S.off == "switch" and M.entryOf("ann", id).state == "settled" and Rc.life("ann") == 1 and rows('"k":"life"') == 1,
+        "HU: who had left before the pause marker went up is still seen to in that tick, and it is on the disk")
 end
 do
     fresh(); tick(31000)

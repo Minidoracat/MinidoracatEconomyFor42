@@ -2400,9 +2400,10 @@ function M.onTick()
     -- proof reads are drained every tick; the retention walk stays on its own minute clock
     drainProofReady()
     drainWatermark()
-    if ms - lastPrune < M.PRUNE_EVERY_MS or not S.nextWork() then return end
+    if ms - lastPrune < M.PRUNE_EVERY_MS then return end
     lastPrune = ms
-    R.pruneSessions(settleUnseenDeath)
+    R.pruneSessions(settleUnseenDeath)          -- (only this run knows who left: it cannot wait for the next start)
+    if not S.nextWork() then return end
     for username, o in pairs(md.mailbox.byOwner) do
         local dead = {}
         local left = 0

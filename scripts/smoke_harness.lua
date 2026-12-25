@@ -1354,12 +1354,14 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: the journal of ended ren
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: a pause between two rentals (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: a pause between two outside listing decisions, and between two lost answers (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: the save interval and a late item notice after the stop (scenario HU)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 12   -- +12: 一批寫檔時逐檔再確認資料夾、檔尾讀不到就等、多天順序、相近檔名不動、開服第一列寫完（HU）
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 12   -- +12: 一批寫檔時逐檔再確認資料夾、檔尾讀不到就等、多天順序、相近檔名不動、開服寫第一列時停用（HU）
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 7    -- +7: 同一商品兩張租約、等存檔的付款、外部 MOD 付款、市場到期、手改設定檔、紀錄重看，各停在兩件之間（HU）
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 7    -- +7: 寫到一半的紀錄同一次開服就看得出來、舊日檔暫時讀不到時新的一天等、每輪看的檔數有上限、開服途中換資料夾（HU）
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: 同一商品兩張租約到期、兩筆同意日誌補寫，各停在兩件之間（HU）
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: a listing switch the desk was refused is never found in the settings file (LQ-39f..i, HU)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: the bytes a row takes in the file are counted; another folder at the first row of a start (scenario HU)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: the bytes a row takes in the file are counted; another folder at the first row of a start (scenario HU)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a start whose row cannot be finished; a file emptied while a row is added (scenario HU)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: who had left before the pause marker went up (scenario HU)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
