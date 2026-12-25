@@ -632,17 +632,20 @@ local RESTOCK_GAP_MS = 30 * 60000
 local restocked, restockThrough, restockNextAt = nil, 0, 0
 
 local function restockWanted(item)
-    if not restocked[item.id] or item.enabled == false or (tonumber(item.remaining) or 0) < 1 then return false end
+    if not restocked[item.id] or not item.rs or item.enabled == false or (tonumber(item.remaining) or 0) < 1 then return false end
     local each = tonumber(item.perPlayerCap) or 0
     if each > 0 and (tonumber(item.mine) or 0) >= each then return false end
-    for _, quote in pairs(item.prices or {}) do
-        if quote.enabled ~= false and tonumber(quote.price) then return true end
+    for id, quote in pairs(item.prices or {}) do
+        local cur = C.currency(id)
+        if quote.enabled ~= false and tonumber(quote.price) and cur and cur.enabled ~= false then return true end
     end
     return false
 end
 
 local function restockPump()
     local shop, now = C.shop, EC.now()
+    -- a clock set back must not stretch the half hour
+    if restockNextAt - now > RESTOCK_GAP_MS then restockNextAt = now + RESTOCK_GAP_MS end
     -- a notice may overtake the restock it speaks of (deltaBase asks for whatever got lost)
     if now < restockNextAt or not shop or latestShopSeq(shop) < restockThrough then return end
     Events.OnTick.Remove(restockPump)
@@ -666,7 +669,7 @@ end
 
 local function dropRestocks()
     if restocked then Events.OnTick.Remove(restockPump) end
-    restocked, restockThrough = nil, 0
+    restocked, restockThrough, restockNextAt = nil, 0, 0
 end
 
 handlers["shop.restocked"] = function(args)

@@ -1415,14 +1415,18 @@ local function auditRow(rec, key)
     rec.steamId, rec.oldSteamId, rec.boundSteamId = nil, nil, nil
     if rec.action == "BIND_MOVE" then rec.approvedBy, rec.reason, rec.caseId = nil, nil, nil end
     rec.full = true
-    -- One schedule can span a whole day of minutes. Only a detail query needs its full text.
+    -- One schedule can span a whole day of minutes, and what a restocked row holds back stays off
+    -- the list (`hidden`, ECShop). Only a detail query needs either.
     if not key and rec.action == "catalog" then
-        if rec.buybackSchedule ~= nil then rec.buybackSchedule, rec.full = nil, false end
-        if rec.field == "buybackSchedule" or (rec.field == "remove" and type(rec.before) == "string"
+        if rec.buybackSchedule ~= nil or rec.restockSchedule ~= nil then
+            rec.buybackSchedule, rec.restockSchedule, rec.full = nil, nil, false
+        end
+        if rec.hidden or rec.field == "buybackSchedule" or (rec.field == "remove" and type(rec.before) == "string"
             and #rec.before > 1024) then
             rec.before, rec.after, rec.full = nil, nil, false
         end
     end
+    rec.hidden = nil
     rec.source = "file"
     return rec
 end

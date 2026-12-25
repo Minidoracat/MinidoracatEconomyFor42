@@ -1362,7 +1362,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: a listing switch the des
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: the bytes a row takes in the file are counted; another folder at the first row of a start (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a start whose row cannot be finished; a file emptied while a row is added (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: who had left before the pause marker went up (scenario HU)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 21   -- +21: the shop's sale side dealt out by a daily random restock, the per-player limit and its notices (RK-1..20, GV-4b)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 27   -- +27: the shop's sale side dealt out by a daily random restock, the per-player limit and its notices (RK-1..26, GV-4b)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -21889,9 +21889,11 @@ end
 local plain = longest({})
 local each = longest({ dailyCapScope = "global", perPlayerCap = 1000000 })
 local restocked = longest({ dailyCapScope = "global", perPlayerCap = 1000000, restockSchedule = "R:1:1:1000000:1000000:0:0:1" })
-check(math.max(plain, each, restocked) < S.REPLY_MAX_BYTES - 20000,
+-- fixed buyback times also tell players the day's total
+local fixed = longest({ dailyCapScope = "global", perPlayerCap = 1000000, buybackSchedule = "0:1,1439:999999" })
+check(math.max(plain, each, restocked, fixed) < S.REPLY_MAX_BYTES - 20000,
     "SD-12: a catalog at the hard ceiling with every row at its longest, send name, per-player limit and restock included, still fits one reply ("
-    .. plain .. " / " .. each .. " / " .. restocked .. " bytes)")
+    .. plain .. " / " .. each .. " / " .. restocked .. " / " .. fixed .. " bytes)")
 -- 全部刪光：空目錄，重啟也不會寫回預設商品
 local emptied = cmd(boss, "admin.catalog", { action = "remove", ids = { "w", "v" }, reason = "sd" })
 fire("OnServerStarted")

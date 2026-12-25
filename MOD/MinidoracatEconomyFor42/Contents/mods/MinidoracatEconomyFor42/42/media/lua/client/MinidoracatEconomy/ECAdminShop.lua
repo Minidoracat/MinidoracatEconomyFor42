@@ -1011,8 +1011,11 @@ function Page:isDirty()
     if d.isNew then return true end   -- a SKU that was never saved is a draft by itself
     local base = self.draftBase
     if base == nil then return false end
+    local shared = self:serverWide()
     for _, spec in ipairs(self.fields) do
         local now, was = self:draftValue(spec), baseValue(base, spec)
+        -- read the way onApply writes it: no limit without a number or a server-wide scope
+        if spec.key == "perPlayerCap" and (now == "" or not shared) then now = "0" end
         if spec.entry then
             if tostring(now or "") ~= tostring(was or "") then return true end
         elseif now ~= was then
@@ -1020,7 +1023,8 @@ function Page:isDirty()
         end
     end
     if self:sendName() ~= (base.name or "") then return true end
-    if d.scheduleState == "loaded" and ((d.schedule or "") ~= (d.scheduleBase or "") or d.restock ~= d.restockBase) then
+    if d.scheduleState == "loaded" and ((d.schedule or "") ~= (d.scheduleBase or "")
+        or (shared and d.restock or "") ~= d.restockBase) then
         return true
     end
     return false
@@ -1033,21 +1037,26 @@ function Page:serverWide()
     local b = self.batch
     if b == nil then return self.draft ~= nil and scopeOf(self.draft.dailyCapScope) == "global" end
     local scope = self:batchValue(self.fieldByKey.dailyCapScope)
-    return scope == nil or scopeOf(scope) == "global" or b.restockMode ~= "keep" or b.base.restockAny
+    return scope == nil or scopeOf(scope) == "global" or b.restockMode ~= "keep" or b.base.restockAny or b.base.eachAny
         or self:batchValue(self.fieldByKey.perPlayerCap) ~= "0"
 end
 
--- Whether what is on the form restocks at random: the draft's own rule, or the batch's new one.
+-- Whether the draft restocks at random.
 function Page:restocks()
-    if self.batch ~= nil then return self.batch.restockMode == "random" end
     local d = self.draft
     if d.scheduleState == "loaded" then return d.restock ~= "" end
     return d.restockRs ~= nil
 end
 
--- One player may empty the shelf: said beside the button while no per-player limit is typed.
+-- One player may empty the shelf: said beside the button while a restocked row would be saved
+-- without a per-player limit. In a batch an empty box keeps each row's own.
 function Page:unlimitedEach()
-    return self:restocks() and (parseCount(trimText(entryText(self.eachEntry))) or 0) == 0
+    local b, typed = self.batch, trimText(entryText(self.eachEntry))
+    local each = parseCount(typed) or 0
+    if b == nil then return self:restocks() and each == 0 end
+    if each > 0 or b.restockMode == "clear" then return false end
+    if b.restockMode == "random" then return typed ~= "" or b.base.eachNone end
+    return b.base.restockAny and typed ~= "" or b.base.restockNoEach
 end
 
 -- The purchase limit in one line: the lots, whose count they are and each player's own share.
@@ -2250,7 +2259,8 @@ end
 function Page:batchBase(ids)
     -- `quoted[cur]`: does any picked row quote that currency at all? A currency none of them
     -- quotes shows "not offered", the way the single editor does, not the switches' defaults.
-    local base = { count = 0, missing = 0, values = {}, quoted = {}, scheduleAny = false, restockAny = false }
+    local base = { count = 0, missing = 0, values = {}, quoted = {}, scheduleAny = false, restockAny = false,
+        eachAny = false, eachNone = false, restockNoEach = false }
     for _, id in ipairs(ids) do
         local sku = self:sku(id)
         if sku == nil then
@@ -2259,7 +2269,10 @@ function Page:batchBase(ids)
             local row = draftFromSku(sku)
             base.count = base.count + 1
             if sku.bs ~= nil then base.scheduleAny = true end
+            local limited = (tonumber(sku.perPlayerCap) or 0) > 0
             if sku.rs ~= nil then base.restockAny = true end
+            if limited then base.eachAny = true else base.eachNone = true end
+            if sku.rs ~= nil and not limited then base.restockNoEach = true end
             for _, cur in ipairs(EC.CURRENCY_ORDER) do
                 if skuQuote(sku, cur) ~= nil then base.quoted[cur] = true end
             end
@@ -2300,7 +2313,7 @@ function Page:startBatch(ids)
     self.batch = {
         ids = ids, base = base, start = start, value = {},
         scheduleMode = "keep", scheduleTimes = nil, scheduleAny = base.scheduleAny == true,
-        restockMode = "keep", restockRule = nil,
+        restockMode = "keep", restockRule = nil, restockAny = base.restockAny,
     }
     self.batchRevision = self.catalog and self.catalog.revision or nil
     self.baseMoved = false
@@ -2472,7 +2485,7 @@ function Page:batchChanges()
     if b.restockMode ~= "keep" then
         touched = touched + 1
         local clear = b.restockMode == "clear"
-        if not clear or b.base.restockAny then
+        if not clear or b.base.restockAny or b.restockAny then
             fields.restockSchedule = clear and "" or b.restockRule
             lines[#lines + 1] = tr("Admin_Shop_Restock") .. ": " .. (clear and tr("Admin_Shop_RestockOnce")
                 or tr("Admin_Shop_RandMode") .. " (" .. (Sched.randomBrief(b.restockRule, self:schedClock()) or "") .. ")")

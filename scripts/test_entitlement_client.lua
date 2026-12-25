@@ -1239,7 +1239,8 @@ end)()
     for _, m in ipairs({ "ISUI/ISPanel", "ISUI/ISScrollBar", "ISUI/ISComboBox", "MinidoracatEconomy/ECWidgets",
         "MinidoracatEconomy/ECItemPicker", "MinidoracatEconomy/ECDetailWindow" }) do package.loaded[m] = true end
     local T = "IGUI_MinidoracatEconomy_"
-    C.UI = { T = T, fontH = { small = 16, medium = 20 }, amountText = tostring, itemName = function(t) return "name:" .. t end }
+    C.UI = { T = T, fontH = { small = 16, medium = 20 }, amountText = tostring, itemName = function(t) return "name:" .. t end,
+        entryText = function(e) return e and e:getInternalText() or "" end }
     local universe = { byType = { ["Watch.A"] = { fullType = "Watch.A" }, ["Watch.B"] = { fullType = "Watch.B" },
         ["Watch.C"] = { fullType = "Watch.C" }, ["Base.Battery"] = { fullType = "Base.Battery" } } }
     C.ItemPicker = { universe = function() return universe end }
@@ -1395,6 +1396,49 @@ end)()
     p:onReply("catalog", fresh)
     check(last == draw.RANDOM_LAST and p.draft.scheduleBs == draw.RANDOM_MORE and p.draft.name == "unsaved",
         "a same-revision refresh follows the last release and reset without replacing the draft")
+
+    -- the per-player limit on the form: what a save would leave decides the warning and "unsaved"
+    local typed = "0"
+    local each = { key = "perPlayerCap", entry = true, control = { getInternalText = function() return typed end } }
+    local scope = { key = "dailyCapScope" }
+    local form = setmetatable({ eachEntry = each.control, fields = { each, scope }, fieldByKey = { perPlayerCap = each, dailyCapScope = scope },
+        sendName = function() return "" end }, Page)
+    local function batch(mode, text, a, b)
+        typed = text
+        form.catalog = { items = { a, b } }
+        form.sku = function(_, id) return form.catalog.items[id] end
+        local base = Page.batchBase(form, { 1, 2 })
+        form.batch = { restockMode = mode, base = base, value = {}, start = base.values }
+        return form:unlimitedEach() == true
+    end
+    local function row(over)
+        local r = { id = "x", item = "Base.Battery", qty = 1, dailyCap = 20, dailyCapScope = "global", prices = {} }
+        for k, v in pairs(over) do r[k] = v end
+        return r
+    end
+    local two, three, none = row({ perPlayerCap = 2, rs = -1 }), row({ perPlayerCap = 3, rs = -1 }), row({ rs = -1 })
+    local plainTwo, plainNone = row({ perPlayerCap = 2 }), row({})
+    check(batch("keep", "0", two, three) and not batch("keep", "", two, three) and batch("keep", "", two, none)
+        and not batch("keep", "1", two, none) and not batch("clear", "0", two, none) and not batch("keep", "0", plainTwo, plainTwo),
+        "batch: restocked rows left without a per-player limit are warned about by what the save leaves them with")
+    check(not batch("random", "", two, three) and batch("random", "", plainTwo, plainNone) and batch("random", "0", two, three)
+        and not batch("random", "4", plainNone, plainNone), "batch: a new restock warns only when a row would have no limit")
+    batch("keep", "0", plainTwo, plainTwo)
+    form.batch.value.dailyCapScope = "player"
+    local shows = form:serverWide()
+    batch("keep", "0", plainNone, plainNone)
+    form.batch.value.dailyCapScope = "player"
+    check(shows and not form:serverWide(), "batch: the limit's box stays while a picked row still has one to clear")
+    form.batch = nil
+    local function dirty(was, now, text, rule)
+        typed = text
+        form.draftBase = { perPlayerCap = was.each, dailyCapScope = was.scope, name = "" }
+        form.draft = { dailyCapScope = now, scheduleState = "loaded", restock = rule or "", restockBase = was.rule or "" }
+        return form:isDirty()
+    end
+    check(not dirty({ each = "0", scope = "player" }, "player", "3", "R:1:1:1:1:0:0:1") and not dirty({ each = "0", scope = "global" }, "global", "")
+        and dirty({ each = "2", scope = "global" }, "global", "") and dirty({ each = "0", scope = "global" }, "global", "0", "R:1:1:1:1:0:0:1"),
+        "a limit and a restock set aside with the server-wide scope, or an emptied box that was 0, leave nothing to save")
 end)()
 
 -- ---------- the admin buy order page (ECAdminWanted) ----------

@@ -153,7 +153,7 @@ function K.shop(panel, e, list, key, title)
     elseif e.buyMax ~= nil then
         local lifetime = e.dailyCapScope == "lifetime"
         if e.left == 0 then
-            chips[1] = { value = e.remainFull, token = e.shut == "restock_wait" and "warn" or "negative", dot = true }
+            chips[1] = { value = e.remainFull, token = e.waiting and "warn" or "negative", dot = true }
         elseif e.restocks then
             chips[1] = { label = tr("Shop_ShelfLeft"), value = e.remainFull }
         else

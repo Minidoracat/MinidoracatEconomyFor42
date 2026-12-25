@@ -2,7 +2,8 @@
 --
 -- The catalog is a server-owned file, MinidoracatEconomy/catalog.json (one JSON
 -- document: {"items":[{"id","item","name"?,"qty","category","enabled","dailyCap","dailyCapScope",
--- "buybackCap","buybackSchedule"?,"prices":{"<currency>":{"price","bidPrice","enabled","buyback"}}}]}), read at
+-- "perPlayerCap"?,"restockSchedule"?,"buybackCap","buybackSchedule"?,
+-- "prices":{"<currency>":{"price","bidPrice","enabled","buyback"}}}]}), read at
 -- start, on admin.catalog{action="reload"} and by itself within about half a minute of a hand
 -- edit (S.watchFile); a broken file keeps the previous catalog and the
 -- error is shown in the panel. A SKU carries one quote per currency it trades in: `price` is
@@ -1030,6 +1031,13 @@ local function stamp(payload, broadcast)
     return payload
 end
 
+local function sendList(player, account, ms)
+    local snap = Shop.snapshot(account, ms)
+    snap.atTerminal = T.near(player)
+    snap.unclaimed = M.unclaimed(account)
+    S.reply(player, "shop.list", stamp(snap, false))
+end
+
 -- Every online player gets a fresh snapshot: the list they are looking at must not go stale
 -- after an admin took something off the shelf or repriced it.
 function Shop.pushAll()
@@ -1037,18 +1045,13 @@ function Shop.pushAll()
     shopSeq = shopSeq + 1
     Shop.pushedSeq = shopSeq
     local ms = EC.now()
-    S.forEachOnline(function(p, account)
-        local snap = Shop.snapshot(account, ms)
-        snap.atTerminal = T.near(p)
-        snap.unclaimed = M.unclaimed(account)
-        S.reply(p, "shop.list", stamp(snap, false))
-    end)
+    S.forEachOnline(function(p, account) sendList(p, account, ms) end)
 end
 
 -- One notice per restock, only while the server is running: `since` is the last clock reading
--- before this tick, so a start, an edit or a clock put back announces nothing. Every wallet gets
--- the rows it may still buy, never an amount or a time. `through` lets a client that hears this
--- before the restock itself wait for it (packets arrive in no fixed order).
+-- before this tick, so a start, an edit, a moved reset or a clock put back announces nothing.
+-- Every wallet gets the rows it may still buy, never an amount or a time. `through` lets a client
+-- that hears this before the restock itself wait for it (packets arrive in no fixed order).
 local function announceRestocks(ms, since)
     if not EC.sandbox("ShopRestockNotice", true) then return end
     local key, start = R.dayKey(ms), R.dayStartMs(ms)
@@ -1083,7 +1086,8 @@ S.addTick(function()
     local start, currentReset = R.dayStartMs(ms), resetMinute()
     -- a timezone moved by a whole day (UTC-12 to UTC+12) starts at the same instant under another
     -- date, and the date is what every bucket and draw is keyed by
-    if from ~= start or reset ~= currentReset or windowShift ~= R.resetShiftMs() then
+    local moved = reset ~= currentReset or windowShift ~= R.resetShiftMs()
+    if from ~= start or moved then
         indexSchedules(ms)
         Shop.pushAll()
     else
@@ -1109,7 +1113,7 @@ S.addTick(function()
         end
         S.broadcast("shop.slots", stamp({ revision = file.hash, items = items, nowMinute = (reset + minute) % 1440 }, true))
     end
-    announceRestocks(ms, since)
+    if not moved then announceRestocks(ms, since) end
     if X.onViewsChanged then X.onViewsChanged(nil, { shop = true }, nil) end
 end)
 
@@ -1401,7 +1405,7 @@ function Shop.updateMany(ids, fields, actor, reason, expectedRevision)
             currency = c.currency, admin = actor, reason = reason }
         if c.private then
             audit.before, audit.after = nil, nil
-            X.audit(audit, { before = c.before, after = c.after })
+            X.audit(audit, { before = c.before, after = c.after, hidden = true })
         else
             X.audit(audit)
         end
@@ -1504,7 +1508,7 @@ function Shop.remove(ids, actor, reason, expectedRevision)
         local audit = { action = "catalog", target = row.id, field = "remove", admin = actor, reason = reason }
         local private = row.schedule or row.restock
         if not private then audit.before = line end
-        X.audit(audit, private and { before = line })
+        X.audit(audit, private and { before = line, hidden = true })
     end
     Shop.pushAll()
     return true, nil, { count = #gone }
@@ -1965,19 +1969,23 @@ S.handlers["shop.list"] = function(player, args)
 end
 
 S.handlers["shop.buy"] = function(player, args)
-    local res = Shop.buy(player, args)
+    local res, account = Shop.buy(player, args), S.principal(player)
     res.requestId = type(args) == "table" and args.requestId or nil
     res.revision = Shop.revision()
     res.remaining = nil
     if type(args) == "table" and validId(args.id) then
         local base = file.byId[args.id]
         if base then
-            local used, left, rs, mine = saleState(base, S.principal(player), EC.now())
+            local used, left, rs, mine = saleState(base, account, EC.now())
             res.used, res.remaining, res.mine = not rs and used or nil, left, mine
         end
     end
-    res.unclaimed = M.unclaimed(S.principal(player))
+    res.unclaimed = M.unclaimed(account)
     S.reply(player, "shop.buy", res)
+    -- another login on this wallet shares that count, and no other push carries it
+    if res.ok and res.mine then
+        S.forAccount(account, function(p) if p ~= player then sendList(p, account, EC.now()) end end)
+    end
 end
 
 S.handlers["shop.candidates"] = function(player, args)

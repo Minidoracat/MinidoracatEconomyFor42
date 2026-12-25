@@ -3,7 +3,7 @@ Configurable shop buyback schedules (ECBuybackSchedule / ECShop / ECAdmin) - beh
 run by scripts/smoke_harness.lua. The harness passes its fake PZ globals, clock and `check`;
 money, ModData, mailbox, recovery journal, catalog files, events and commands all go through the
 real modules. The sale side (daily random restock, per-player limit, notices) runs on the same helpers.
-Every check counts toward the harness EXPECTED_ASSERTIONS (BS-1..53, RK-1..20).
+Every check counts toward the harness EXPECTED_ASSERTIONS (BS-1..53, RK-1..26).
 ]]
 
 local ctx = ...
@@ -1384,7 +1384,7 @@ end)()
         "BS-53: a repayment while the catalog is unavailable charges the receipt's SKU once on the repayment day")
 end)()
 
--- ===== 8. the sale side: daily random restock, the per-player limit and its notices (RK-1..22) =====
+-- ===== 8. the sale side: daily random restock, the per-player limit and its notices (RK-1..26) =====
 local RULE, RULE_SP = "R:3:5:3:8:60:1380:60", { 3, 5, 3, 8, 60, 1380, 60 }
 local MIN = 60000
 
@@ -1507,6 +1507,22 @@ end
         and still.ok and misfit.error == "invalid_args" and misfit.extra.code == "invalid_schedule"
         and away.error == "invalid_args" and away.extra.code == "needs_global" and cleared.ok and rowFor(boss, "rk").rs == nil,
         "RK-3: one batch sets the scope, the limit and the restock together; a later limit is taken while the draw still reaches it and refused once it does not; leaving the server-wide scope has to clear both; the audit list names these changes without their values")
+    -- the file behind it keeps them: the list says a line is not whole, its detail is
+    assert(cmd(boss, "admin.catalog", { action = "add", id = "rk3", item = "Base.Nails", qty = 1, dailyCap = 20, dailyCapScope = "global",
+        restockSchedule = RULE, prices = quote(5, 1, false), revision = Shop.revision() }).ok)
+    assert(cmd(boss, "admin.catalog", { action = "set", id = "rk3", dailyCap = 21, revision = Shop.revision() }).ok)
+    assert(cmd(boss, "admin.catalog", { action = "remove", ids = { "rk3" }, reason = "rk", revision = Shop.revision() }).ok)
+    local shown, whole3 = {}, {}
+    for _, e in ipairs(cmd(boss, "admin.auditFile", {}).entries) do
+        if e.target == "rk3" then
+            local detail = cmd(boss, "admin.auditDetail", { month = e.month, key = e.key }).entries[1]
+            shown[e.field] = e.full == false and not holds({ EC.jsonEncode(e) }, "R:3:5") and e.before == nil and e.after == nil and e.hidden == nil
+            whole3[e.field] = detail.full == true and (detail.restockSchedule == RULE
+                or detail.before == 20 and detail.after == 21 or type(detail.before) == "string" and holds({ detail.before }, RULE))
+        end
+    end
+    check(shown.add and shown.dailyCap and shown.remove and whole3.add and whole3.dailyCap and whole3.remove,
+        "RK-21: the audit page's list names a restocked product's rule, daily total and removal without the values, and the detail has them")
 end)()
 
 ;(function()
@@ -1659,7 +1675,9 @@ end)()
     local _, p = restockToday(boss, "rk", 20)
     ctx.setNow(day + p.minutes[1] * MIN)
     local tooMany = buy(buyer, "rk", 3)
+    local from = #ctx.sent() + 1
     local one, two = buy(buyer, "rk", 1), buy(buyer, "rk", 1, "cat")
+    local shared, lists = heard("shop.list", from, alt), #heard("shop.list", from)
     ctx.setNow(day + p.minutes[2] * MIN)
     local later, coins, twin = buy(buyer, "rk", 1), buy(buyer, "rk", 1, "cat"), buy(alt, "rk", 1)
     local free = buy(other, "rk", 2)
@@ -1670,6 +1688,8 @@ end)()
     check(tooMany.error == "player_cap" and one.ok and two.ok and two.mine == 2 and later.error == "player_cap" and coins.error == "player_cap"
         and S.principal(alt) == S.principal(buyer) and twin.error == "player_cap" and free.ok and fresh2.ok and fresh2.mine == 2,
         "RK-10: a player who bought the limit in the morning is refused at the next restock in either currency and through another login of the same wallet, while others buy; the next day it is open again")
+    check(#shared == 2 and lists == 2 and findRow(shared[2], "rk").mine == 2 and shared[2].account == S.principal(buyer),
+        "RK-22: each purchase sends the other login on that wallet its new list, and nobody else")
 
     -- without a restock: beside a shared total, and on its own
     assert(cmd(boss, "admin.catalog", { action = "set", id = "rk", restockSchedule = "", dailyCap = 3, revision = Shop.revision() }).ok)
@@ -1681,9 +1701,10 @@ end)()
     ctx.setNow(day + 3 * DAY + 1000)
     local e, f = buy(buyer, "rk", 2), buy(buyer, "rk", 1)
     local open = rowFor(buyer)
-    check(a.ok and b.error == "player_cap" and c.error == "daily_cap" and d.ok and shared.remaining == 0 and shared.used == 3
+    local sold = cmd(boss, "admin.report", { days = 1, currency = "survivor" }).shop.rows[1]
+    check(sold.sku == "rk" and sold.cap == 2 and sold.scope == "player" and sold.capDays == 1 and a.ok and b.error == "player_cap" and c.error == "daily_cap" and d.ok and shared.remaining == 0 and shared.used == 3
         and shared.dailyCap == 3 and shared.mine == 1 and e.ok and f.error == "player_cap" and open.remaining == nil and open.mine == 2 and open.rs == nil,
-        "RK-11: the per-player limit also holds beside a shared total that is all out at the reset, and alone when the total is unlimited")
+        "RK-11: the per-player limit also holds beside a shared total that is all out at the reset, and alone when the total is unlimited, which the report counts as a per-player cap")
 end)()
 
 ;(function()
@@ -1792,6 +1813,16 @@ end)()
         and #push == 1 and #rows == 1 and rows[1].remaining == 20 and rows[1].rs == B.RANDOM_LAST
         and rows[1].buybackRemaining == 5 and rows[1].bs == B.RANDOM_LAST,
         "RK-15: a restock at the reset itself is told with the new day's list, and a minute that opens both directions of one product sends one row with both")
+
+    -- the same minute reached because the reset was moved onto it: a new day's list, but no notice
+    assert(cmd(boss, "admin.catalog", { action = "set", id = "rk", restockSchedule = "R:1:1:20:20:0:0:1", revision = Shop.revision() }).ok)
+    tickAt(day + DAY + 780 * MIN - 1500)
+    assert(cmd(boss, "admin.option", { key = "RewardDayResetHour", value = 13 }).ok)
+    from = tickAt(day + DAY + 780 * MIN + 500)
+    local moved, told = heard("shop.list", from, buyer), #heard("shop.restocked", from)
+    from = tickAt(day + 2 * DAY + 780 * MIN)
+    check(#moved == 1 and findRow(moved[1], "rk").remaining == 20 and told == 0 and #heard("shop.restocked", from, buyer) == 1,
+        "RK-23: moving the reset hour onto a restock sends the new list without a notice, and the next day's restock is told again")
 end)()
 
 ;(function()
@@ -1836,7 +1867,6 @@ end)()
         return true
     end
     isClient = function() return true end
-    sendClientCommand = function() end
     getPlayer = function() return {} end
     getText = function(key, ...)
         local out = { (string.gsub(key, "^IGUI_MinidoracatEconomy_", "")) }
@@ -1844,6 +1874,8 @@ end)()
         return table.concat(out, "|")
     end
     getTextOrNull = function() return nil end
+    local asked = 0
+    sendClientCommand = function(_, _, command) if command == "shop.list" then asked = asked + 1 end end
     local want = true
     EC.Options = { restockNotice = function() return want end }
     EC.Client = nil
@@ -1863,7 +1895,8 @@ end)()
     end
     added.OnGameStart()
     pump()
-    server("hello.ack", { login = "a", account = "a", unclaimed = 0 })
+    local coins = { { id = "survivor", enabled = true } }
+    server("hello.ack", { login = "a", account = "a", unclaimed = 0, currencies = coins })
     local function sale(id, over)
         local it = { id = id, item = "Base." .. id, name = id, qty = 1, remaining = 5, rs = -1, dailyCapScope = "global", mine = 0,
             prices = { survivor = { price = 10, enabled = true } } }
@@ -1881,8 +1914,13 @@ end)()
     server("shop.restocked", { account = "a", ids = { "Axe" }, through = 2 })
     pump(); pump()
     local held = #toasts                                       -- the restock itself has not arrived yet
-    server("shop.slots", { revision = "r", shopSeq = 2, prev = 1, nowMinute = 1, items = { { id = "Axe", remaining = 4, rs = -1 } } })
+    C.shop.items[1].buybackRemaining, C.shop.items[1].bs = 7, -1
+    server("shop.slots", { revision = "r", shopSeq = 2, through = 1, nowMinute = 1, items = { { id = "Axe", remaining = 4, rs = -1 } } })
     pump()
+    local axe = C.shop.items[1]
+    local sides = axe.remaining == 4 and axe.buybackRemaining == 7 and axe.bs == -1
+    server("shop.slots", { revision = "r", shopSeq = 3, through = 2, nowMinute = 1, items = { { id = "Axe", buybackRemaining = 9, bs = -2 } } })
+    sides = sides and axe.remaining == 4 and axe.rs == -1 and axe.buybackRemaining == 9 and axe.bs == -2
     local first = #toasts == 1 and toasts[1]
     ctx.setNow(t0 + 29 * MIN)
     server("shop.restocked", { account = "a", ids = { "Saw" }, through = 2 })
@@ -1891,13 +1929,42 @@ end)()
     local waited = #toasts == 1
     ctx.setNow(t0 + 30 * MIN)
     pump(); pump()
-    check(held == 0 and first == "Shop_RestockedOne|Axe" and waited and #toasts == 2 and toasts[2] == "Shop_RestockedTwo|Axe|Saw",
+    check(held == 0 and sides and first == "Shop_RestockedOne|Axe" and waited and #toasts == 2 and toasts[2] == "Shop_RestockedTwo|Axe|Saw",
         "RK-17: the notice waits for the restock it speaks of, then at most one per 30 minutes names everything that came in, without what is off the shelf or already at the player's limit (" .. tostring(toasts[2]) .. ")")
-    -- the switches, another wallet and nothing left to buy
+    -- a push that never came: the notice behind it waits for the list this asks for
     local n = #toasts
+    ctx.setNow(ctx.now() + 31 * MIN)
+    pump()
+    asked = 0
+    server("shop.slots", { revision = "r", shopSeq = 5, through = 4, nowMinute = 1, items = { { id = "Saw", remaining = 9, rs = -1 } } })
+    server("shop.restocked", { account = "a", ids = { "Saw" }, through = 5 })
+    for _ = 1, 3 do pump(); advance(1000) end                  -- the read before it is still settling
+    local gap = asked == 1 and C.shop.items[2].remaining == 5 and #toasts == n
+    shelf(6, { sale("Axe", { remaining = 4 }), sale("Saw"), sale("Pen", { perPlayerCap = 2, mine = 2 }), sale("Off", { enabled = false }) })
+    pump()
+    check(gap and #toasts == n + 1 and toasts[#toasts] == "Shop_RestockedOne|Saw",
+        "RK-24: a gap in the pushes asks for one new list, and the notice behind it waits for that list")
+    -- what changed while the notice waited for its half hour
+    n = #toasts
+    server("shop.restocked", { account = "a", ids = { "Axe", "Saw" }, through = 6 })
+    pump()
+    server("config", { currencies = { { id = "survivor", enabled = false } } })
+    ctx.setNow(ctx.now() + 31 * MIN)
+    pump()
+    local closed = #toasts == n
+    server("config", { currencies = coins })
+    server("shop.restocked", { account = "a", ids = { "Axe", "Saw" }, through = 6 })
+    local once = sale("Axe")
+    once.rs = nil
+    shelf(7, { once, sale("Saw"), sale("Pen", { perPlayerCap = 2, mine = 2 }) })
+    pump()
+    check(closed and #toasts == n + 1 and toasts[#toasts] == "Shop_RestockedOne|Saw",
+        "RK-25: a currency closed or a restock taken off while the notice waited keeps the product out of it")
+    -- the switches, another wallet and nothing left to buy
+    n = #toasts
     local function tell(ids)
         ctx.setNow(ctx.now() + 31 * MIN)
-        server("shop.restocked", { account = "a", ids = ids, through = 2 })
+        server("shop.restocked", { account = "a", ids = ids, through = 7 })
         pump()
         return #toasts - n
     end
@@ -1917,13 +1984,31 @@ end)()
     ctx.setNow(ctx.now() + 5 * MIN)
     server("shop.restocked", { account = "a", ids = { "Saw" }, through = 2 })
     server("identity.unverified", { seq = 100 })
-    server("hello.ack", { login = "b", account = "b", unclaimed = 0 })
-    shelf(3, { sale("Saw") }, "b")
+    server("hello.ack", { login = "b", account = "b", unclaimed = 0, currencies = coins })
+    shelf(8, { sale("Saw") }, "b")
     ctx.setNow(ctx.now() + 31 * MIN)
     pump()
     check(mineOff == 0 and hostOff == 0 and foreign == 0 and nothing == 0 and idle and many
         and #toasts == n + 1 and toasts[#toasts] == "Identity_Unverified",
         "RK-18: the player's switch, the host's switch, another wallet's notice and a product nobody here can still buy show nothing, and a wallet left behind takes its waiting notice with it")
+    server("shop.restocked", { account = "b", ids = { "Saw" }, through = 8 })
+    pump()
+    server("identity.unverified", { seq = 101 })
+    server("hello.ack", { login = "c", account = "c", unclaimed = 0, currencies = coins })
+    shelf(9, { sale("Saw") }, "c")
+    n = #toasts
+    server("shop.restocked", { account = "c", ids = { "Saw" }, through = 9 })
+    pump()
+    local next1 = #toasts == n + 1
+    server("shop.restocked", { account = "c", ids = { "Saw" }, through = 9 })
+    ctx.setNow(ctx.now() - 5 * DAY)
+    pump()
+    local early = #toasts == n + 1
+    ctx.setNow(ctx.now() + 30 * MIN)
+    pump()
+    ctx.setNow(ctx.now() + 5 * DAY)
+    check(next1 and early and #toasts == n + 2,
+        "RK-26: the half hour belongs to one wallet, and a clock set back does not stretch it")
 
     -- the four states of a card, from the row the page builds
     ISButton, ISPanel = { derive = function(self) return setmetatable({}, { __index = self }) end }, { derive = function(self) return setmetatable({}, { __index = self }) end }
@@ -1936,10 +2021,12 @@ end)()
     local waiting = row({ remaining = 0, perPlayerCap = 2, mine = 1 })
     local fullUp = row({ remaining = 0, rs = -2, perPlayerCap = 2, mine = 2 })
     local gone = row({ remaining = 0, rs = -2 })
+    local fullMore = row({ remaining = 0, perPlayerCap = 2, mine = 2 })
     check(open.buyLabel == "Shop_Buy" and open.soldOut == false and open.buyMax == 1 and open.left == 3 and open.own == 1 and open.usedText == "1"
             and open.restockText == "Shop_RestockMore" and open.remainFull == "Card_Lots|3"
         and waiting.buyLabel == "Shop_WaitButton" and waiting.shut == "restock_wait" and waiting.remainFull == "Shop_ShelfEmpty"
         and fullUp.buyLabel == "Shop_FullButton" and fullUp.shut == "player_cap"
+        and fullMore.buyLabel == "Shop_FullButton" and fullMore.remainFull == "Shop_ShelfEmpty" and fullMore.waiting and not fullUp.waiting
         and gone.buyLabel == "Shop_DoneButton" and gone.shut == "daily_cap" and gone.restockText == "Shop_RestockLast"
             and gone.remainFull == "Shop_DoneButton" and gone.each == nil,
         "RK-19: a restocked row reads buy, waiting for a restock, bought your limit or sold out today, and what may be bought is the smaller of the shelf and the player's own room")
@@ -1954,7 +2041,10 @@ end)()
     local soloItem = sale("Axe", { dailyCap = 0, perPlayerCap = 3, mine = 1 })
     soloItem.rs, soloItem.remaining = nil, nil
     local solo = W.shopRow(soloItem, "survivor", bb, { items = {} })
-    check(old.buyLabel == "Shop_SoldOutButton" and old.remainFull == "Shop_SoldOut" and old.restockText == nil and old.usedText == "5"
+    soloItem.mine = 3
+    local soloFull = W.shopRow(soloItem, "survivor", bb, { items = {} })
+    check(soloFull.shut == "player_cap" and soloFull.buyLabel == "Shop_FullButton" and soloFull.buyMax == 0
+        and old.buyLabel == "Shop_SoldOutButton" and old.remainFull == "Shop_SoldOut" and old.restockText == nil and old.usedText == "5"
         and forever.shut == "lifetime_cap" and forever.remainFull == "Shop_SoldOutLifetime"
         and solo.dailyCapScope == "player" and solo.dailyCap == 3 and solo.buyMax == 2 and solo.remainFull == "2 / 3" and solo.each == nil,
         "RK-20: a plain limited row keeps its words and counts, and a per-player limit without a shared total reads as a per-player daily limit")

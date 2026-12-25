@@ -200,6 +200,8 @@ local function skuInfo(cache, id)
     if info == nil then
         local sku = Shop.sku(id)
         info = sku and { item = sku.item, scope = sku.dailyCapScope, cap = sku.dailyCap } or false
+        -- a limit for each player without a total to share is a per-player daily cap
+        if sku and sku.dailyCap == 0 and sku.perPlayerCap then info.scope, info.cap = "player", sku.perPlayerCap end
         cache[id] = info
     end
     return info or nil

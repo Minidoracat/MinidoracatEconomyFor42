@@ -81,8 +81,12 @@ function R.resetShiftMs()
     return (hour * 60 - offsetMin) * 60000
 end
 
+-- A list asks for the same instant's key once per row, so the last answer is kept.
+local keyAt, keyOf
 function R.dayKey(ms)
-    return EC.dayKey(ms - R.resetShiftMs())
+    local at = ms - R.resetShiftMs()
+    if at ~= keyAt then keyAt, keyOf = at, EC.dayKey(at) end
+    return keyOf
 end
 
 function R.nextResetMs(ms)

@@ -1001,18 +1001,20 @@ local function shopRow(it, currency, buyback, snap)
     scope = (scope == "global" or scope == "server") and "global"
         or (scope == "lifetime" and "lifetime" or "player")
     local used = tonumber(it.used)
-    if each > 0 and cap == 0 and rs == nil then
+    local own = each > 0 and math.max(0, each - (mine or 0)) or nil
+    local capped = own == 0
+    if own and cap == 0 and rs == nil then
         -- no total to share, only a limit for each player: exactly a per-player daily cap
-        cap, scope, used, remaining, each = each, "player", mine, math.max(0, each - (mine or 0)), 0
+        cap, scope, used, remaining, own = each, "player", mine, own, nil
     end
     -- What closes the sale, as the server's own refusal code. The player's own limit comes first:
     -- nothing that arrives later today lifts it.
     local left = remaining or (cap > 0 and cap or nil)
-    local own = each > 0 and math.max(0, each - (mine or 0)) or nil
+    local waiting = left ~= nil and left <= 0 and rs == EC.BuybackSchedule.RANDOM_MORE
     local shut = nil
-    if own == 0 then shut = "player_cap"
+    if capped then shut = "player_cap"
     elseif left ~= nil and left <= 0 then
-        shut = rs == EC.BuybackSchedule.RANDOM_MORE and "restock_wait"
+        shut = waiting and "restock_wait"
             or (scope == "lifetime" and "lifetime_cap" or "daily_cap")
     end
     -- The column is scope-agnostic ("left"): the count alone, the cap and the scope sentence go to
@@ -1024,7 +1026,7 @@ local function shopRow(it, currency, buyback, snap)
         remainText = tostring(math.max(0, left))
         if left > 0 then
             remainFull = rs and getText(T .. "Card_Lots", remainText) or (remainText .. " / " .. tostring(cap))
-        elseif shut == "restock_wait" then remainFull = getText(T .. "Shop_ShelfEmpty")
+        elseif waiting then remainFull = getText(T .. "Shop_ShelfEmpty")
         elseif rs then remainFull = getText(T .. "Shop_DoneButton")
         else remainFull = getText(T .. (scope == "lifetime" and "Shop_SoldOutLifetime" or "Shop_SoldOut")) end
         remainToken = left <= 0 and "textFaint" or "text"
@@ -1107,7 +1109,7 @@ local function shopRow(it, currency, buyback, snap)
         -- left: what is on the shelf (nil = no cap); own: what this account may still buy of it
         left = left and math.max(0, math.floor(left)), own = own, each = own and each or nil,
         buyMax = left and own and math.min(left, own) or left or own,
-        shut = shut, soldOut = shut ~= nil, currency = currency, restocks = rs ~= nil,
+        shut = shut, soldOut = shut ~= nil, currency = currency, restocks = rs ~= nil, waiting = waiting,
         restockText = rs and getText(T .. (rs == EC.BuybackSchedule.RANDOM_MORE and "Shop_RestockMore"
             or "Shop_RestockLast")) or nil,
         currencyText = currencyLabel(currency), quotes = quotes,
