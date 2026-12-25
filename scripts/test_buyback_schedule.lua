@@ -1688,8 +1688,9 @@ end)()
     check(tooMany.error == "player_cap" and one.ok and two.ok and two.mine == 2 and later.error == "player_cap" and coins.error == "player_cap"
         and S.principal(alt) == S.principal(buyer) and twin.error == "player_cap" and free.ok and fresh2.ok and fresh2.mine == 2,
         "RK-10: a player who bought the limit in the morning is refused at the next restock in either currency and through another login of the same wallet, while others buy; the next day it is open again")
-    check(#shared == 2 and lists == 2 and findRow(shared[2], "rk").mine == 2 and shared[2].account == S.principal(buyer),
-        "RK-22: each purchase sends the other login on that wallet its new list, and nobody else")
+    check(#shared == 2 and lists == 2 and findRow(shared[2], "rk").mine == 2 and shared[2].account == S.principal(buyer)
+        and shared[2].unclaimed == nil,
+        "RK-22: each purchase sends the other login on that wallet its new list, and nobody else; the list leaves that login's mail count alone")
 
     -- without a restock: beside a shared total, and on its own
     assert(cmd(boss, "admin.catalog", { action = "set", id = "rk", restockSchedule = "", dailyCap = 3, revision = Shop.revision() }).ok)
@@ -1874,8 +1875,10 @@ end)()
         return table.concat(out, "|")
     end
     getTextOrNull = function() return nil end
-    local asked = 0
-    sendClientCommand = function(_, _, command) if command == "shop.list" then asked = asked + 1 end end
+    local asked, readId = 0, nil
+    sendClientCommand = function(_, _, command, args)
+        if command == "shop.list" then asked, readId = asked + 1, args.requestId end
+    end
     local want = true
     EC.Options = { restockNotice = function() return want end }
     EC.Client = nil
@@ -1905,7 +1908,8 @@ end)()
     end
     local function shelf(seq, items, account)
         local prior = C.shop
-        server("shop.list", { ok = true, account = account or "a", revision = "r", shopSeq = seq, through = seq, items = items, buyback = { byCurrency = {} } })
+        server("shop.list", { ok = true, account = account or "a", revision = "r", shopSeq = seq, through = seq, items = items, buyback = { byCurrency = {} },
+            requestId = readId })
         assert(C.shop ~= prior, "the list is taken")
     end
     shelf(1, { sale("Axe", { remaining = 0 }), sale("Saw"), sale("Pen", { perPlayerCap = 2, mine = 2 }), sale("Off", { enabled = false }) })
@@ -1944,19 +1948,45 @@ end)()
     pump()
     check(gap and #toasts == n + 1 and toasts[#toasts] == "Shop_RestockedOne|Saw",
         "RK-24: a gap in the pushes asks for one new list, and the notice behind it waits for that list")
+    -- a list only this wallet gets, overtaken by a sale: the notice waits for the list it asks for
+    n = #toasts
+    ctx.setNow(ctx.now() + 31 * MIN)
+    local open = sale("Pen", { perPlayerCap = 1 })
+    shelf(7, { sale("Saw"), open })
+    pump()
+    asked = 0
+    server("shop.restocked", { account = "a", ids = { "Pen" }, through = 9 })
+    server("shop.stock", { revision = "r", shopSeq = 9, through = 7, id = "Pen", remaining = 4 })
+    server("shop.list", { ok = true, account = "a", revision = "r", shopSeq = 8, through = 7, items = { sale("Saw"), sale("Pen", { perPlayerCap = 1, mine = 1 }) },
+        buyback = { byCurrency = {} } })
+    for _ = 1, 3 do pump(); advance(1000) end
+    local kept = asked == 1 and C.shop.items[2] == open and #toasts == n
+    shelf(10, { sale("Axe", { remaining = 4 }), sale("Saw"), sale("Pen", { perPlayerCap = 1, mine = 1 }) })
+    pump()
+    local quiet = #toasts == n
+    -- an answer that never comes holds it for one timeout, not forever
+    advance(1000)
+    C.requestShop()
+    server("shop.restocked", { account = "a", ids = { "Saw" }, through = 10 })
+    pump()
+    local held2 = asked == 2 and #toasts == n
+    advance(9000)
+    pump()
+    check(kept and quiet and held2 and #toasts == n + 1 and toasts[#toasts] == "Shop_RestockedOne|Saw",
+        "RK-27: a wallet's own list lost on the way is read again before the notice shows, and a read that never answers holds it only until it times out")
     -- what changed while the notice waited for its half hour
     n = #toasts
-    server("shop.restocked", { account = "a", ids = { "Axe", "Saw" }, through = 6 })
+    server("shop.restocked", { account = "a", ids = { "Axe", "Saw" }, through = 10 })
     pump()
     server("config", { currencies = { { id = "survivor", enabled = false } } })
     ctx.setNow(ctx.now() + 31 * MIN)
     pump()
     local closed = #toasts == n
     server("config", { currencies = coins })
-    server("shop.restocked", { account = "a", ids = { "Axe", "Saw" }, through = 6 })
+    server("shop.restocked", { account = "a", ids = { "Axe", "Saw" }, through = 10 })
     local once = sale("Axe")
     once.rs = nil
-    shelf(7, { once, sale("Saw"), sale("Pen", { perPlayerCap = 2, mine = 2 }) })
+    shelf(11, { once, sale("Saw"), sale("Pen", { perPlayerCap = 2, mine = 2 }) })
     pump()
     check(closed and #toasts == n + 1 and toasts[#toasts] == "Shop_RestockedOne|Saw",
         "RK-25: a currency closed or a restock taken off while the notice waited keeps the product out of it")
@@ -1964,7 +1994,7 @@ end)()
     n = #toasts
     local function tell(ids)
         ctx.setNow(ctx.now() + 31 * MIN)
-        server("shop.restocked", { account = "a", ids = ids, through = 7 })
+        server("shop.restocked", { account = "a", ids = ids, through = 11 })
         pump()
         return #toasts - n
     end
@@ -1985,30 +2015,31 @@ end)()
     server("shop.restocked", { account = "a", ids = { "Saw" }, through = 2 })
     server("identity.unverified", { seq = 100 })
     server("hello.ack", { login = "b", account = "b", unclaimed = 0, currencies = coins })
-    shelf(8, { sale("Saw") }, "b")
+    shelf(12, { sale("Saw") }, "b")
     ctx.setNow(ctx.now() + 31 * MIN)
     pump()
     check(mineOff == 0 and hostOff == 0 and foreign == 0 and nothing == 0 and idle and many
         and #toasts == n + 1 and toasts[#toasts] == "Identity_Unverified",
         "RK-18: the player's switch, the host's switch, another wallet's notice and a product nobody here can still buy show nothing, and a wallet left behind takes its waiting notice with it")
-    server("shop.restocked", { account = "b", ids = { "Saw" }, through = 8 })
+    server("shop.restocked", { account = "b", ids = { "Saw" }, through = 12 })
     pump()
     server("identity.unverified", { seq = 101 })
     server("hello.ack", { login = "c", account = "c", unclaimed = 0, currencies = coins })
-    shelf(9, { sale("Saw") }, "c")
+    shelf(13, { sale("Saw") }, "c")
     n = #toasts
-    server("shop.restocked", { account = "c", ids = { "Saw" }, through = 9 })
+    server("shop.restocked", { account = "c", ids = { "Saw" }, through = 13 })
     pump()
-    local next1 = #toasts == n + 1
-    server("shop.restocked", { account = "c", ids = { "Saw" }, through = 9 })
-    ctx.setNow(ctx.now() - 5 * DAY)
+    local next1, shownAt = #toasts == n + 1, ctx.now()
+    server("shop.restocked", { account = "c", ids = { "Saw" }, through = 13 })
+    ctx.setNow(shownAt - 60 * MIN)
+    pump()
+    ctx.setNow(shownAt + 29 * MIN)
     pump()
     local early = #toasts == n + 1
-    ctx.setNow(ctx.now() + 30 * MIN)
+    ctx.setNow(shownAt + 30 * MIN)
     pump()
-    ctx.setNow(ctx.now() + 5 * DAY)
     check(next1 and early and #toasts == n + 2,
-        "RK-26: the half hour belongs to one wallet, and a clock set back does not stretch it")
+        "RK-26: the half hour belongs to one wallet, and a clock that slipped back and was put right does not shorten it")
 
     -- the four states of a card, from the row the page builds
     ISButton, ISPanel = { derive = function(self) return setmetatable({}, { __index = self }) end }, { derive = function(self) return setmetatable({}, { __index = self }) end }

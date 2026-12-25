@@ -151,10 +151,10 @@ handlers["hello.ack"] = function(args)
     if rev == nil or C.optionsRev == nil or rev >= C.optionsRev then
         C.options = type(args.options) == "table" and args.options or nil
         C.optionsRev = rev
+        C.currencies = args.currencies or C.currencies
     end
     C.seasonState = type(args.seasonState) == "table" and args.seasonState or nil
     setUnclaimed(args)
-    C.currencies = args.currencies or C.currencies
     -- a server older than deposit sources sends none: its deposits are all Discord's
     C.exchangeSources = type(args.exchangeSources) == "table" and args.exchangeSources or nil
     if type(args.terminals) == "table" then C.terminals = args.terminals end
@@ -200,14 +200,13 @@ function C.option(key) return optionValue(C.options, key) end
 
 -- Runtime currency changes (name override, enabled, rates) pushed by the server.
 handlers["config"] = function(args)
-    if type(args.currencies) == "table" then
-        C.currencies = args.currencies
-    end
     -- a deposit source was taken or renamed (ECExchange): the push carries the whole table
     if type(args.exchangeSources) == "table" then C.exchangeSources = args.exchangeSources end
     local rev = tonumber(args.optionsRev)
     -- server commands arrive reliable but unordered: an older snapshot never replaces a newer one
-    if type(args.options) == "table" and (rev == nil or C.optionsRev == nil or rev >= C.optionsRev) then
+    local fresh = rev == nil or C.optionsRev == nil or rev >= C.optionsRev
+    if fresh and type(args.currencies) == "table" then C.currencies = args.currencies end
+    if fresh and type(args.options) == "table" then
         C.optionsRev = rev
         local changed = optionValue(C.options, "LeaderboardEnabled") ~= optionValue(args.options, "LeaderboardEnabled")
             or optionValue(C.options, "LeaderboardWealthEnabled") ~= optionValue(args.options, "LeaderboardWealthEnabled")
@@ -644,10 +643,11 @@ end
 
 local function restockPump()
     local shop, now = C.shop, EC.now()
-    -- a clock set back must not stretch the half hour
-    if restockNextAt - now > RESTOCK_GAP_MS then restockNextAt = now + RESTOCK_GAP_MS end
     -- a notice may overtake the restock it speaks of (deltaBase asks for whatever got lost)
     if now < restockNextAt or not shop or latestShopSeq(shop) < restockThrough then return end
+    -- a list still on its way may say this wallet already has its share
+    shopSnapshot:pump(true)
+    if shopSnapshot:busy() then return end
     Events.OnTick.Remove(restockPump)
     local names = {}
     if C.option("ShopRestockNotice") ~= false and EC.Options.restockNotice() then

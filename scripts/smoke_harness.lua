@@ -1362,7 +1362,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: a listing switch the des
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: the bytes a row takes in the file are counted; another folder at the first row of a start (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a start whose row cannot be finished; a file emptied while a row is added (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: who had left before the pause marker went up (scenario HU)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 27   -- +27: the shop's sale side dealt out by a daily random restock, the per-player limit and its notices (RK-1..26, GV-4b)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 28   -- +28: the shop's sale side dealt out by a daily random restock, the per-player limit and its notices (RK-1..27, GV-4b)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -25249,14 +25249,17 @@ do
 end
 local boardConfigs = 0
 C.onLeaderboard(function(kind) if kind == "config" then boardConfigs = boardConfigs + 1 end end)
-server("config", { options = { LeaderboardWealthEnabled = { value = true } }, optionsRev = 5 })
-server("hello.ack", { account = "fresh", login = "one", options = { LeaderboardWealthEnabled = { value = false } }, optionsRev = 4 })
-local keptNewer = C.option("LeaderboardWealthEnabled") == true
-server("config", { options = { LeaderboardWealthEnabled = { value = false } }, optionsRev = 3 })
-local keptAgain = C.option("LeaderboardWealthEnabled") == true
-server("hello.ack", { account = "fresh", login = "one", options = { LeaderboardWealthEnabled = { value = false } }, optionsRev = 6 })
-check(keptNewer and keptAgain and C.option("LeaderboardWealthEnabled") == false and boardConfigs == 3,
-    "RC-14: server commands arrive unordered: an older options snapshot, handshake or push, never replaces a newer one, and every handshake tells the leaderboard")
+local function coin(open) return { { id = "survivor", enabled = open } } end
+local priorCoins = C.currencies
+server("config", { options = { LeaderboardWealthEnabled = { value = true } }, optionsRev = 5, currencies = coin(true) })
+server("hello.ack", { account = "fresh", login = "one", options = { LeaderboardWealthEnabled = { value = false } }, optionsRev = 4, currencies = coin(false) })
+local keptNewer = C.option("LeaderboardWealthEnabled") == true and C.currency("survivor").enabled
+server("config", { options = { LeaderboardWealthEnabled = { value = false } }, optionsRev = 3, currencies = coin(false) })
+local keptAgain = C.option("LeaderboardWealthEnabled") == true and C.currency("survivor").enabled
+server("hello.ack", { account = "fresh", login = "one", options = { LeaderboardWealthEnabled = { value = false } }, optionsRev = 6, currencies = coin(false) })
+check(keptNewer and keptAgain and C.option("LeaderboardWealthEnabled") == false and not C.currency("survivor").enabled and boardConfigs == 3,
+    "RC-14: server commands arrive unordered: an older snapshot of the options and currencies, handshake or push, never replaces a newer one, and every handshake tells the leaderboard")
+C.currencies = priorCoins
 C.session = { login = "old-login", account = "old-account" }
 C.myAuctions, C.auction, C.recoveryHeld = { selling = {} }, { items = {} }, 2
 local historySeen = false

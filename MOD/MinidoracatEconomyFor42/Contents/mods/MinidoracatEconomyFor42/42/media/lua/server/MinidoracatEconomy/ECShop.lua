@@ -1031,10 +1031,10 @@ local function stamp(payload, broadcast)
     return payload
 end
 
-local function sendList(player, account, ms)
+local function sendList(player, account, ms, unclaimed)
     local snap = Shop.snapshot(account, ms)
     snap.atTerminal = T.near(player)
-    snap.unclaimed = M.unclaimed(account)
+    snap.unclaimed = unclaimed
     S.reply(player, "shop.list", stamp(snap, false))
 end
 
@@ -1045,7 +1045,7 @@ function Shop.pushAll()
     shopSeq = shopSeq + 1
     Shop.pushedSeq = shopSeq
     local ms = EC.now()
-    S.forEachOnline(function(p, account) sendList(p, account, ms) end)
+    S.forEachOnline(function(p, account) sendList(p, account, ms, M.unclaimed(account)) end)
 end
 
 -- One notice per restock, only while the server is running: `since` is the last clock reading
@@ -1982,9 +1982,10 @@ S.handlers["shop.buy"] = function(player, args)
     end
     res.unclaimed = M.unclaimed(account)
     S.reply(player, "shop.buy", res)
-    -- another login on this wallet shares that count, and no other push carries it
+    -- another login on this wallet shares that count, and no other push carries it. No mail count:
+    -- shopSeq cannot order it against a claim that login just made.
     if res.ok and res.mine then
-        S.forAccount(account, function(p) if p ~= player then sendList(p, account, EC.now()) end end)
+        S.forAccount(account, function(p) if p ~= player then sendList(p, account, EC.now(), nil) end end)
     end
 end
 

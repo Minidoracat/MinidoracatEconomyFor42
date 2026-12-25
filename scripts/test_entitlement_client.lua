@@ -1429,6 +1429,13 @@ end)()
     batch("keep", "0", plainNone, plainNone)
     form.batch.value.dailyCapScope = "player"
     check(shows and not form:serverWide(), "batch: the limit's box stays while a picked row still has one to clear")
+    -- another admin took the restocks off while this form was open: the wish to clear still goes out
+    batch("clear", "", plainNone, plainNone)
+    form.batch.restockAny = true
+    local clears = form:batchChanges().restockSchedule
+    form.batch.restockAny = false
+    check(clears == "" and form:batchChanges().restockSchedule == nil,
+        "batch: clearing the restock is sent for what the form opened on, and not when no row ever had one")
     form.batch = nil
     local function dirty(was, now, text, rule)
         typed = text
