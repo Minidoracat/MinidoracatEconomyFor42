@@ -1364,8 +1364,8 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a start whose row cannot
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: who had left before the pause marker went up (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 28   -- +28: the shop's sale side dealt out by a daily random restock, the per-player limit and its notices (RK-1..27, GV-4b)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: a server-wide row tells a player their own shares, the largest catalog edit keeps every row (SD-15), a command and a repeated order answered after the host clock goes back
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 6    -- +6: review of those: the reward day and the time in it over a clock set back (RH-26..28), a new connection's options (RC-17), the buyer's own count on the shared row (scenario 39, RK-28)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: the catch-up rate and what a refused open costs (scenario 12), a clock set back by hours (RH-29)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: review of those: a claim over a clock set back is answered and paid once (RH-26), and so is the time counted (RH-27), a new connection's options (RC-17), the buyer's own count on the shared row (scenario 39, RK-28)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: the catch-up rate and what refused files cost (scenario 12)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -1866,7 +1866,7 @@ check(X.queuedLines() == 70 and #ev.lines == beforeLines + 50, "one tick writes 
 fire("OnTickEvenPaused"); fire("OnTickEvenPaused")
 check(X.queuedLines() == 0 and #files[X.receiptsPath("bulk", nowMs)].lines == 60, "queue drains over the following ticks; every receipt landed")
 do  -- 佇列很長時一個 tick 寫 500 行；開不了檔的那一次最多少 50 行，跟平常一樣
-    local path = "MinidoracatEconomy/receipts/budget/202609.json"
+    local path, lastPath = "MinidoracatEconomy/receipts/budget/202609.json", "MinidoracatEconomy/receipts/budget/202610.json"
     for i = 1, 1051 do X.enqueue(path, "budget " .. i) end
     writerDeny[path] = true
     fire("OnTickEvenPaused")
@@ -1879,6 +1879,21 @@ do  -- 佇列很長時一個 tick 寫 500 行；開不了檔的那一次最多�
         "a queue of more than 1,000 lines is written 500 a tick and 50 again below that; a file that does not open once costs 50 lines, not 500 ("
         .. refused .. " / " .. caught .. " / " .. X.queuedLines() .. ")")
     assert(proofSettle(20) == 0)
+    -- 兩個檔同一個 tick 都打不開：只有輪到的那個少 50 行，另一個一行不少；停用前最後一次寫出則試一次就結束
+    for i = 1, 700 do X.enqueue(path, "a " .. i); X.enqueue(lastPath, "b " .. i) end
+    writerDeny[path], writerDeny[lastPath] = true, true
+    fire("OnTickEvenPaused")
+    writerDeny[path], writerDeny[lastPath] = nil, nil
+    local both = X.queuedLines()
+    assert(proofSettle(40) == 0)
+    local second = files[lastPath] and #files[lastPath].lines
+    for i = 1, 700 do X.enqueue(path, "c " .. i) end
+    writerDeny[path] = true
+    X.flush(X.queuedLines(), true)
+    writerDeny[path] = nil
+    check(both == 1350 and second == 700 and X.queuedLines() == 0,
+        "two files refused in the same turn cost what one costs, and the last write before a stop asks a refused file once (" .. both .. ", "
+        .. tostring(second) .. ", " .. X.queuedLines() .. ")")
 end
 
 -- ===== 情境十三：日切、心跳、寫檔失敗不卡佇列 =====
@@ -13268,67 +13283,44 @@ check(gained == 60000,
 
 nowMs = R.nextResetMs(nowMs) + 1000
 fire("OnTickEvenPaused")
-for _ = 1, 5 do tick() end
-local newDay, stood = R.dayKey(nowMs), claims["rh-ann"].playedMs
-nowMs = nowMs - 1800000                      -- half an hour back, over the reset
-fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", ann2, {})
-local kept, page = claims["rh-ann"].day == newDay and claims["rh-ann"].playedMs == stood, lastSent("rewards.state")
-kept = kept and page and page.args.day == newDay and page.args.playedMs == stood and page.args.nextResetMs > nowMs + 1800000
+local newDay = R.dayKey(nowMs)
+local function claimFirst(id)
+    fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.checkin", ann2, { day = newDay, rewardIndex = 1, requestId = id })
+    return lastSent("rewards.checkin").args
+end
+for _ = 1, 20 do tick() end
+local paidOnce = claimFirst("rh-slip-1")
 local annMoney = L.getBalance("rh-ann", "survivor").available
-fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.checkin", ann2,
-    { day = newDay, rewardIndex = claims["rh-ann"].claimedCount + 1, requestId = "rh-slip" })
-local early = lastSent("rewards.checkin")
-kept = kept and early and early.args.ok == false and early.args.error == "day_reverted"
-    and L.getBalance("rh-ann", "survivor").available == annMoney
+nowMs = nowMs - 1800000                      -- half an hour back, over the reset
+local answered = claimFirst("rh-slip-2")
 nowMs = nowMs + 1860000                      -- and put right one minute later
 fire("OnTickEvenPaused")
+local again = claimFirst("rh-slip-3")
 drain()
-check(kept and stood >= 300000 and claims["rh-ann"].day == newDay and claims["rh-ann"].playedMs == stood + 60000,
-    "RH-26: a clock set back over the reset takes nobody out of the new day: a page read in between shows it, a claim waits, and its connected time goes on")
+check(paidOnce.ok == true and answered.ok == false and answered.requestId == "rh-slip-2" and again.ok == false and again.requestId == "rh-slip-3"
+    and claims["rh-ann"].day == newDay and claims["rh-ann"].claimedCount == 1 and L.getBalance("rh-ann", "survivor").available == annMoney,
+    "RH-26: over a clock set back across the reset and put right a claim is answered every time, and the day's reward is paid once ("
+    .. tostring(paidOnce.error) .. " / " .. tostring(answered.error) .. " / " .. tostring(again.error) .. ")")
 
-nowMs = R.nextResetMs(nowMs) - 120000
-fire("OnTickEvenPaused")                     -- the last tick before the reset
-nowMs = nowMs + 420000
-fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", ann2, {})
-local fiveMin = claims["rh-ann"].playedMs
-nowMs = nowMs - 360000                       -- back before the reset, yet a whole tick after the last one
-fire("OnTickEvenPaused")
-nowMs = nowMs + 420000
-fire("OnTickEvenPaused")
-check(fiveMin == 300000 and claims["rh-ann"].playedMs == 360000,
-    "RH-27: a tick that runs while the clock is back takes nobody out of the new day either (" .. tostring(claims["rh-ann"].playedMs) .. ")")
 local wasOnline, newcomer = onlinePlayers, fakePlayer("rh-new")
 onlinePlayers = { ann2, bob, newcomer }
 fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", newcomer, {})   -- seen for the first time
-nowMs = nowMs - 1800000
+nowMs = nowMs - 600000
 fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", newcomer, {})
-nowMs = nowMs + 1860000
+nowMs = nowMs + 660000
 fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", newcomer, {})
 local first = claims["rh-new"].playedMs
 nowMs = nowMs + 45000                        -- back as another object before the next tick, 45 seconds later
 newcomer = fakePlayer("rh-new")
 onlinePlayers = { ann2, bob, newcomer }
 fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", newcomer, {})
-nowMs = nowMs - 1800000
+nowMs = nowMs - 600000
 fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", newcomer, {})
-nowMs = nowMs + 1805000
+nowMs = nowMs + 605000
 fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", newcomer, {})
 check(first == 60000 and claims["rh-new"].playedMs == 65000,
-    "RH-28: a clock set back right after a player joined, or joined again, and put right counts the time that passed since, not the time away ("
+    "RH-27: a clock set back right after a player joined, or joined again, and put right counts the time that passed since, not the time away ("
     .. tostring(first) .. ", " .. tostring(claims["rh-new"].playedMs) .. ")")
-nowMs = R.nextResetMs(nowMs) + 600000
-fire("OnTickEvenPaused")
-local nextDay = claims["rh-ann"].day
-nowMs = nowMs - 7200000                      -- two hours back: the day goes back with it
-fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", ann2, {})
-local wentBack = claims["rh-ann"].day
-nowMs = nowMs + 6300000                      -- a quarter of an hour before the reset
-fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", ann2, {})
-local before = claims["rh-ann"].day
-nowMs = nowMs + 960000
-fire("OnTickEvenPaused")
-check(nextDay == R.dayKey(nowMs) and wentBack < nextDay and before == wentBack and claims["rh-ann"].day == nextDay,
-    "RH-29: a clock set back by hours takes the day back, and the day turns again at the reset, not before")
 onlinePlayers = wasOnline
 fire("OnTickEvenPaused")
 drain()

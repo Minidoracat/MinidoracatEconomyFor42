@@ -206,14 +206,17 @@ function X.flush(...)
         entry.waiting = not over and "folder" or size == nil and "end" or nil
         if entry.waiting == "end" then warnOnce(entry.path, "the end of " .. entry.path .. " cannot be read; its new rows wait") end
         local held = heldBack(entry.path, last)
-        local take, refused = (entry.waiting or held) and 0 or math.min(n, budget - processed), false
+        local take = (entry.waiting or held) and 0 or math.min(n, budget - processed)
         if take > 0 then
             local writer
             local called, success = pcall(function()
                 writer = openWriter(entry.path)
                 if not writer then
-                    -- catching up loses no more to a refused open: one plain budget, then the next tick
-                    refused, take = true, math.min(take, X.MAX_LINES_PER_TICK)
+                    -- more than a plain turn (catching up): a refused open costs no more than in one, and ends it
+                    if budget > X.MAX_LINES_PER_TICK and not last then
+                        take = math.min(take, X.MAX_LINES_PER_TICK)
+                        budget = processed + take
+                    end
                     return false
                 end
                 -- a last row without its line end (a crash, an editor) would take the next one onto its line
@@ -249,7 +252,7 @@ function X.flush(...)
         end
         if #entry.lines == 0 then
             queueIndex[entry.path] = nil
-        elseif entry.waiting or held or refused then
+        elseif entry.waiting or held then
             waiting[#waiting + 1] = entry
         else
             queue[#queue + 1] = entry
