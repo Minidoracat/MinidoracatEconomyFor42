@@ -1889,9 +1889,11 @@ do  -- 佇列很長時一個 tick 寫 500 行；開不了檔的那一次最多�
     local second = files[lastPath] and #files[lastPath].lines
     for i = 1, 700 do X.enqueue(path, "c " .. i) end
     writerDeny[path] = true
+    local tries, open = 0, getFileWriter
+    getFileWriter = function(p, ...) if p == path then tries = tries + 1 end return open(p, ...) end
     X.flush(X.queuedLines(), true)
-    writerDeny[path] = nil
-    check(both == 1350 and second == 700 and X.queuedLines() == 0,
+    getFileWriter, writerDeny[path] = open, nil
+    check(both == 1350 and second == 700 and X.queuedLines() == 0 and tries == 1,
         "two files refused in the same turn cost what one costs, and the last write before a stop asks a refused file once (" .. both .. ", "
         .. tostring(second) .. ", " .. X.queuedLines() .. ")")
 end
