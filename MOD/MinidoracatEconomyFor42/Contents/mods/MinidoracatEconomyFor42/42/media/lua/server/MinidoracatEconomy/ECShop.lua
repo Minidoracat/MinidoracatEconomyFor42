@@ -1033,13 +1033,6 @@ local function stamp(payload, broadcast)
     return payload
 end
 
-local function sendList(player, account, ms, unclaimed)
-    local snap = Shop.snapshot(account, ms)
-    snap.atTerminal = T.near(player)
-    snap.unclaimed = unclaimed
-    S.reply(player, "shop.list", stamp(snap, false))
-end
-
 -- Every online player gets a fresh snapshot: the list they are looking at must not go stale
 -- after an admin took something off the shelf or repriced it.
 function Shop.pushAll()
@@ -1047,7 +1040,12 @@ function Shop.pushAll()
     shopSeq = shopSeq + 1
     Shop.pushedSeq = shopSeq
     local ms = EC.now()
-    S.forEachOnline(function(p, account) sendList(p, account, ms, M.unclaimed(account)) end)
+    S.forEachOnline(function(p, account)
+        local snap = Shop.snapshot(account, ms)
+        snap.atTerminal = T.near(p)
+        snap.unclaimed = M.unclaimed(account)
+        S.reply(p, "shop.list", stamp(snap, false))
+    end)
 end
 
 -- One notice per restock, only while the server is running: `since` is the last clock reading
@@ -1119,9 +1117,9 @@ S.addTick(function()
     if X.onViewsChanged then X.onViewsChanged(nil, { shop = true }, nil) end
 end)
 
--- A global-cap SKU changes for everyone the moment anyone buys it: send that one row's
--- remaining instead of pushing the whole catalog to every player on every purchase. Only the wallet
--- that bought also gets its own count (`mine`), so no client is left with the one without the other.
+-- A global-cap SKU changes for everyone the moment anyone buys it: send that one row's remaining
+-- (nil without a shared total) instead of pushing the whole catalog to every player on every purchase.
+-- Only the wallet that bought also gets its own count (`mine`), on every login.
 local function pushStock(id, remaining, account, mine)
     local push, own = stamp({ id = id, remaining = remaining, revision = Shop.revision() }, true), { mine = mine }
     for k, v in pairs(push) do own[k] = v end
@@ -1661,8 +1659,8 @@ function Shop.buy(player, args)
         total = total, currency = currency, txId = res.txId, mailId = entry.id,
         capScope = sku.dailyCapScope, cap = sku.dailyCap, usedAfter = used + count, lifetimeUsed = lifetimeUsed,
     })
-    if left and sku.dailyCapScope == "global" then
-        pushStock(sku.id, left - count, username, mine + count)
+    if mine and (left or base.perPlayerCap > 0) then
+        pushStock(sku.id, left and left - count, username, mine + count)
     end
     local out = {
         ok = true, txId = res.txId, mailId = entry.id, item = sku.item, qty = sku.qty * count, count = count,
@@ -1987,11 +1985,6 @@ S.handlers["shop.buy"] = function(player, args)
     end
     res.unclaimed = M.unclaimed(account)
     S.reply(player, "shop.buy", res)
-    -- another login on this wallet shares that count, and no other push carries it. No mail count:
-    -- shopSeq cannot order it against a claim that login just made.
-    if res.ok and res.mine then
-        S.forAccount(account, function(p) if p ~= player then sendList(p, account, EC.now(), nil) end end)
-    end
 end
 
 S.handlers["shop.candidates"] = function(player, args)

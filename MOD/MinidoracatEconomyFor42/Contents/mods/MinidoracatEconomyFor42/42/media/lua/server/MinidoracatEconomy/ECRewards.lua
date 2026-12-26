@@ -316,16 +316,14 @@ local function noteUptime(prev, ms, day)
     if ms > from then addUptime(day, ms - from) end
 end
 
--- The time an account's reward day is read at: a host clock put back a little, over the reset, takes
--- nobody out of the day already counted to.
-local function rewardMs(username, ms)
-    local counted = countedUntil[username]
-    return counted and counted > ms and counted - ms <= 3600000 and counted or ms
-end
-
 -- Reward-day bucket of one claim record plus the one-shot migration of a pre-N record. Runs at
 -- every read boundary (state, check-in, tick) is an online sighting for this account.
-local function touchDay(username, c, day)
+-- A host clock put back a little, over the reset, takes nobody out of the day already counted to: true
+-- then, and nothing is paid until the clock is back on that day.
+local DAY_SLIP_MS = 30 * 60000
+local function touchDay(username, c, day, ms)
+    local kept = type(c.day) == "string" and day < c.day and R.dayKey(ms + DAY_SLIP_MS) == c.day
+    if kept then day = c.day end
     local legacy = c.claimedCount == nil
     if type(c.paid) ~= "table" then
         -- Record from before the watermark existed. Whatever it can still prove about a payment
@@ -359,6 +357,7 @@ local function touchDay(username, c, day)
     end
     c.claimBasePlayedMs = nil    -- retire the old payment-time anchor without changing progress
     countDay(username, c, day)
+    return kept
 end
 
 -- ---------- milestones ----------
@@ -439,13 +438,9 @@ function R.observe(player, ms)
     local username = S.principal(player)
     if username == nil then return false, "not_ready" end
     local anchor = sessions[player]
-    if not anchor then
-        -- nothing counted yet, but a host clock put back must not make time out of the jump either
-        sessions[player], countedUntil[username] = ms, countedUntil[username] or ms
-        return true
-    end
+    if not anchor then sessions[player] = ms; return true end
     anchor = math.max(anchor, countedUntil[username] or anchor)
-    if ms <= anchor then sessions[player] = ms; return true end
+    if ms <= anchor then return true end        -- a host clock put back: no time until it is past the anchor again
     local c, err = claim(username)
     if c == nil then
         EC.log("reward observation failed for " .. tostring(username) .. ": " .. tostring(err))
@@ -460,7 +455,7 @@ function R.observe(player, ms)
         c.playedMs = (tonumber(c.playedMs) or 0) + (start - anchor)
         countDay(username, c, c.day)
     end
-    touchDay(username, c, day)
+    touchDay(username, c, day, ms)
     -- The new reward day only gets its own part of the gap.
     local from = math.max(anchor, start)
     if ms > from then c.playedMs = c.playedMs + (ms - from) end
@@ -471,15 +466,15 @@ end
 -- R.state and the tick's change check share: plain reads, no table of its own and no survival
 -- lookup, so the tick can ask it for every online player each minute (a steps list that is not
 -- valid is logged once per text, in R.amountFor). `c` is already touched to the current reward
--- day; `cur` is the reward currency's Cfg.currency view (nil: not loaded).
-local function blockedReason(username, c, cur)
+-- day, `kept` what that answered; `cur` is the reward currency's Cfg.currency view (nil: not loaded).
+local function blockedReason(username, c, cur, kept)
     if not R.checkinOn() then
         -- CheckinAmount 0 turns the daily reward off outright (zeroOff): no zero-value credit, no
         -- consumed index, no receipt. Survival milestones have their own amounts and keep running.
         -- A CheckinAmountSteps list that is not valid keeps it off the same way (R.amountFor).
         return "checkin_disabled"
     end
-    if R.isBackdated(c, c.day) then
+    if kept or R.isBackdated(c, c.day) then
         -- The server clock / reset hour moved the reward day back behind what this account was
         -- already paid, and that day is no longer in its own window: pay nothing rather than pay
         -- a day twice. Moving forward again restores normal service.
@@ -523,13 +518,11 @@ local function pushIfChanged(player, username, ms, day, cur)
         if last ~= false then R.pushState(player, ms) end
         return
     end
-    local at = rewardMs(username, ms)
-    if at ~= ms then day = R.dayKey(at) end
-    touchDay(username, c, day)
-    local can = blockedReason(username, c, cur) == nil
+    local kept = touchDay(username, c, day, ms)
+    local can = blockedReason(username, c, cur, kept) == nil
     if last and can == last.canClaim
         and (not can or (c.day == last.day and c.claimedCount == last.claimed))
-        and (c.streakDay ~= day or last.counted == day) then
+        and (c.streakDay ~= c.day or last.counted == c.day) then
         return
     end
     R.pushState(player, ms)
@@ -642,8 +635,7 @@ function R.state(username, ms)
     if not md then return nil, "not_ready" end
     local c, claimErr = claim(username)
     if c == nil then return nil, claimErr end
-    ms = rewardMs(username, ms)
-    touchDay(username, c, R.dayKey(ms))
+    local kept = touchDay(username, c, R.dayKey(ms), ms)
     local prog, survivalErr = progressOf(username)
     local day = c.day
     local limit = R.dailyLimit()
@@ -658,7 +650,7 @@ function R.state(username, ms)
     local cap = EC.sandbox("CheckinServerDailyCap", 0)
     local bucket = R.rollupPeek(day, R.CURRENCY)
     local paidToday = bucket and bucket.checkinTotal or 0
-    local blocked = blockedReason(username, c, Cfg and Cfg.currency and Cfg.currency(R.CURRENCY) or nil)
+    local blocked = blockedReason(username, c, Cfg and Cfg.currency and Cfg.currency(R.CURRENCY) or nil, kept)
     return {
         day = day,
         amount = amount,
@@ -672,7 +664,7 @@ function R.state(username, ms)
         intervalMs = intervalMs,
         canClaim = blocked == nil,
         blockedReason = blocked,
-        nextResetMs = R.nextResetMs(ms),
+        nextResetMs = R.nextResetMs(kept and ms + DAY_SLIP_MS or ms),
         serverCap = cap,
         serverPaidToday = paidToday,
         -- the login streak: the run as it stands today, the longest one, and whether today counted

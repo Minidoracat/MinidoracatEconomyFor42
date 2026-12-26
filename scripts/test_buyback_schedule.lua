@@ -1677,7 +1677,8 @@ end)()
     local tooMany = buy(buyer, "rk", 3)
     local from = #ctx.sent() + 1
     local one, two = buy(buyer, "rk", 1), buy(buyer, "rk", 1, "cat")
-    local shared, lists = heard("shop.list", from, alt), #heard("shop.list", from)
+    local lists, twins = #heard("shop.list", from), heard("shop.stock", from, alt)
+    local own, others = heard("shop.stock", from, buyer), heard("shop.stock", from, other)
     ctx.setNow(day + p.minutes[2] * MIN)
     local later, coins, twin = buy(buyer, "rk", 1), buy(buyer, "rk", 1, "cat"), buy(alt, "rk", 1)
     local free = buy(other, "rk", 2)
@@ -1688,9 +1689,10 @@ end)()
     check(tooMany.error == "player_cap" and one.ok and two.ok and two.mine == 2 and later.error == "player_cap" and coins.error == "player_cap"
         and S.principal(alt) == S.principal(buyer) and twin.error == "player_cap" and free.ok and fresh2.ok and fresh2.mine == 2,
         "RK-10: a player who bought the limit in the morning is refused at the next restock in either currency and through another login of the same wallet, while others buy; the next day it is open again")
-    check(#shared == 2 and lists == 2 and findRow(shared[2], "rk").mine == 2 and shared[2].account == S.principal(buyer)
-        and shared[2].unclaimed == nil,
-        "RK-22: each purchase sends the other login on that wallet its new list, and nobody else; the list leaves that login's mail count alone")
+    check(lists == 0 and #twins == 2 and #own == 2 and #others == 2 and twins[1].mine == 1 and twins[2].mine == 2 and own[2].mine == 2
+        and others[1].mine == nil and others[2].mine == nil and twins[2].remaining == others[2].remaining
+        and twins[2].shopSeq == others[2].shopSeq and twins[2].through == others[2].through and own[2].shopSeq == others[2].shopSeq,
+        "RK-22: each purchase brings the new count to every login on that wallet with the shared row, and to nobody else")
 
     -- without a restock: beside a shared total, and on its own
     assert(cmd(boss, "admin.catalog", { action = "set", id = "rk", restockSchedule = "", dailyCap = 3, revision = Shop.revision() }).ok)
@@ -1700,12 +1702,15 @@ end)()
     local shared = rowFor(other)
     assert(cmd(boss, "admin.catalog", { action = "set", id = "rk", dailyCap = 0, revision = Shop.revision() }).ok)
     ctx.setNow(day + 3 * DAY + 1000)
+    from = #ctx.sent() + 1
     local e, f = buy(buyer, "rk", 2), buy(buyer, "rk", 1)
+    local alone = heard("shop.stock", from, alt)
     local open = rowFor(buyer)
     local sold = cmd(boss, "admin.report", { days = 1, currency = "survivor" }).shop.rows[1]
     check(sold.sku == "rk" and sold.cap == 2 and sold.scope == "player" and sold.capDays == 1 and a.ok and b.error == "player_cap" and c.error == "daily_cap" and d.ok and shared.remaining == 0 and shared.used == nil
-        and shared.dailyCap == 3 and shared.mine == 1 and e.ok and f.error == "player_cap" and open.remaining == nil and open.mine == 2 and open.rs == nil,
-        "RK-11: the per-player limit also holds beside a shared total that is all out at the reset, and alone when the total is unlimited, which the report counts as a per-player cap")
+        and shared.dailyCap == 3 and shared.mine == 1 and e.ok and f.error == "player_cap" and open.remaining == nil and open.mine == 2 and open.rs == nil
+        and #alone == 1 and alone[1].mine == 2 and alone[1].remaining == nil,
+        "RK-11: the per-player limit also holds beside a shared total that is all out at the reset, and alone when the total is unlimited, which the report counts as a per-player cap and the wallet's other login hears of")
 end)()
 
 ;(function()

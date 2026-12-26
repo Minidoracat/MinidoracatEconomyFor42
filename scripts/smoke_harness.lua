@@ -1365,6 +1365,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: who had left before the 
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 28   -- +28: the shop's sale side dealt out by a daily random restock, the per-player limit and its notices (RK-1..27, GV-4b)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: a server-wide row tells a player their own shares, the largest catalog edit keeps every row (SD-15), a command and a repeated order answered after the host clock goes back
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 6    -- +6: review of those: the reward day and the time in it over a clock set back (RH-26..28), a new connection's options (RC-17), the buyer's own count on the shared row (scenario 39, RK-28)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: the catch-up rate and what a refused open costs (scenario 12), a clock set back by hours (RH-29)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -1864,6 +1865,21 @@ fire("OnTickEvenPaused")
 check(X.queuedLines() == 70 and #ev.lines == beforeLines + 50, "one tick writes exactly MAX_LINES_PER_TICK lines, oldest file first")
 fire("OnTickEvenPaused"); fire("OnTickEvenPaused")
 check(X.queuedLines() == 0 and #files[X.receiptsPath("bulk", nowMs)].lines == 60, "queue drains over the following ticks; every receipt landed")
+do  -- 佇列很長時一個 tick 寫 500 行；開不了檔的那一次最多少 50 行，跟平常一樣
+    local path = "MinidoracatEconomy/receipts/budget/202609.json"
+    for i = 1, 1051 do X.enqueue(path, "budget " .. i) end
+    writerDeny[path] = true
+    fire("OnTickEvenPaused")
+    writerDeny[path] = nil
+    local refused = X.queuedLines()
+    fire("OnTickEvenPaused")
+    local caught, wrote = X.queuedLines(), files[path] and #files[path].lines
+    fire("OnTickEvenPaused")
+    check(refused == 1001 and caught == 501 and wrote == 500 and X.queuedLines() == 451,
+        "a queue of more than 1,000 lines is written 500 a tick and 50 again below that; a file that does not open once costs 50 lines, not 500 ("
+        .. refused .. " / " .. caught .. " / " .. X.queuedLines() .. ")")
+    assert(proofSettle(20) == 0)
+end
 
 -- ===== 情境十三：日切、心跳、寫檔失敗不卡佇列 =====
 io.write("scenario 13: day rollover, heartbeat, writer failure\n")
@@ -13258,11 +13274,17 @@ nowMs = nowMs - 1800000                      -- half an hour back, over the rese
 fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", ann2, {})
 local kept, page = claims["rh-ann"].day == newDay and claims["rh-ann"].playedMs == stood, lastSent("rewards.state")
 kept = kept and page and page.args.day == newDay and page.args.playedMs == stood and page.args.nextResetMs > nowMs + 1800000
+local annMoney = L.getBalance("rh-ann", "survivor").available
+fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.checkin", ann2,
+    { day = newDay, rewardIndex = claims["rh-ann"].claimedCount + 1, requestId = "rh-slip" })
+local early = lastSent("rewards.checkin")
+kept = kept and early and early.args.ok == false and early.args.error == "day_reverted"
+    and L.getBalance("rh-ann", "survivor").available == annMoney
 nowMs = nowMs + 1860000                      -- and put right one minute later
 fire("OnTickEvenPaused")
 drain()
 check(kept and stood >= 300000 and claims["rh-ann"].day == newDay and claims["rh-ann"].playedMs == stood + 60000,
-    "RH-26: a clock set back over the reset takes nobody out of the new day: a page read in between shows it, and its connected time goes on")
+    "RH-26: a clock set back over the reset takes nobody out of the new day: a page read in between shows it, a claim waits, and its connected time goes on")
 
 nowMs = R.nextResetMs(nowMs) - 120000
 fire("OnTickEvenPaused")                     -- the last tick before the reset
@@ -13282,8 +13304,31 @@ nowMs = nowMs - 1800000
 fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", newcomer, {})
 nowMs = nowMs + 1860000
 fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", newcomer, {})
-check(claims["rh-new"].playedMs == 60000,
-    "RH-28: a clock set back right after a player joined, and put right, counts the minute that passed (" .. tostring(claims["rh-new"].playedMs) .. ")")
+local first = claims["rh-new"].playedMs
+nowMs = nowMs + 45000                        -- back as another object before the next tick, 45 seconds later
+newcomer = fakePlayer("rh-new")
+onlinePlayers = { ann2, bob, newcomer }
+fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", newcomer, {})
+nowMs = nowMs - 1800000
+fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", newcomer, {})
+nowMs = nowMs + 1805000
+fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", newcomer, {})
+check(first == 60000 and claims["rh-new"].playedMs == 65000,
+    "RH-28: a clock set back right after a player joined, or joined again, and put right counts the time that passed since, not the time away ("
+    .. tostring(first) .. ", " .. tostring(claims["rh-new"].playedMs) .. ")")
+nowMs = R.nextResetMs(nowMs) + 600000
+fire("OnTickEvenPaused")
+local nextDay = claims["rh-ann"].day
+nowMs = nowMs - 7200000                      -- two hours back: the day goes back with it
+fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", ann2, {})
+local wentBack = claims["rh-ann"].day
+nowMs = nowMs + 6300000                      -- a quarter of an hour before the reset
+fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", ann2, {})
+local before = claims["rh-ann"].day
+nowMs = nowMs + 960000
+fire("OnTickEvenPaused")
+check(nextDay == R.dayKey(nowMs) and wentBack < nextDay and before == wentBack and claims["rh-ann"].day == nextDay,
+    "RH-29: a clock set back by hours takes the day back, and the day turns again at the reset, not before")
 onlinePlayers = wasOnline
 fire("OnTickEvenPaused")
 drain()
@@ -21971,11 +22016,11 @@ check(emptied.ok == true and emptied.extra ~= nil and emptied.extra.count == 2 a
     and Shop.fileStatus().errorCode == nil and string.find(fileText(), "bandage", 1, true) == nil
     and #cmd(zed, "shop.list").items == 0,
     "SD-13: removing every row leaves an empty catalog, and a restart does not write the default items back")
--- 一次改 1,000 件、每件 17 欄全改（最大的一次批改，51,000 行紀錄）：一行都不少，同一個 tick 稍早那筆交易的紀錄也在
+-- 一次改 1,000 件、每件 18 欄全改（最大的一次批改，54,000 行紀錄）：一行都不少，同一個 tick 稍早那筆交易的紀錄也在
 do
     local wide = {}
     for i = 1, Shop.MAX_SKUS do
-        wide[i] = { id = "h" .. i, item = "Base.Twine", qty = 1, category = "x", dailyCap = 5, buybackCap = 9,
+        wide[i] = { id = "h" .. i, item = "Base.Twine", qty = 1, category = "x", dailyCap = 5, buybackCap = 9, buybackSchedule = "R:3:3:3:3:0:1439:120",
             prices = { survivor = { price = 7, bidPrice = 1 } } }
     end
     catalog(wide)
@@ -21989,7 +22034,7 @@ do
     local paid = L.credit("sd-witness", "survivor", 77, "SYSTEM_MINT", { requestId = "sd-witness", reasonCode = "t" })
     local batch = cmd(boss, "admin.catalog", { action = "batch", ids = ids, revision = Shop.revision(), reason = "sd wide",
         fields = { qty = 2, category = "y", dailyCap = 9, enabled = false, name = "Rope", dailyCapScope = "global", perPlayerCap = 3,
-            restockSchedule = "R:3:3:3:3:0:1439:120", buybackTimes = "R:3:3:3:3:0:1439:120",
+            restockSchedule = "R:3:3:3:3:0:1439:120", buybackTimes = "", buybackCap = 8,
             prices = { survivor = { price = 90, bidPrice = 3, enabled = false, buyback = true },
                 cat = { price = 90, bidPrice = 3, enabled = false, buyback = true } } } })
     local queued = X.queuedLines()
@@ -21998,10 +22043,10 @@ do
     local events, overflow, seen = files[eventsFile].lines, false, 0
     for i = eventsBefore + 1, #events do if string.find(events[i], '"type":"admin.catalog"', 1, true) then seen = seen + 1 end end
     for i = logged + 1, #logLines do if string.find(logLines[i], "overflow", 1, true) then overflow = true end end
-    check(paid.ok and batch.ok and batch.extra.count == 1000 and batch.extra.changes == 17000 and queued * 2 < X.MAX_QUEUE_LINES and left == 0
+    check(paid.ok and batch.ok and batch.extra.count == 1000 and batch.extra.changes == 18000 and queued * 2 < X.MAX_QUEUE_LINES and left == 0
         and receipt ~= nil and #receipt.lines == 1 and string.find(events[eventsBefore + 1], paid.txId, 1, true) ~= nil
-        and seen == 17000 and #events - eventsBefore >= 34001 and #files[auditFile].lines - auditBefore == 17000 and not overflow,
-        "SD-15: 1,000 products times all 17 fields in one edit lose no row: the payment made just before it and all 51,000 rows of the edit are in the files ("
+        and seen == 18000 and #events - eventsBefore >= 36001 and #files[auditFile].lines - auditBefore == 18000 and not overflow,
+        "SD-15: 1,000 products times all 18 fields in one edit lose no row: the payment made just before it and all 54,000 rows of the edit are in the files ("
         .. tostring(batch.error) .. ", " .. queued .. " queued, " .. (#events - eventsBefore) .. " events, " .. (#files[auditFile].lines - auditBefore) .. " audits)")
 end
 Cfg.setOption("ShopMaxItems", nil, "sd-admin")

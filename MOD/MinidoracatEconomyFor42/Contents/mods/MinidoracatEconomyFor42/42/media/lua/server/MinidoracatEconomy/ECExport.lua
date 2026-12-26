@@ -10,8 +10,8 @@
 -- Engine facts (stage A): getFileWriter appends in UTF-8 (LuaManager.java:6729-6761); writeln uses
 -- System.lineSeparator() (CRLF on Windows, LF on Linux; LuaManager.java:12762-12765); close() is the
 -- only flush. Cost is almost entirely string building (A2): a tick may write at most
--- MAX_LINES_PER_TICK lines, the rest waits in the queue. Files are append-only and never deleted
--- by Lua (no delete API); the companion / server owner rotates them.
+-- MAX_LINES_PER_TICK lines (CATCH_UP_LINES while a long queue waits), the rest stays in the queue.
+-- Files are append-only and never deleted by Lua (no delete API); the companion / server owner rotates them.
 
 if not MinidoracatEconomy or not MinidoracatEconomy.Ledger then
     require "MinidoracatEconomy/ECLedger"
@@ -31,7 +31,7 @@ X.MAX_LINES_PER_TICK = 50
 X.CATCH_UP_LINES = 500              -- per tick instead while more than twice as many wait
 X.HEARTBEAT_INTERVAL_MS = 60000
 -- Hard bound: beyond this the oldest lines are dropped and logged. One edit of the whole catalog queues
--- up to 51,000 within a single tick (1,000 products, 17 fields, three lines each); this holds two of them.
+-- up to 54,000 within a single tick (1,000 products, 18 fields, three lines each); this holds two of them.
 X.MAX_QUEUE_LINES = 120000
 X.AUDIT_RING = 500                  -- admin operations kept in ModData for the panel (spec 19.2 / 20)
 X.AUDIT_REASON_CHARS = 40           -- ModData is readable by every client: only a reason prefix (spec 19.3.7)
@@ -206,12 +206,16 @@ function X.flush(...)
         entry.waiting = not over and "folder" or size == nil and "end" or nil
         if entry.waiting == "end" then warnOnce(entry.path, "the end of " .. entry.path .. " cannot be read; its new rows wait") end
         local held = heldBack(entry.path, last)
-        local take = (entry.waiting or held) and 0 or math.min(n, budget - processed)
+        local take, refused = (entry.waiting or held) and 0 or math.min(n, budget - processed), false
         if take > 0 then
             local writer
             local called, success = pcall(function()
                 writer = openWriter(entry.path)
-                if not writer then return false end
+                if not writer then
+                    -- catching up loses no more to a refused open: one plain budget, then the next tick
+                    refused, take = true, math.min(take, X.MAX_LINES_PER_TICK)
+                    return false
+                end
                 -- a last row without its line end (a crash, an editor) would take the next one onto its line
                 if size == false then writer:write("\n") end
                 local least = (bytes or 0) + (size == false and 1 or 0)
@@ -245,7 +249,7 @@ function X.flush(...)
         end
         if #entry.lines == 0 then
             queueIndex[entry.path] = nil
-        elseif entry.waiting or held then
+        elseif entry.waiting or held or refused then
             waiting[#waiting + 1] = entry
         else
             queue[#queue + 1] = entry
