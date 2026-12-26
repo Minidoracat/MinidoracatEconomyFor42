@@ -1974,27 +1974,24 @@ end)()
     pump()
     check(kept and quiet and held2 and #toasts == n + 1 and toasts[#toasts] == "Shop_RestockedOne|Saw",
         "RK-27: a wallet's own list lost on the way is read again before the notice shows, and a read that never answers holds it only until it times out")
-    -- the own count is still owed: no word of a product with a personal limit until it is there
+    -- the wallet's own count comes with the sale itself, whichever login bought: no list is needed for it
     n = #toasts
     ctx.setNow(ctx.now() + 31 * MIN)
-    shelf(11, { sale("Saw"), sale("Pen", { perPlayerCap = 1 }) })
+    shelf(11, { sale("Axe", { remaining = 4 }), sale("Saw"), sale("Pen", { perPlayerCap = 2 }) })
     pump()
-    server("shop.restocked", { account = "a", ids = { "Pen", "Saw" }, through = 13 })
-    server("shop.stock", { revision = "r", shopSeq = 13, through = 11, id = "Pen", remaining = 4 })
-    server("shop.list", { ok = true, account = "a", revision = "r", shopSeq = 12, through = 11, items = { sale("Saw"), sale("Pen", { perPlayerCap = 1, mine = 1 }) },
-        buyback = { byCurrency = {} } })
+    asked = 0
+    server("shop.restocked", { account = "a", ids = { "Pen" }, through = 13 })
+    server("shop.stock", { revision = "r", shopSeq = 12, through = 11, id = "Pen", remaining = 4, mine = 2 })
+    server("shop.stock", { revision = "r", shopSeq = 13, through = 12, id = "Pen", remaining = 3 })      -- somebody else
     pump()
-    local still = #toasts == n
-    for _ = 1, 2 do advance(1000); pump() end                  -- the read goes out, and nobody answers it
-    advance(9000)
-    pump()
-    local plain = #toasts == n + 1 and toasts[#toasts] == "Shop_RestockedOne|Saw"
-    ctx.setNow(ctx.now() + 31 * MIN)
-    shelf(14, { sale("Axe", { remaining = 4 }), sale("Saw"), sale("Pen", { perPlayerCap = 1 }) })
+    local pen = C.shop.items[3]
+    local full = #toasts == n and pen.mine == 2 and pen.remaining == 3
     server("shop.restocked", { account = "a", ids = { "Pen" }, through = 14 })
+    pen.mine = 1
+    server("shop.stock", { revision = "r", shopSeq = 14, through = 13, id = "Pen", remaining = 2 })
     pump()
-    check(still and plain and toasts[#toasts] == "Shop_RestockedOne|Pen",
-        "RK-28: while the wallet's own count is still owed, the notice leaves out what has a personal limit, and names it again once a list came")
+    check(full and asked == 0 and #toasts == n + 1 and toasts[#toasts] == "Shop_RestockedOne|Pen",
+        "RK-28: a purchase by another login of this wallet brings this player's own count along, and what they bought up is not announced")
     -- what changed while the notice waited for its half hour
     n = #toasts
     server("shop.restocked", { account = "a", ids = { "Axe", "Saw" }, through = 10 })
@@ -2007,7 +2004,7 @@ end)()
     server("shop.restocked", { account = "a", ids = { "Axe", "Saw" }, through = 10 })
     local once = sale("Axe")
     once.rs = nil
-    shelf(15, { once, sale("Saw"), sale("Pen", { perPlayerCap = 2, mine = 2 }) })
+    shelf(21, { once, sale("Saw"), sale("Pen", { perPlayerCap = 2, mine = 2 }) })
     pump()
     check(closed and #toasts == n + 1 and toasts[#toasts] == "Shop_RestockedOne|Saw",
         "RK-25: a currency closed or a restock taken off while the notice waited keeps the product out of it")

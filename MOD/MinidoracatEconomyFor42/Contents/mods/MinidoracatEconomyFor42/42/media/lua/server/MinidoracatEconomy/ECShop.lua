@@ -1120,9 +1120,12 @@ S.addTick(function()
 end)
 
 -- A global-cap SKU changes for everyone the moment anyone buys it: send that one row's
--- remaining instead of pushing the whole catalog to every player on every purchase.
-local function pushStock(id, remaining)
-    S.broadcast("shop.stock", stamp({ id = id, remaining = remaining, revision = Shop.revision() }, true))
+-- remaining instead of pushing the whole catalog to every player on every purchase. Only the wallet
+-- that bought also gets its own count (`mine`), so no client is left with the one without the other.
+local function pushStock(id, remaining, account, mine)
+    local push, own = stamp({ id = id, remaining = remaining, revision = Shop.revision() }, true), { mine = mine }
+    for k, v in pairs(push) do own[k] = v end
+    S.forEachOnline(function(p, name) S.reply(p, "shop.stock", name == account and own or push) end)
 end
 
 -- Both edits verify the snapshot and the disk before writing a candidate list. The loaded
@@ -1659,7 +1662,7 @@ function Shop.buy(player, args)
         capScope = sku.dailyCapScope, cap = sku.dailyCap, usedAfter = used + count, lifetimeUsed = lifetimeUsed,
     })
     if left and sku.dailyCapScope == "global" then
-        pushStock(sku.id, left - count)
+        pushStock(sku.id, left - count, username, mine + count)
     end
     local out = {
         ok = true, txId = res.txId, mailId = entry.id, item = sku.item, qty = sku.qty * count, count = count,

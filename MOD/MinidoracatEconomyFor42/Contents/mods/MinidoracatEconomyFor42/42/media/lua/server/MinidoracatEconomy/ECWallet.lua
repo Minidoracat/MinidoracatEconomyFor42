@@ -78,7 +78,7 @@ end
 -- before its reply leaves the server, so reading before that watermark reached disk would answer
 -- with the state *before* the operation - and for the very first record of a month it would open
 -- no file at all and report an empty success. The fence is a watermark, not a flush: the export
--- keeps its 50-lines-per-tick budget and later lines never extend an existing fence.
+-- keeps its per-tick budget and later lines never extend an existing fence.
 
 -- The reply of a finished job. An internal reader (the recovery proof journal) passes
 -- `onComplete` and takes the whole reply itself: raw evidence is never sent to a client, and the

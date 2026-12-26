@@ -50,9 +50,6 @@ local md = nil
 local lastTick = 0
 local upOn = false                -- the daily reward was on at the last reward tick
 local sessions, countedUntil = {}, {} -- object observations, then the shared wallet watermark
--- account -> the reward day and its connected time that a host clock put back over the reset took it
--- from: once the clock is right again that day goes on where it stood
-local laterDay = {}
 -- IsoPlayer -> what the last rewards.state that object was sent said: { canClaim, day, claimed, counted },
 -- or false for an error. nil: it is owed one (never told, a claim reply since, or left). Per
 -- object, not per account: two logins can share the same wallet.
@@ -110,7 +107,7 @@ function R.init(root)
     md.rollups = md.rollups or {}
     md.upDays = md.upDays or {}
     lastTick, upOn = 0, false
-    sessions, countedUntil, laterDay = {}, {}, {}
+    sessions, countedUntil = {}, {}
     told = {}
 end
 
@@ -319,6 +316,13 @@ local function noteUptime(prev, ms, day)
     if ms > from then addUptime(day, ms - from) end
 end
 
+-- The time an account's reward day is read at: a host clock put back a little, over the reset, takes
+-- nobody out of the day already counted to.
+local function rewardMs(username, ms)
+    local counted = countedUntil[username]
+    return counted and counted > ms and counted - ms <= 3600000 and counted or ms
+end
+
 -- Reward-day bucket of one claim record plus the one-shot migration of a pre-N record. Runs at
 -- every read boundary (state, check-in, tick) is an online sighting for this account.
 local function touchDay(username, c, day)
@@ -337,10 +341,8 @@ local function touchDay(username, c, day)
         end
     end
     if c.day ~= day then
-        local later = laterDay[username]
-        laterDay[username] = c.day ~= nil and day < c.day and { day = c.day, playedMs = c.playedMs } or nil
         c.day = day
-        c.playedMs = later and later.day == day and later.playedMs or 0
+        c.playedMs = 0
         c.claimedCount = c.paid[day] or 0    -- back on a day we paid: it keeps what it already got
     end
     if legacy then
@@ -437,7 +439,11 @@ function R.observe(player, ms)
     local username = S.principal(player)
     if username == nil then return false, "not_ready" end
     local anchor = sessions[player]
-    if not anchor then sessions[player] = ms; return true end
+    if not anchor then
+        -- nothing counted yet, but a host clock put back must not make time out of the jump either
+        sessions[player], countedUntil[username] = ms, countedUntil[username] or ms
+        return true
+    end
     anchor = math.max(anchor, countedUntil[username] or anchor)
     if ms <= anchor then sessions[player] = ms; return true end
     local c, err = claim(username)
@@ -517,6 +523,8 @@ local function pushIfChanged(player, username, ms, day, cur)
         if last ~= false then R.pushState(player, ms) end
         return
     end
+    local at = rewardMs(username, ms)
+    if at ~= ms then day = R.dayKey(at) end
     touchDay(username, c, day)
     local can = blockedReason(username, c, cur) == nil
     if last and can == last.canClaim
@@ -634,6 +642,7 @@ function R.state(username, ms)
     if not md then return nil, "not_ready" end
     local c, claimErr = claim(username)
     if c == nil then return nil, claimErr end
+    ms = rewardMs(username, ms)
     touchDay(username, c, R.dayKey(ms))
     local prog, survivalErr = progressOf(username)
     local day = c.day
