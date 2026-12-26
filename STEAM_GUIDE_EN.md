@@ -604,6 +604,7 @@ With companion files in the old folder nothing is copied automatically, so that 
 [*] [b]Not every modded item can be traded[/b]: skipping review only lifts the category restriction on eligible items. Item type and state checks still apply.
 [*] [b]Protection has limits[/b]: see "Protection" under "Economy terminals".
 [*] [b]Radio voice[/b]: not private chat, see "Market radio" under "Terminal and market radio settings".
+[*] [b]Letters after a crash[/b]: in rare cases, what is handed over again after a server crash may not be right; please have an admin make up for it by hand.
 [*] [b]No backup feature[/b]: apart from World save assist, this mod never changes server settings or forces extra saves; for what to back up, see the FAQ "Server owners: is there a backup feature?".
 [*] [b]Can't be removed from a world that has used it[/b]: every player would be unable to load the world; this is vanilla B42 behavior, see the FAQ "Server owners: can I remove this mod from a world that has used it?".
 [/list]
