@@ -807,6 +807,18 @@ handlers["mail.claimAll"] = function(args)
     notify(C.mailListeners, "mail", "claimAll", args)
 end
 
+-- The mark a claim leaves in the character's save (ECRecovery anchorClaim), on this side too: the client sends its copy
+-- of the character's data back whole. The main seat's own, whichever seat is current.
+handlers["mail.mark"] = function(args)
+    local player = getSpecificPlayer(0)
+    if not player then return end
+    local data = player:getModData()
+    local own = type(data[EC.PLAYER_MODDATA_KEY]) == "table" and data[EC.PLAYER_MODDATA_KEY] or {}
+    if type(own.marks) ~= "table" then own.marks = {} end
+    own.marks[args.mark] = true
+    data[EC.PLAYER_MODDATA_KEY] = own
+end
+
 function C.requestMail() askSnapshot(mailSnapshot) end
 function C.claimMail(mailId, requestId) send("mail.claim", { mailId = mailId, requestId = requestId }) end
 function C.claimMailBatch(mailIds, requestId)

@@ -6,8 +6,9 @@
 -- anchor of the save that took it (claimSess, claimHours, claimLife; ECRecovery "player
 -- sessions"). The anchor is what lets the login reconciliation (rule three) tell "player save
 -- older than the claim, redeliver" from "player used the item, do nothing". Nothing in the
--- player's own modData decides it: the client can replace that table wholesale
--- (ObjectModDataPacket.java:25-26, 61), so the claim witness it used to hold is retired.
+-- player's own modData can get a letter handed over: the client can replace that table wholesale
+-- (ObjectModDataPacket.java:25-26, 61), so the claim witness it used to hold is retired. A mark
+-- there can only withhold (S.settleMarks).
 -- Stamped items whose entry no longer exists are taken back only when S.isRolledBack says the
 -- claim itself was rolled back (money came back with the world save); anything older is settled.
 -- A letter is built whole before anything is handed over (M.prepare, reused by M.claim): a copy
@@ -277,7 +278,7 @@ local function reopen(o, entry)
     entry.qty = #availableUnits(entry)
     entry.claimedAt = nil
     entry.claimHours, entry.claimSess, entry.claimLife, entry.lifeBreak = nil, nil, nil, nil
-    entry.claimEpoch, entry.brkE, entry.brkS = nil, nil, nil
+    entry.claimEpoch, entry.brkE, entry.brkS, entry.claimMark = nil, nil, nil, nil
     entry.proof = nil
 end
 
@@ -1690,6 +1691,7 @@ function M.firstSight(player, login, session)
         settleUnseenDeath(d.player, login, R.session(d.player), d.unverified)
     end
     local ms = EC.now()
+    S.settleMarks(player, login)
     R.noteStart(login, session)
     -- a save whose hours cannot be read proves nothing either way: its lost claims wait
     if session.h0 ~= nil then settleLostClaims(login, ms) end

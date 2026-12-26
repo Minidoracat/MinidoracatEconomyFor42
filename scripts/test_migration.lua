@@ -453,10 +453,10 @@ do      -- off before the world is up: nothing of Economy loads, and the player 
     local early = assert(loadfile(H.media .. "/server/MinidoracatEconomy/ECServer.lua"))()
     EC.Server, Events, switched = server, events, false
     H.clearSent()
-    local only = #listeners == 1 and listeners[1][1] == "OnClientCommand"
-    if only then listeners[1][2]("SomeOtherMod", "hello", ann, {}); listeners[1][2](EC.COMMAND_MODULE, "hello", ann, {}) end
+    local only = #listeners == 2 and listeners[1][1] == "OnTickEvenPaused" and listeners[2][1] == "OnClientCommand"
+    if only then listeners[1][2](); listeners[2][2]("SomeOtherMod", "hello", ann, {}); listeners[2][2](EC.COMMAND_MODULE, "hello", ann, {}) end
     check(not early.AUTHORITY and early.dispatch == nil and only and told(ann) == 1 and select(2, told(ann)) == "switch",
-        "OFF: a server that starts with the pause marker loads nothing but the answer")
+        "OFF: a server that starts with the pause marker loads nothing but the answer and the look at claim marks")
 end
 do      -- the registry is part of the world, so a registered vanilla console stays protected
     tree(); world("5000", "bob"); boot()

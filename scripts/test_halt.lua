@@ -533,6 +533,113 @@ local function claimed(name)
 end
 local function hello(p) H.setNow(H.now() + 1000); H.fire("OnClientCommand", EC.COMMAND_MODULE, "hello", p, {}); tick() end
 
+-- ===== a character that dies while Economy is off =====
+do
+    -- the character of a save as it comes in again
+    local function back(p)
+        local q = seat(p:getUsername(), p.hours)
+        q.inventory, q.modData = p.inventory, deep(p.modData)
+        return q
+    end
+    -- a start with the pause marker there: only ECServer.lua is loaded, and `offTick` is all that runs of it
+    local function startOff()
+        local server, events, listeners = EC.Server, Events, {}
+        Events = setmetatable({}, { __index = function(_, name) return { Add = function(fn)
+            if name == "OnTickEvenPaused" then listeners[#listeners + 1] = fn end
+        end } end })
+        EC.Server, marker = nil, true
+        local off = assert(loadfile(H.media .. "/server/MinidoracatEconomy/ECServer.lua"))()
+        EC.Server, Events = server, events
+        assert(off.off == "switch" and not off.AUTHORITY and not off.Recovery)
+        return function() H.setNow(H.now() + 50); for _, fn in ipairs(listeners) do fn() end end
+    end
+    -- What ann holds after a pause in which her character dies, or `lives`.
+    local WAYS = {
+        ["with a restart into the pause"] = function(q) local offTick = startOff(); H.setOnline({ q }); offTick(); offTick(); return offTick end,
+        ["in a server paused before she came"] = function(q) marker = true; tick(); online(q); return tick end,
+        ["in a server paused after she came"] = function(q) assert(start()); H.setOnline({ q }); hello(q); marker = true; tick(); tick(); return tick end,
+        ["in a server paused as she comes"] = function(q) assert(start()); H.setOnline({ q }); Rc.session(q); marker = true; tick(); tick(); return tick end,
+        ["paused after another seat's new character"] = function(q)
+            H.fire("OnNewGame", seat("ann")); assert(start())
+            q.inventory.items, q.hours = {}, 21; H.setOnline({ q }); hello(q); hello(q)      -- (she had used the thing up)
+            marker = true; tick(); tick(); return tick
+        end,
+    }
+    local function pause(way, lives)
+        fresh()
+        local p = claimed("ann")
+        H.setOnline({}); tick()
+        local q = back(p)
+        local offTick = WAYS[way](q)
+        if not lives then
+            q.dead = true; offTick()
+            q = seat("ann", 3)
+        end
+        H.setOnline({ q }); offTick()
+        for _ = 1, 2 do assert(start()); q = back(q); H.setOnline({ q }); hello(q); hello(q) end
+        return q.inventory.count("Base.Bandage"), M.unclaimed("ann")
+    end
+    for way in pairs(WAYS) do
+        local n, waiting = pause(way)
+        check(n == 0 and waiting == 0, "HU: a death while Economy is off counts (" .. way .. ")")
+        n, waiting = pause(way, true)
+        check(n == (string.find(way, "seat") and 0 or 1) and waiting == 0, "HU: who lives through it keeps the things, once (" .. way .. ")")
+    end
+    do
+        fresh()
+        local p, id = claimed("ann")
+        H.setOnline({}); tick()
+        local q = back(p)
+        q.dead = true
+        local offTick = startOff()
+        H.setOnline({ q }); offTick()
+        check(world().mailbox.byOwner.ann.entries[id].claimHours == 0, "HU: a character that comes in dead is looked at as well")
+    end
+
+    fresh()
+    H.clearSent()
+    local p, id = claimed("ann")
+    local entry, told = M.entryOf("ann", id), nil
+    for _, sent in ipairs(H.sent()) do if sent.player == p and sent.command == "mail.mark" then told = sent.args.mark end end
+    check(entry.claimMark and p.modData.MinidoracatEconomy.marks[entry.claimMark] and told == entry.claimMark and not p.transmitted,
+        "HU: the client learns the mark without being sent the whole table")
+    marker = true; tick(); tick()
+    local paused = entry.claimHours
+    S.settleMarks(p, "ann")
+    check(paused == 20 and entry.claimHours == 20, "HU: a mark proves nothing of a claim this very character made since it came in")
+
+    -- whose mark it is: the login that claimed, also in the box of the account it shares, and only a claimed letter's
+    local function judged(login, marks, change)
+        entry.claimHours, entry.lifeBreak, entry.claimLogin, entry.state = 20, nil, "ann", "claimed"        -- (each time a character that comes in)
+        world().identity.merged = {}
+        world().mailbox.byOwner.main = nil
+        if change then change() end
+        local q = seat(login)
+        q.modData.MinidoracatEconomy = { marks = marks }
+        S.settleMarks(q, login)
+        local left = q.modData.MinidoracatEconomy.marks
+        return entry.claimHours == 0, type(left) == "table" and count(left)
+    end
+    local mine = { [entry.claimMark] = true, ["1-1"] = true }
+    local own, kept = judged("ann", mine)
+    local other, none = judged("bea", mine)
+    local forged = judged("ann", { ["1-1"] = true }) or judged("ann", "all") or judged("ann", {})
+    check(own and kept == 1 and not other and none == 0 and not forged, "HU: a mark counts for the login that claimed the letter, and marks of no claim are dropped")
+    local function shared()
+        world().mailbox.byOwner.main, world().mailbox.byOwner.ann = world().mailbox.byOwner.ann, nil
+        entry.owner = "main"
+    end
+    local alone = judged("ann", mine, shared)
+    world().mailbox.byOwner.ann, entry.owner = world().mailbox.byOwner.main, "ann"
+    local merged = judged("ann", mine, function() shared(); world().identity.merged.ann = { into = "main" } end)
+    world().mailbox.byOwner.ann, entry.owner = world().mailbox.byOwner.main, "ann"
+    local sibling = judged("ann", mine, function() shared(); world().identity.merged.ann = { into = "main" }; entry.claimLogin = "bea" end)
+    check(merged and not alone and not sibling, "HU: so it does in the box of the account the login shares, for its own claims only")
+    world().mailbox.byOwner.ann, entry.owner = world().mailbox.byOwner.main, "ann"
+    check(not judged("ann", mine, function() entry.state = "unclaimed" end) and not judged("ann", mine, function() entry.lifeBreak = 5 end),
+        "HU: a mark changes nothing on a letter that waits, nor on a claim of a life that was cut off")
+end
+
 -- ===== a list of work, cut between two =====
 -- The marker goes up inside the nth call of owner[name]; the answer puts that function back and gives the calls.
 local function during(owner, name, nth)

@@ -53,6 +53,48 @@ function S.tellOff(player)
     sendServerCommand(player, EC.COMMAND_MODULE, "identity.unverified", { off = S.off })
 end
 
+-- A claim leaves a mark in the character's save, beside the things it handed over (ECRecovery anchorClaim). In a character
+-- that comes in it proves the claim as those things would: hours 0. No death is recorded while Economy is off, so
+-- characters are looked at then as well.
+-- The mark can only withhold: without one the usual rules decide, and nothing may ever be given because of one.
+if S.AUTHORITY then
+    function S.settleMarks(player, login)
+        local p, root = player:getModData()[EC.PLAYER_MODDATA_KEY], ModData.get(EC.MODDATA_KEY)
+        if type(p) ~= "table" or type(p.marks) ~= "table" or type(root) ~= "table" or type(root.mailbox) ~= "table" then return end
+        -- the login's own box, and that of the account it shares (S.groupOf is not there while Economy is off)
+        local merged = type(root.identity) == "table" and root.identity.merged
+        local alias = type(merged) == "table" and merged[login]
+        -- what this very character claimed since it came in may not have reached its save yet
+        local session = S.Recovery and S.Recovery.knownSession(player)
+        local kept = {}
+        for _, name in ipairs({ login, type(alias) == "table" and alias.into or nil }) do
+            local box = root.mailbox.byOwner[name]
+            for _, entry in pairs(box and box.entries or {}) do
+                if entry.state == "claimed" and entry.claimMark and p.marks[entry.claimMark] and (entry.claimLogin or entry.owner) == login then
+                    kept[entry.claimMark] = true
+                    if entry.lifeBreak == nil and not (session and entry.claimSess == session.sid) then entry.claimHours = 0 end
+                end
+            end
+        end
+        p.marks = kept
+    end
+
+    -- While Economy is off, once for each character there.
+    local seen = {}
+    Events.OnTickEvenPaused.Add(function()
+        if not S.off then return end
+        local here, players = {}, getOnlinePlayers()
+        for i = 0, (players and players:size() or 0) - 1 do
+            local player = players:get(i)
+            if player and instanceof(player, "IsoPlayer") and not instanceof(player, "IsoAnimal") and player:getPlayerNum() == 0 then
+                here[player] = true
+                if not seen[player] then S.settleMarks(player, player:getUsername()) end
+            end
+        end
+        seen = here
+    end)
+end
+
 if S.AUTHORITY then
     require "MinidoracatEconomy/ECStorage"
     local ok, state = pcall(EC.Storage.state)

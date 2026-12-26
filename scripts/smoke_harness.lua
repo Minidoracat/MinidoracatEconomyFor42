@@ -29,6 +29,7 @@ local sentCommands = {}          -- sendServerCommand 紀錄：{ player=, module
 local modDataStore = {}          -- ModData.getOrCreate 的持久表（跨「重啟」保留＝模擬已存檔）
 
 function getTimestampMs() return nowMs end
+function ZombRand(n) return math.random(0, n - 1) end
 function isClient() return false end
 function isServer() return true end
 function writeLog(_, text) logLines[#logLines + 1] = text end
@@ -1129,6 +1130,8 @@ function newSave(p, hours)
     local q = fakePlayer(p:getUsername())
     q.x, q.y, q.z, q.role, q.steamId, q.onlineId = p.x, p.y, p.z, p.role, p.steamId, p.onlineId
     q.inventory, q.modData, q.hours = p.inventory, p.modData, hours
+    -- a save from before p's claims has none of their marks
+    if hours <= p.hours and q.modData.MinidoracatEconomy then q.modData.MinidoracatEconomy.marks = nil end
     for i, online in ipairs(onlinePlayers) do if online == p then onlinePlayers[i] = q end end
     return q
 end
@@ -1366,6 +1369,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 28   -- +28: the shop's sale side de
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: a server-wide row tells a player their own shares, the largest catalog edit keeps every row (SD-15), a command and a repeated order answered after the host clock goes back
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: review of those: a claim over a clock set back is answered and paid once (RH-26), and so is the time counted (RH-27), a new connection's options (RC-17), the buyer's own count on the shared row (scenario 39, RK-28)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: the catch-up rate and what refused files cost (scenario 12)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 19   -- +19: a death while Economy is off, and whose claim marks count (scenario HU; RC-29..31 the client's copy of the marks)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -6739,7 +6743,7 @@ check(cmd(zed, "mail.claim", { mailId = four }).ok == true and bandages() == 6,
     "the fourth letter is claimed cleanly")
 -- the older player save (a new session, its hours below the claim's) never saw this claim's items
 local older = fakePlayer("zed"); older.x, older.hours = 101, 5
-older.inventory, older.modData = zed.inventory, zed.modData
+older.inventory, older.modData = zed.inventory, {}
 zed = older
 onlinePlayers = { boss, zed }
 for i = #zed.inventory.items, 1, -1 do
@@ -7468,6 +7472,7 @@ io.write("scenario 42: provenance across escrow and independent saves\n")
         local reload = newSave
         local beforeClaim = copy(seller.modData)
         local parcel = M.add(seller:getUsername(), { item = "Base.Bandage", qty = 5, kind = "shop" })
+        reconcileNow(seller)            -- as before every command
         seller.hours = 10
         assert(M.claim(seller, parcel.id).ok)
         local originalPlayer, originalItems, originalData = copy(seller.modData), {}, {}
@@ -7835,6 +7840,7 @@ io.write("scenario 42: provenance across escrow and independent saves\n")
         local _, seller = fresh()
         local beforeClaim = copy(seller.modData)
         local parcel = M.add(seller:getUsername(), { item = "Base.Bandage", qty = 5, kind = "shop" })
+        reconcileNow(seller)            -- as before every command
         seller.hours = 10
         assert(M.claim(seller, parcel.id).ok)
         assert(cmd(seller, "market.list", { itemIds = { seller.inventory.items[1].id, seller.inventory.items[2].id }, price = 20 }).ok)
@@ -20474,7 +20480,7 @@ check(again6 == 0 and L6.state == "claimed", "MD-6: a wiped claims table and hel
 local d = player("md-d")
 local L7 = letter("md-d", 1)
 assert(M.claim(d, L7.id).ok)
-L7.claimHours, L7.claimSess, L7.claimLife = nil, nil, nil
+L7.claimHours, L7.claimSess, L7.claimLife, L7.claimMark = nil, nil, nil, nil
 drop(d, "Base.Bandage")
 d = newSave(d, 3)
 hello(d)
@@ -20497,6 +20503,7 @@ local e = player("md-e", 10)
 local L8 = letter("md-e", 2)
 assert(M.claim(e, L8.id).ok)
 drop(e, "Base.Bandage")
+e.modData[KEY].marks = nil              -- the hours alone: a mark would answer first
 e = newSave(e, 12)
 hello(e)
 check(e.inventory.count("Base.Bandage") == 0 and L8.state == "claimed",
@@ -25097,8 +25104,10 @@ end)()
 io.write("scenario RC: the client drops a reward state that no longer speaks for this character\n")
 ;(function()
 local saved = { require = require, client = EC.Client, events = Events, isClient = isClient,
-    send = sendClientCommand, getPlayer = getPlayer, getText = getText, v1client = EC.v1 and EC.v1.Client }
+    send = sendClientCommand, getPlayer = getPlayer, getText = getText, v1client = EC.v1 and EC.v1.Client, seat = getSpecificPlayer }
 local added, out = {}, {}
+local seats = { [0] = { AnotherMod = 1 }, { AnotherMod = 2 } }      -- each seat's modData; the second one was drawn last
+getSpecificPlayer = function(n) return seats[n] and { getModData = function() return seats[n] end } or nil end
 Events = setmetatable({}, { __index = function(_, name)
     return { Add = function(fn) added[name] = fn end, Remove = function() end }
 end })
@@ -25152,6 +25161,22 @@ local early = C.rewards ~= nil and C.rewards.seq == 10
 server("hello.ack", { unclaimed = 0 })
 check(rehello and early and C.rewards ~= nil and C.rewards.seq == 10,
     "RC-5: a refused player that respawns verified keeps the reward state that lands ahead of hello.ack")
+do
+    local main, other = seats[0], getPlayer
+    getPlayer = function() return getSpecificPlayer(1) end
+    main.MinidoracatEconomy = { pendingOuts = { own = 1 } }
+    server("mail.mark", { mark = "5-1" }); server("mail.mark", { mark = "6-2" })
+    local own = main.MinidoracatEconomy
+    check(main.AnotherMod == 1 and own.pendingOuts.own == 1 and own.marks["5-1"] and own.marks["6-2"] and not seats[1].MinidoracatEconomy,
+        "RC-29: a claim's mark joins this side's copy of the main seat's data, which keeps the rest")
+    server("hello.ack", { unclaimed = 0 })
+    getPlayer = other
+    check(own.pendingOuts.own == 1 and own.marks and own.marks["5-1"] and own.marks["6-2"], "RC-30: the answer to an earlier hello that comes after a mark leaves it there")
+    seats[0] = nil
+    server("mail.mark", { mark = "7-3" })
+    check(not C.identityUnverified, "RC-31: a mark that comes when there is no character is left alone")
+    seats[0] = main
+end
 server("mail.claim", { unclaimed = 3 })
 local toastsBefore = toasts
 server("identity.unverified", { seq = 7 })   -- a refusal sent before the verification that pushed seq 10
@@ -25446,7 +25471,7 @@ do  -- OFF: the server runs no economy this session (args.off); this login was r
     check(not C.offReason and not C.identityUnverified and out[#out] == "hello", "OFF-4: the next session asks again")
 end
 require, EC.Client, Events, isClient = saved.require, saved.client, saved.events, saved.isClient
-sendClientCommand, getPlayer, getText = saved.send, saved.getPlayer, saved.getText
+sendClientCommand, getPlayer, getText, getSpecificPlayer = saved.send, saved.getPlayer, saved.getText, saved.seat
 if EC.v1 then EC.v1.Client = saved.v1client end
 end)()
 

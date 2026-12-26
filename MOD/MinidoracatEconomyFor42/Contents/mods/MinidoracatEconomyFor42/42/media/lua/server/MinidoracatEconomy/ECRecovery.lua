@@ -409,7 +409,8 @@ end
 
 -- The retired claim-witness table (`claims`) is dropped on sight: the client can replace this
 -- whole table (ObjectModDataPacket.java:61, KahluaTableImpl.java:292-294), so nothing it holds
--- decides a delivery any more. Only pendingOuts stays - as a pointer that makes the server look.
+-- gets anything delivered any more. pendingOuts stays as a pointer that makes the server look, and
+-- marks can only withhold (S.settleMarks).
 function R.playerData(player)
     local t = player:getModData()
     local p = t[EC.PLAYER_MODDATA_KEY]
@@ -852,7 +853,8 @@ end
 -- The player's own modData is written by its client, wholesale: ObjectModDataPacket is handled
 -- on the server (ObjectModDataPacket.java:25-26), its load wipes and replaces the table
 -- (KahluaTableImpl.java:292-294) and objectType 2 resolves ANY online player
--- (MovingObject.java:111-113). So no decision below reads it. What decides is server data:
+-- (MovingObject.java:111-113). So no decision below reads it, but for the marks of claims, which
+-- can only withhold a delivery (S.settleMarks). What decides is server data:
 --   * a session is one server-side player object. Its h0 is the hoursSurvived the save was
 --     loaded with (IsoPlayer.java:1230), taken on the first tick the object is seen; the server
 --     only ever adds to it (GameTime.java:519, 540-546), so "save hours < claim hours" proves
@@ -890,6 +892,11 @@ function R.session(player)
         if not ok then EC.log("return check failed for " .. S.claimedName(player) .. ": " .. tostring(err)) end
     end
     return s
+end
+
+-- A lookup only: R.session makes one.
+function R.knownSession(player)
+    return sessions[player]
 end
 
 -- The largest per-tick hours step seen over the last minute or two (fast-forward widens it), and
@@ -1256,6 +1263,13 @@ function R.anchorClaim(entry, player, login, ...)
     entry.claimLife = R.life(login)
     entry.lifeBreak = nil
     if not fromProof then
+        -- into the same save as the things themselves (S.settleMarks). The client sends its whole copy back now and
+        -- then and has to know the mark, but not through R.transmit: that would drop what other mods keep only there.
+        local p = R.playerData(player)
+        if type(p.marks) ~= "table" then p.marks = {} end
+        entry.claimMark = ZombRand(1000000000) .. "-" .. entry.claimSeq
+        p.marks[entry.claimMark] = true
+        S.reply(player, "mail.mark", { mark = entry.claimMark })
         local child = type(entry.parentMailId) == "string"
         ledger({ k = "claim", l = login, m = entry.id, o = entry.owner, s = entry.claimSeq,
             h = numText(entry.claimHours), life = entry.claimLife, p = child and entry.parentMailId or nil,

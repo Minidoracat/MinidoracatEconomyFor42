@@ -95,10 +95,11 @@ def iter_files(root, exts):
 
 
 # ---- 身分入口（第 12b 項）----
-# 原登入名由 ECIdentity 核對玩家物件；ECServer 只用於在線比對與日誌。
+# 原登入名由 ECIdentity 核對玩家物件；ECServer 只用於在線比對、日誌，與停用時（沒有 ECIdentity）看領信記號：
+# 記號只會讓信不再補，拿來放行就不能用這個名字。
 IDENTITY_MODULE = "ECIdentity.lua"
 IDENTITY_ONLINE_OK = {"ECIdentity.lua", "ECServer.lua"}
-IDENTITY_BASELINE = {"ECServer.lua": 3}
+IDENTITY_BASELINE = {"ECServer.lua": 4}
 # ---- recovery 以登入名為範圍（第 12c 項）----
 # receipt／hold／journal／pendingOuts 屬於單一存檔（登入名）；帳號可能有多個登入名，拿帳號去找
 # 在線玩家會用 A 角色的背包判斷 B 存檔的 pending（合併設計 §3、§9-5、§9-9）。
