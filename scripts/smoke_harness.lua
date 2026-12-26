@@ -1370,6 +1370,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: a server-wide row tells 
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: review of those: a claim over a clock set back is answered and paid once (RH-26), and so is the time counted (RH-27), a new connection's options (RC-17), the buyer's own count on the shared row (scenario 39, RK-28)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: the catch-up rate and what refused files cost (scenario 12)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 19   -- +19: a death while Economy is off, and whose claim marks count (scenario HU; RC-29..31 the client's copy of the marks)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: the records of a tick are written at its end too, a pause in the middle of it or not, within its one share (scenario HU)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")

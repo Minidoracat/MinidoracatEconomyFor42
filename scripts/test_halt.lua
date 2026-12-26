@@ -652,11 +652,54 @@ local function deposit(id, points)
     disk[Ex.DIR .. "/" .. id .. ".json"] = EC.jsonEncode({ orderId = id, username = "ann", currency = "cat",
         points = points, amount = points, rateSnapshot = 1, rateVersion = 1 })
 end
+do      -- `quit` ends the process between two ticks, with the world saved and no event for Lua
+    fresh()
+    deposit("dep-0", 100)
+    local flush, writes = X.flush, 0
+    X.flush = function(...) writes = writes + 1; return flush(...) end
+    tick(Ex.POLL_MS + 1)
+    X.flush = flush
+    local tx = (Ex.order("dep-0") or {}).txId
+    check(tx and rows('"txId":"' .. tx .. '"') == 3 and X.queuedLines() == 0 and writes == 1,
+        "HU: what a tick pays is on the disk when that tick ends, written in one go")
+
+    -- a tick that pays a lot, with records of an earlier payment waiting
+    fresh()
+    local bob = seat("bob", 1); H.setOnline({ bob }); for _ = 1, 3 do tick() end
+    local paid = L.credit("bob", "cat", 30, "SYSTEM_MINT", { kind = "MINT", reasonCode = "CHECKIN_REWARD", requestId = "probe" })
+    for i = 1, Ex.FILES_PER_POLL do deposit("dep-" .. i, 100) end
+    local before, enqueue, added = X.queuedLines(), X.enqueue, 0
+    X.enqueue = function(...) added = added + 1; return enqueue(...) end
+    tick(Ex.POLL_MS + 1)
+    X.enqueue = enqueue
+    check(paid.ok and before == 2 and rows('"txId":"' .. paid.txId .. '"') == 2 and added > X.MAX_LINES_PER_TICK
+        and X.queuedLines() == before + added - X.MAX_LINES_PER_TICK,
+        "HU: a tick that pays a lot leaves none of the records that waited before it for later, and writes its one share")
+
+    -- one file whose end cannot be read and one that does not open, with rows for both from before the tick and from it
+    fresh()
+    local input, open, adopt, credit = getFileInput, getFileWriter, EC.Storage.adopt, L.credit
+    local blind, shut = ROOT .. "receipts/blind/209912.json", ROOT .. "receipts/shut/209912.json"
+    local asked = { [blind] = 0, [shut] = 0 }
+    disk[blind] = "{}\n"
+    X.enqueue(blind, "{}"); X.enqueue(shut, "{}")
+    getFileInput = function(path) if path == blind then return nil end return input(path) end
+    getFileWriter = function(path, ...) if path == shut then return nil end return open(path, ...) end
+    EC.Storage.adopt = function(path) if asked[path] then asked[path] = asked[path] + 1 end return adopt(path) end
+    L.credit = function(...) X.enqueue(blind, "{}"); X.enqueue(shut, "{}"); return credit(...) end
+    deposit("dep-0", 100)
+    tick(Ex.POLL_MS + 1)
+    getFileInput, getFileWriter, EC.Storage.adopt, L.credit = input, open, adopt, credit
+    check((Ex.order("dep-0") or {}).txId and asked[blind] == 1 and asked[shut] == 1 and X.queuedLines() == 3,
+        "HU: a file that cannot be written is asked once in a tick, however often the tick writes")
+end
 do
     fresh()
     deposit("dep-1", 100); deposit("dep-2", 200); deposit("dep-3", 300)
     local calls = during(L, "credit", 1)
-    tick(Ex.POLL_MS + 1); tick()
+    tick(Ex.POLL_MS + 1)
+    check(S.off == "switch" and X.queuedLines() == 0 and rows('"reasonCode":"') > 0, "HU: records of the tick the pause marker goes up in are on the disk when it ends")
+    tick()
     local first = L.getBalance("ann", "cat").available
     local begun, one = calls(), Ex.order("dep-1") or {}
     check(S.off == "switch" and begun == 1 and one.status == "deposited" and not Ex.order("dep-2") and not Ex.order("dep-3") and first == 100,

@@ -46,6 +46,7 @@ local lastHeartbeat = 0
 local writerWarned = {}
 local failedPaths = {}
 local wroteLast = false               -- what was queued when Economy went off is dealt with
+local refused, spent = {}, 0          -- this tick: files that could not be written, and how much of its share its start used
 local publicViews, adminViews, ownerViews = {}, {}, {}
 local viewsDirty = false
 
@@ -187,9 +188,11 @@ end
 -- The tick budget is shared by all paths, and is also how many of them are looked at. A partial path
 -- rotates to the back so a continuous event stream cannot starve a receipt/history read waiting behind it.
 -- `last`: Economy is off already (the end of this file), and nobody looks at these rows again.
+-- `again`: the tick's second turn, which leaves alone the files that could not be written earlier in it.
+-- Returns the lines written, and how much of the budget is used.
 function X.flush(...)
-    local budget, last = ...
-    if #queue == 0 or not (last or S.storageActive()) then return 0 end
+    local budget, last, again = ...
+    if #queue == 0 or not (last or S.storageActive()) then return 0, 0 end
     budget = budget or X.MAX_LINES_PER_TICK
     local processed, written, waiting, looked = 0, 0, {}, 0
     while #queue > 0 and processed < budget and looked < budget do
@@ -197,6 +200,11 @@ function X.flush(...)
         -- Asked again for each file: the folder may go away in between. The rows left keep their order.
         if not (last and S.ownFolder() or not last and EC.Storage.writable()) then break end
         local entry = table.remove(queue, 1)
+        while again and entry and refused[entry.path] do
+            waiting[#waiting + 1] = entry
+            entry = table.remove(queue, 1)
+        end
+        if not entry then break end
         local n = #entry.lines
         -- The file's rows from before 42.23 come over first; until they have, and while the end of the file
         -- cannot be read, nothing is written there and the new rows wait.
@@ -207,6 +215,7 @@ function X.flush(...)
         if entry.waiting == "end" then warnOnce(entry.path, "the end of " .. entry.path .. " cannot be read; its new rows wait") end
         local held = heldBack(entry.path, last)
         local take = (entry.waiting or held) and 0 or math.min(n, budget - processed)
+        if take == 0 then refused[entry.path] = true end
         if take > 0 then
             local writer
             local called, success = pcall(function()
@@ -238,7 +247,7 @@ function X.flush(...)
                 written = written + take
             else
                 entry.failed = true
-                failedPaths[entry.path] = true
+                failedPaths[entry.path], refused[entry.path] = true, true
                 warnOnce(entry.path, "export write failed for " .. entry.path .. ": " .. tostring(success))
             end
             -- Keep the existing no-replay policy after a writer failure: an append may have
@@ -259,7 +268,7 @@ function X.flush(...)
         end
     end
     for _, entry in ipairs(waiting) do queue[#queue + 1] = entry end
-    return written
+    return written, math.max(processed, looked)
 end
 
 -- Everything queued for one path, now and ahead of the tick (the recovery ledger: the write of
@@ -471,6 +480,28 @@ end
 local listenerRegistered = false
 local lastDay = nil
 
+-- Economy went off with lines still queued. The money behind them is in the world save and no later
+-- start knows of them, so they go to their files now, once and all of them. Only after the pause marker,
+-- and only into this start's own folder: its owner may have put another one there, or none.
+local function writeLast()
+    if wroteLast or not S.off or not md then return end
+    wroteLast = true
+    local n, wrote = queuedLines, 0
+    if S.off == "switch" then
+        wrote = X.flush(n, true)        -- may do no more than find a past day that cannot be written at all
+        local left
+        repeat
+            left = queuedLines
+            wrote = wrote + X.flush(left, true)
+        until queuedLines == left
+    end
+    if wrote < n then
+        EC.log("Economy is off: " .. (n - wrote) .. " of the " .. n .. " record lines still in memory could not be written")
+    elseif S.off == "switch" then
+        EC.log("Economy is off: the " .. n .. " record lines still in memory are written")
+    end
+end
+
 function X.init(root)
     md = root
     md.audit = md.audit or { items = {}, head = 1, count = 0, capacity = X.AUDIT_RING }
@@ -494,6 +525,11 @@ function X.init(root)
     publicViews, adminViews, ownerViews, viewsDirty = {}, {}, {}, false
     if not listenerRegistered then
         L.onCommitted(onCommitted)
+        -- Every module has its tick by now, so these two come after them: `quit` saves the world and ends the process
+        -- between two ticks (ServerMap.java:544-545), and what a tick paid would be in that save without its record.
+        -- What was waiting before the tick has gone first (X.onTick); this is for what is left of the tick's share.
+        S.addTick(function() X.flush(X.MAX_LINES_PER_TICK - spent, false, true) end)
+        Events.OnTickEvenPaused.Add(writeLast)
         listenerRegistered = true
     end
     local ms = EC.now()
@@ -525,8 +561,10 @@ function X.onTick()
         lastDay = day
         X.enqueue(eventsPath(ms), fileHeader(ms))
     end
+    refused, spent = {}, 0
     if queuedLines > 0 then
-        X.flush(queuedLines > 2 * X.CATCH_UP_LINES and X.CATCH_UP_LINES or nil)
+        local _
+        _, spent = X.flush(queuedLines > 2 * X.CATCH_UP_LINES and X.CATCH_UP_LINES or nil)
     end
     if ms - lastHeartbeat >= X.HEARTBEAT_INTERVAL_MS then
         X.heartbeat(ms)
@@ -544,27 +582,5 @@ end
 S.Export = X
 S.onInit(X.init)
 S.addTick(X.onTick)
-
--- Economy went off with lines still queued. The money behind them is in the world save and no later
--- start knows of them, so they go to their files now, once and all of them. Only after the pause marker,
--- and only into this start's own folder: its owner may have put another one there, or none.
-Events.OnTickEvenPaused.Add(function()
-    if wroteLast or not S.off or not md then return end
-    wroteLast = true
-    local n, wrote = queuedLines, 0
-    if S.off == "switch" then
-        wrote = X.flush(n, true)        -- may do no more than find a past day that cannot be written at all
-        local left
-        repeat
-            left = queuedLines
-            wrote = wrote + X.flush(left, true)
-        until queuedLines == left
-    end
-    if wrote < n then
-        EC.log("Economy is off: " .. (n - wrote) .. " of the " .. n .. " record lines still in memory could not be written")
-    elseif S.off == "switch" then
-        EC.log("Economy is off: the " .. n .. " record lines still in memory are written")
-    end
-end)
 
 return X
