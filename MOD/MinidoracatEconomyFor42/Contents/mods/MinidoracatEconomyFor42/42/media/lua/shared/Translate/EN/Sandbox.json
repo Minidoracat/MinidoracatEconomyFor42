@@ -104,7 +104,7 @@
   "Sandbox_MinidoracatEconomy_ShopMaxPerOrder": "Shop units per order",
   "Sandbox_MinidoracatEconomy_ShopMaxPerOrder_tooltip": "How many units of one shop item a player may buy or sell back in one order, at most 100. One order carries at most 100 pieces, so an item with more pieces per unit allows fewer units (20 pieces per unit: at most 5). Daily limits and buyback caps still apply. Default 10",
   "Sandbox_MinidoracatEconomy_ShopRestockNotice": "Shop restock notices",
-  "Sandbox_MinidoracatEconomy_ShopRestockNotice_tooltip": "When on, online players see a top-right notice when an item with daily random restocks arrives: at most one every 30 minutes per player, none for players who already bought their limit, and each player can turn it off in the economy window's Settings. Nothing is shown while no item restocks at random. On by default",
+  "Sandbox_MinidoracatEconomy_ShopRestockNotice_tooltip": "When on, online players see a top-right notice when an item with daily random restocks arrives: at most one every 30 minutes per player, none for players who already bought their limit, and each player can turn it off in the economy window's Preferences. Nothing is shown while no item restocks at random. On by default",
   "Sandbox_MinidoracatEconomy_ShopBuybackEnabled": "System buyback enabled",
   "Sandbox_MinidoracatEconomy_ShopBuybackEnabled_tooltip": "When on, players can sell items the catalog marks for buyback to the server at a terminal for newly minted coins. Turning it off stops buyback at once; balances are untouched. Off by default; watch mint and burn on the dashboard before opening it",
   "Sandbox_MinidoracatEconomy_ShopBuybackPerAccountDaily": "Buyback per account per day (Survivor Coin)",

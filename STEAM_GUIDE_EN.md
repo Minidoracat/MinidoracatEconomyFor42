@@ -87,6 +87,9 @@ A server option; it only appears once the server allows it.
 [i]Open the terminal, pick the canned corn, press Max to fill in the quantity and confirm to pay; once today's lots are gone it shows "Sold out".[/i]
 [list]
 [*] [b]Fixed prices[/b]: buy at fixed server prices, with per-player or server-wide daily limits.
+[*] [b]Limited restocks[/b]: some products with a server-wide limit arrive in several batches a day, at unannounced hours. The card only says how many you can buy now and how many you bought today; "More will arrive today; the time is not announced" means there is more to come.
+[*] [b]Per-player limit[/b]: a product with a server-wide limit may also limit how many one player buys per day. Once you reach it, wait for the daily reset.
+[*] [b]Restock notices[/b]: a notice appears at the top right when limited products arrive, at most one every 30 minutes. To stop them, turn off [b]Limited-stock restock notices[/b] in Preferences.
 [*] [b]Buying and selling[/b]: at a terminal, right-click "Use economy terminal", open Shop and press the product's buy button; sell back with Sell on the card (rows that are buyback only carry the Sell button themselves).
 [*] [b]Quantity[/b]: type it in or press Max; the server owner sets how many units one order may carry (default 10), and one order holds at most 100 pieces.
 [*] [b]Currencies[/b]: Survivor Coin and Cat Coin sell and buyback prices are set per entry; each trade uses the currency you choose, and [b]no quote never means free[/b].
@@ -340,6 +343,9 @@ A server option.
 [*] [b]Re-adding[/b]: the same ID continues its purchase counts.
 [*] [b]Custom categories[/b]: the category list ends with "Custom category..."; pick it and type a new category name in the box under it (single or batch edits). A name equal to a built-in category's goes under that built-in; players' shop filter shows the name exactly as typed.
 [*] [b]Delisting[/b]: only stops sales: also turn off buyback, or delete the entry, to retire it.
+[*] [b]Sale restock[/b]: with the "Server-wide" limit scope and a daily amount set, you can switch "Sale restock" to "Daily random": choose the batches per day, the lots per batch, a time window and a minimum gap, and the day's amount goes on sale in batches; what is left stays until the daily reset. Reopen it after saving to see today's actual restocks. Restarting on the same day does not reroll them.
+[*] [b]Per-player limit[/b]: with the "Server-wide" scope you can also limit how many each player buys per day; 0 means no limit. Without it, one player can buy a whole batch.
+[*] [b]Restock notices[/b]: Settings - System shop - "Shop restock notices" turns the notices off for everyone (on by default).
 [*] [b]Entry cap[/b]: under Settings - System shop (default 200, up to 1000).
 [*] [b]Units per order[/b]: how many units a player may buy or sell back at once, under Settings - System shop (default 10, up to 100); one order holds at most 100 pieces, so entries with more pieces per unit allow fewer units.
 [*] [b]Buyback[/b]: under Settings - System shop turn on "System buyback enabled" (off by default), then enable buyback on the entry and set its buyback price. For what it accepts, see "Selling back" under "System shop".
