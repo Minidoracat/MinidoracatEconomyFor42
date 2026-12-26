@@ -29,7 +29,7 @@ local X = EC.Export
 X.ROOT = "MinidoracatEconomy"
 X.MAX_LINES_PER_TICK = 50
 X.HEARTBEAT_INTERVAL_MS = 60000
-X.MAX_QUEUE_LINES = 20000           -- hard bound: beyond this the oldest lines are dropped and logged
+X.MAX_QUEUE_LINES = 20000           -- hard bound: beyond this the oldest lines are written at once, or dropped and logged
 X.AUDIT_RING = 500                  -- admin operations kept in ModData for the panel (spec 19.2 / 20)
 X.AUDIT_REASON_CHARS = 40           -- ModData is readable by every client: only a reason prefix (spec 19.3.7)
 
@@ -39,6 +39,7 @@ local md = nil
 local queue = {}                      -- ordered list of { path = ..., lines = { ... } }
 local queueIndex = {}                 -- path -> entry
 local queuedLines = 0
+local jammed = false                  -- the full queue could not be written out this tick
 local lastHeartbeat = 0
 local writerWarned = {}
 local failedPaths = {}
@@ -95,6 +96,12 @@ function X.enqueue(path, line)
     entry.lines[#entry.lines + 1] = line
     entry.enqueued = entry.enqueued + 1
     queuedLines = queuedLines + 1
+    -- One big edit queues more than this within a single tick: its oldest lines go out now instead of
+    -- being lost. An error here must not reach the caller, who may be in the middle of a payment.
+    if queuedLines > X.MAX_QUEUE_LINES and not jammed then
+        pcall(X.flush)
+        jammed = queuedLines > X.MAX_QUEUE_LINES
+    end
     if queuedLines > X.MAX_QUEUE_LINES then
         -- Drop from the oldest file entry; log once per overflow episode.
         local oldest = queue[1]
@@ -515,6 +522,7 @@ function X.onTick()
         lastDay = day
         X.enqueue(eventsPath(ms), fileHeader(ms))
     end
+    jammed = false
     if queuedLines > 0 then
         X.flush()
     end

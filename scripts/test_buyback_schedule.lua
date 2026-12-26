@@ -1455,7 +1455,7 @@ end
     local list = cmd(boss, "shop.list")
     local extra = false
     for _, it in ipairs(list.items) do
-        if it.rs ~= nil or it.mine ~= nil or it.perPlayerCap ~= nil then extra = true end
+        if it.rs ~= nil or it.perPlayerCap ~= nil then extra = true end
     end
     check(not holds({ start }, "restock") and not holds({ start }, "perPlayerCap") and ctx.files()[Shop.SEED_FILE] ~= nil
         and on.ok and holds({ written }, RULE) and holds({ written }, '"perPlayerCap":2') and off.ok and fileText() == plain and not extra,
@@ -1703,7 +1703,7 @@ end)()
     local e, f = buy(buyer, "rk", 2), buy(buyer, "rk", 1)
     local open = rowFor(buyer)
     local sold = cmd(boss, "admin.report", { days = 1, currency = "survivor" }).shop.rows[1]
-    check(sold.sku == "rk" and sold.cap == 2 and sold.scope == "player" and sold.capDays == 1 and a.ok and b.error == "player_cap" and c.error == "daily_cap" and d.ok and shared.remaining == 0 and shared.used == 3
+    check(sold.sku == "rk" and sold.cap == 2 and sold.scope == "player" and sold.capDays == 1 and a.ok and b.error == "player_cap" and c.error == "daily_cap" and d.ok and shared.remaining == 0 and shared.used == nil
         and shared.dailyCap == 3 and shared.mine == 1 and e.ok and f.error == "player_cap" and open.remaining == nil and open.mine == 2 and open.rs == nil,
         "RK-11: the per-player limit also holds beside a shared total that is all out at the reset, and alone when the total is unlimited, which the report counts as a per-player cap")
 end)()
@@ -2067,7 +2067,7 @@ end)()
         it.rs, it.mine = nil, over.mine
         return W.shopRow(it, "survivor", bb, { items = {} })
     end
-    local old = plain({ remaining = 0, dailyCap = 5, used = 5 })
+    local old, unsaid = plain({ remaining = 0, dailyCap = 5, used = 5, mine = 2 }), plain({ remaining = 0, dailyCap = 5, used = 5 })
     local forever = plain({ remaining = 0, dailyCap = 5, used = 5, dailyCapScope = "lifetime" })
     local soloItem = sale("Axe", { dailyCap = 0, perPlayerCap = 3, mine = 1 })
     soloItem.rs, soloItem.remaining = nil, nil
@@ -2075,10 +2075,10 @@ end)()
     soloItem.mine = 3
     local soloFull = W.shopRow(soloItem, "survivor", bb, { items = {} })
     check(soloFull.shut == "player_cap" and soloFull.buyLabel == "Shop_FullButton" and soloFull.buyMax == 0
-        and old.buyLabel == "Shop_SoldOutButton" and old.remainFull == "Shop_SoldOut" and old.restockText == nil and old.usedText == "5"
-        and forever.shut == "lifetime_cap" and forever.remainFull == "Shop_SoldOutLifetime"
+        and old.buyLabel == "Shop_SoldOutButton" and old.remainFull == "Shop_SoldOut" and old.restockText == nil and old.usedText == "2"
+        and unsaid.usedText == nil and forever.usedText == "5" and forever.shut == "lifetime_cap" and forever.remainFull == "Shop_SoldOutLifetime"
         and solo.dailyCapScope == "player" and solo.dailyCap == 3 and solo.buyMax == 2 and solo.remainFull == "2 / 3" and solo.each == nil,
-        "RK-20: a plain limited row keeps its words and counts, and a per-player limit without a shared total reads as a per-player daily limit")
+        "RK-20: a plain limited row keeps its words, counts what this player bought and never what the server sold, and a per-player limit without a shared total reads as a per-player daily limit")
 
     require, EC.Client, Events, isClient = saved.require, saved.client, saved.events, saved.isClient
     sendClientCommand, getPlayer, getText, getTextOrNull, EC.Options = saved.send, saved.getPlayer, saved.getText, saved.getTextOrNull, saved.options

@@ -1363,6 +1363,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: the bytes a row takes in
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a start whose row cannot be finished; a file emptied while a row is added (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: who had left before the pause marker went up (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 28   -- +28: the shop's sale side dealt out by a daily random restock, the per-player limit and its notices (RK-1..27, GV-4b)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 6    -- +6: a server-wide row tells a player their own shares, a full export queue is written instead of dropped (two, and SD-15), a command and a repeated order answered after the host clock goes back
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -1635,6 +1636,24 @@ nowMs = nowMs + 600
 ack = lastSent("hello.ack")
 fire("OnClientCommand", EC.COMMAND_MODULE, "hello", alice, {})
 check(lastSent("hello.ack") ~= ack and lastSent("hello.ack").player == alice, "after cooldown the same player is served again")
+-- 主機時鐘往回撥：同一人同一指令照常回應，剛送過的那一次仍然擋重複（小幅回撥也擋）
+do
+    local real = nowMs
+    local function served()
+        local last = lastSent("hello.ack")
+        fire("OnClientCommand", EC.COMMAND_MODULE, "hello", alice, {})
+        return lastSent("hello.ack") ~= last
+    end
+    nowMs = real - 600000
+    local first, repeated = served(), served()
+    nowMs = nowMs - 100
+    local slipped = served()
+    nowMs = nowMs + 800
+    local later = served()
+    nowMs = real
+    check(first and not repeated and not slipped and later and served(),
+        "a host clock put back ten minutes answers the same command at once, still drops its repeat, and so when it is put right")
+end
 
 -- handler 拋錯不得讓 dispatch 炸掉、也不得回覆
 S.handlers["boom"] = function() error("handler exploded") end
@@ -6372,15 +6391,38 @@ io.write("scenario 38: bounded write fences and strict Unicode\n")
     check(not ready and err == "read_failed", "a dropped export path fails its waiting read explicitly")
     local oldMax = X.MAX_QUEUE_LINES
     X.MAX_QUEUE_LINES = 2
+    local kept = "MinidoracatEconomy/kept-fence.json"
+    X.enqueue(kept, "old")
+    local full = X.readFence({ kept })
+    for i = 1, 5 do X.enqueue("MinidoracatEconomy/kept-more.json", tostring(i)) end
+    local keptReady = X.fenceStatus(full)
+    X.flush()
+    local more = files["MinidoracatEconomy/kept-more.json"].lines
+    check(keptReady and #files[kept].lines == 1 and #more == 5 and more[1] == "1" and more[5] == "5",
+        "a full queue writes its oldest rows out in their order instead of losing them")
+    -- 真的寫不出去時才丟最舊的，而且一個 tick 只試一次
+    local writable, asked = EC.Storage.writable, 0
+    EC.Storage.writable = function() asked = asked + 1; return false end
     local lost = "MinidoracatEconomy/overflow-fence.json"
     X.enqueue(lost, "old")
     local overflow = X.readFence({ lost })
     X.enqueue("MinidoracatEconomy/another-a.json", "a")
     X.enqueue("MinidoracatEconomy/another-b.json", "b")
     X.enqueue("MinidoracatEconomy/another-c.json", "c")
+    X.enqueue("MinidoracatEconomy/another-d.json", "d")
     local overflowReady, overflowError = X.fenceStatus(overflow)
-    check(X.queuedLines() <= 2 and not overflowReady and overflowError == "read_failed",
-        "overflow keeps the queue bounded even when a one-line path becomes empty")
+    check(X.queuedLines() <= 2 and not overflowReady and overflowError == "read_failed" and asked == 1,
+        "overflow keeps the queue bounded even when a one-line path becomes empty, and files that take nothing are tried once a tick")
+    fire("OnTickEvenPaused")
+    asked = 0
+    X.enqueue("MinidoracatEconomy/another-e.json", "e")
+    local nextTick = asked == 1
+    fire("OnTickEvenPaused")
+    EC.Storage.writable = function() error("no folder") end
+    local safe = pcall(X.enqueue, "MinidoracatEconomy/another-f.json", "f")
+    EC.Storage.writable = writable
+    check(nextTick and safe and X.queuedLines() == 2,
+        "the next tick tries again, and an error on the way to the files never reaches whoever queued the row")
     X.MAX_QUEUE_LINES = oldMax
     local json = EC.jsonDecode([[{"\u4e2d":"A\u2019s \uD840\uDC00"}]])
     check(json and json[utf8.char(20013)] == "A" .. utf8.char(8217) .. "s " .. utf8.char(131072),
@@ -6435,6 +6477,11 @@ io.write("scenario 39: quotas, consent and bounded batch attempts\n")
     local duplicate = request(a, "shop.buy", { id = "heavy", revision = rev, requestId = "consent-intent", acceptMail = true })
     check(parked.ok and parked.mailed and duplicate.duplicate and L.getBalance("quota-a", "survivor").available == before - 30 and M.unclaimed("quota-a") == 1,
         "explicit consent reuses the refused intent and successful replay never charges twice")
+    nowMs = nowMs - 600000
+    local back = request(a, "shop.buy", { id = "heavy", revision = rev, requestId = "consent-intent", acceptMail = true })
+    nowMs = nowMs + 600000
+    check(back.ok and back.duplicate and back.txId == parked.txId and L.getBalance("quota-a", "survivor").available == before - 30
+        and M.unclaimed("quota-a") == 1, "the same order sent again after the host clock went back is answered, and still charges and delivers once")
     a.inventory.maxWeight = 100
     check(request(a, "mail.claim", { mailId = parked.mailId }).ok and a.inventory.count("Base.Plank") == 3,
         "a parked purchase is later delivered as one complete envelope")
@@ -6447,12 +6494,17 @@ io.write("scenario 39: quotas, consent and bounded batch attempts\n")
     local capped = request(a, "shop.buy", { id = "small", revision = Shop.revision() })
     check(final.ok and final.remaining == 0 and capped.error == "daily_cap" and a.inventory.count("Base.Bandage") == 4 and b.inventory.count("Base.Bandage") == 6,
         "five shares of two items means ten items across the whole server, not five items")
+    local ownA, ownB, all = request(a, "shop.list").items, request(b, "shop.list").items, request(admin, "admin.catalog", { action = "read" }).items
+    local function smallOf(items) for _, it in ipairs(items) do if it.id == "small" then return it end end end
+    check(smallOf(ownA).mine == 2 and smallOf(ownB).mine == 3 and smallOf(ownA).used == nil and smallOf(ownB).used == nil
+        and smallOf(all).used == 5 and final.mine == 3 and final.used == nil and capped.mine == 2 and capped.used == nil,
+        "a server-wide row tells each player only the shares that player bought; the server's total goes to the administrator's page alone")
     local delta
     for _, reply in ipairs(sentCommands) do
         if reply.player == a and reply.command == "shop.stock" then delta = reply.args end
     end
-    check(delta and delta.id == "small" and delta.remaining == 0 and delta.used == 5 and delta.revision == Shop.revision(),
-        "other buyers receive the shared row's remaining and used shares without a whole-catalog refresh")
+    check(delta and delta.id == "small" and delta.remaining == 0 and delta.used == nil and delta.revision == Shop.revision(),
+        "other buyers receive the shared row's remaining shares, and no count of what was sold, without a whole-catalog refresh")
     local otherStock
     for _, reply in ipairs(sentCommands) do
         if reply.player == b and reply.command == "shop.stock" then otherStock = reply.args end
@@ -21901,6 +21953,37 @@ check(emptied.ok == true and emptied.extra ~= nil and emptied.extra.count == 2 a
     and Shop.fileStatus().errorCode == nil and string.find(fileText(), "bandage", 1, true) == nil
     and #cmd(zed, "shop.list").items == 0,
     "SD-13: removing every row leaves an empty catalog, and a restart does not write the default items back")
+-- 一次改 1,000 件、每件 7 欄：21,000 行紀錄超過佇列上限，同一個 tick 稍早那筆交易的紀錄還在
+do
+    local wide = {}
+    for i = 1, Shop.MAX_SKUS do
+        wide[i] = { id = "h" .. i, item = "Base.Twine", qty = 1, category = "x", dailyCap = 5,
+            prices = { survivor = { price = 7, bidPrice = 1 } } }
+    end
+    catalog(wide)
+    assert(cmd(boss, "admin.catalog", { action = "reload" }).count == Shop.MAX_SKUS)
+    assert(proofSettle(2000) == 0)
+    local ids = {}
+    for i = 1, Shop.MAX_SKUS do ids[i] = "h" .. i end
+    nowMs = nowMs + 600
+    local eventsFile, auditFile, logged = X.eventsPath(nowMs), X.auditPath(nowMs), #logLines
+    local eventsBefore, auditBefore = #files[eventsFile].lines, #files[auditFile].lines
+    local paid = L.credit("sd-witness", "survivor", 77, "SYSTEM_MINT", { requestId = "sd-witness", reasonCode = "t" })
+    local batch = cmd(boss, "admin.catalog", { action = "batch", ids = ids, revision = Shop.revision(), reason = "sd wide",
+        fields = { qty = 2, category = "y", dailyCap = 9, enabled = false, name = "Rope",
+            prices = { survivor = { price = 90, bidPrice = 3 } } } })
+    local queued = X.queuedLines()
+    local left = proofSettle(2000)
+    local receipt = files[X.receiptsPath("sd-witness", nowMs)]
+    local events, overflow, seen = files[eventsFile].lines, false, 0
+    for i = eventsBefore + 1, #events do if string.find(events[i], '"type":"admin.catalog"', 1, true) then seen = seen + 1 end end
+    for i = logged + 1, #logLines do if string.find(logLines[i], "overflow", 1, true) then overflow = true end end
+    check(paid.ok and batch.ok and batch.extra.count == 1000 and batch.extra.changes == 7000 and queued <= X.MAX_QUEUE_LINES and left == 0
+        and receipt ~= nil and #receipt.lines == 1 and string.find(events[eventsBefore + 1], paid.txId, 1, true) ~= nil
+        and seen == 7000 and #events - eventsBefore >= 14001 and #files[auditFile].lines - auditBefore == 7000 and not overflow,
+        "SD-15: 1,000 products times seven fields in one edit lose no row: the payment made just before it and all 21,000 rows of the edit are in the files ("
+        .. queued .. " queued, " .. (#events - eventsBefore) .. " events, " .. (#files[auditFile].lines - auditBefore) .. " audits)")
+end
 Cfg.setOption("ShopMaxItems", nil, "sd-admin")
 onlinePlayers = {}
 end)()
@@ -25137,7 +25220,7 @@ do
     local function list(n, through, remaining, requestId, rev)
         server("shop.list", { account = C.account(), revision = rev or "same", shopSeq = n, through = through,
             requestId = requestId, unclaimed = n, items = { { id = "egg", buybackRemaining = remaining },
-                { id = "fruit", remaining = 5, used = 0 } } })
+                { id = "fruit", remaining = 5, mine = 1 } } })
     end
     local function slots(n, through, remaining, rev)
         server("shop.slots", { revision = rev or "same", shopSeq = n, through = through, nowMinute = remaining,
@@ -25145,7 +25228,7 @@ do
     end
     local function stock(n, through, remaining)
         server("shop.stock", { revision = "same", shopSeq = n, through = through,
-            id = "fruit", remaining = remaining, used = 5 - remaining })
+            id = "fruit", remaining = remaining })
     end
     local function left() return C.shop.items[1].buybackRemaining end
     local count, seen = 0, nil
@@ -25177,7 +25260,7 @@ do
     stock(15, 12, 2)
     stock(15, 12, 3)
     slots(16, 15, 3)
-    check(left() == 3 and C.shop.nowMinute == 3 and C.shop.items[2].remaining == 2 and C.shop.items[2].used == 3,
+    check(left() == 3 and C.shop.nowMinute == 3 and C.shop.items[2].remaining == 2 and C.shop.items[2].mine == 1,
         "SO-4: ordered independent deltas survive a clock rollback; duplicate stock is ignored")
     tick()
     C.requestShop()

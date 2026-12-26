@@ -989,23 +989,24 @@ end
 --
 -- A row restocked at random hours (`rs`: more today, or not) comes without its daily total or what
 -- the server has sold of it: only what is on the shelf now. `perPlayerCap` / `mine` are this
--- account's own daily limit and count on a server-wide row.
+-- account's own daily limit and count on a server-wide row, `used` its count on any other.
 local function shopRow(it, currency, buyback, snap)
     local cap = tonumber(it.dailyCap) or 0
     local remaining = tonumber(it.remaining)
     local rs, each, mine = tonumber(it.rs), tonumber(it.perPlayerCap) or 0, tonumber(it.mine)
     -- Three cap modes share this one column, and the scope is what says which sentence "used
     -- up" is: a per-day count (this account's or the whole server's) or one that never resets.
-    -- An older snapshot carries no `used` count at all, and none is not zero.
+    -- A snapshot without this account's own count has none to show, and none is not zero.
     local scope = it.dailyCapScope
     scope = (scope == "global" or scope == "server") and "global"
         or (scope == "lifetime" and "lifetime" or "player")
     local used = tonumber(it.used)
+    if scope == "global" then used = mine end
     local own = each > 0 and math.max(0, each - (mine or 0)) or nil
     local capped = own == 0
     if own and cap == 0 and rs == nil then
         -- no total to share, only a limit for each player: exactly a per-player daily cap
-        cap, scope, used, remaining, own = each, "player", mine, own, nil
+        cap, scope, remaining, own = each, "player", own, nil
     end
     -- What closes the sale, as the server's own refusal code. The player's own limit comes first:
     -- nothing that arrives later today lifts it.
@@ -1104,8 +1105,7 @@ local function shopRow(it, currency, buyback, snap)
         -- whose count this cap is, and how much of it this account has spent: the detail window
         -- and the buy dialog both read these, so the sentence is built once
         capScopeText = getText(T .. "Shop_Scope_" .. scope),
-        usedText = (mine or used) ~= nil and tostring(math.floor(mine or used))
-            or getText(T .. "Shop_NoQuote"),
+        usedText = used and tostring(math.floor(used)) or nil,
         -- left: what is on the shelf (nil = no cap); own: what this account may still buy of it
         left = left and math.max(0, math.floor(left)), own = own, each = own and each or nil,
         buyMax = left and own and math.min(left, own) or left or own,
@@ -1148,7 +1148,7 @@ end
 local function shopLimitLines(row, out)
     if row.buyMax == nil then return end
     out[#out + 1] = detailLine("Shop_CapScope", row.capScopeText)
-    out[#out + 1] = detailLine("Shop_Used", row.usedText)
+    if row.usedText then out[#out + 1] = detailLine("Shop_Used", row.usedText) end
     if row.each then out[#out + 1] = detailLine("Shop_Each", getText(T .. "Shop_EachValue", tostring(row.each))) end
     if row.restockText then out[#out + 1] = detailLine("Shop_Restock", row.restockText) end
 end

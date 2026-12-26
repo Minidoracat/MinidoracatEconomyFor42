@@ -167,8 +167,10 @@ function K.shop(panel, e, list, key, title)
             chips[#chips + 1] = { label = tr("Shop_PillReset"), value = tr("Shop_ResetIn", resetIn) }
         end
         local full = e.shut == "player_cap"
-        addRow(c, tr(lifetime and "Card_BoughtEver" or "Card_BoughtToday"),
-            tonumber(e.usedText) and tr("Card_Lots", e.usedText) or e.usedText, nil, full and "warn" or nil, nil)
+        if e.usedText then
+            addRow(c, tr(lifetime and "Card_BoughtEver" or "Card_BoughtToday"),
+                tr("Card_Lots", e.usedText), nil, full and "warn" or nil, nil)
+        end
         if e.each then
             addRow(c, tr("Shop_Each"), full and resetIn and tr("Shop_EachFull", tostring(e.each), resetIn)
                 or tr("Shop_EachValue", tostring(e.each)), nil, nil, nil)

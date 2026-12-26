@@ -1222,7 +1222,8 @@ local function throttled(username, command, now)
         lastCommandAt[username] = perUser
     end
     local last = perUser[command]
-    if last and now - last < COMMAND_COOLDOWN_MS then
+    -- either way round: a host clock put back would otherwise shut the command until it caught up
+    if last and math.abs(now - last) < COMMAND_COOLDOWN_MS then
         return true
     end
     perUser[command] = now

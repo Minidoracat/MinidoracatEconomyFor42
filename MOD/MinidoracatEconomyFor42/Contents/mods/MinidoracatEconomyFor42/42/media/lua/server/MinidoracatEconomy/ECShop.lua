@@ -792,13 +792,14 @@ end
 
 -- The sale limits of one catalog row for one account, the one answer the guard, the list and every
 -- reply give: shares counted against its cap, shares left to buy (nil = no cap), whether more
--- arrive today (restocked rows only), and this account's own shares today where they matter.
+-- arrive today (restocked rows only), and on a server-wide row this account's own shares today.
+-- Such a row's first number is what everyone bought: it stays on the server and the admin page.
 local function saleState(base, username, ms)
     local used = Shop.used(username, base.id, ms)
     local left, rs, mine
     if base.restock then left, rs = onShelf(base, used, ms)
     elseif base.dailyCap > 0 then left = math.max(0, base.dailyCap - used) end
-    if base.restock or base.perPlayerCap > 0 then
+    if base.dailyCapScope == "global" then
         local row = dailyRow(R.dayKey(ms), username, false)
         mine = row and row[base.id] or 0
     end
@@ -995,8 +996,9 @@ function Shop.snapshot(username, ms, ...)
         sku.used, sku.remaining, sku.rs, mine = saleState(base, username, ms)
         if not admin then
             sku.mine = mine
-            -- the day's total and what the server has sold of it would add up to the hidden releases
-            if base.restock then sku.dailyCap, sku.used = nil, nil end
+            if mine then sku.used = nil end
+            -- the day's total is the sum of the hidden releases
+            if base.restock then sku.dailyCap = nil end
         end
         if base.schedule or anyBuyback(sku) then
             sku.buybackRemaining, sku.bs = availability(base, day, minute, reset, key)
@@ -1119,8 +1121,8 @@ end)
 
 -- A global-cap SKU changes for everyone the moment anyone buys it: send that one row's
 -- remaining instead of pushing the whole catalog to every player on every purchase.
-local function pushStock(id, remaining, used)
-    S.broadcast("shop.stock", stamp({ id = id, remaining = remaining, used = used, revision = Shop.revision() }, true))
+local function pushStock(id, remaining)
+    S.broadcast("shop.stock", stamp({ id = id, remaining = remaining, revision = Shop.revision() }, true))
 end
 
 -- Both edits verify the snapshot and the disk before writing a candidate list. The loaded
@@ -1657,7 +1659,7 @@ function Shop.buy(player, args)
         capScope = sku.dailyCapScope, cap = sku.dailyCap, usedAfter = used + count, lifetimeUsed = lifetimeUsed,
     })
     if left and sku.dailyCapScope == "global" then
-        pushStock(sku.id, left - count, not rs and used + count or nil)
+        pushStock(sku.id, left - count)
     end
     local out = {
         ok = true, txId = res.txId, mailId = entry.id, item = sku.item, qty = sku.qty * count, count = count,
@@ -1976,8 +1978,8 @@ S.handlers["shop.buy"] = function(player, args)
     if type(args) == "table" and validId(args.id) then
         local base = file.byId[args.id]
         if base then
-            local used, left, rs, mine = saleState(base, account, EC.now())
-            res.used, res.remaining, res.mine = not rs and used or nil, left, mine
+            local used, left, _, mine = saleState(base, account, EC.now())
+            res.used, res.remaining, res.mine = not mine and used or nil, left, mine
         end
     end
     res.unclaimed = M.unclaimed(account)

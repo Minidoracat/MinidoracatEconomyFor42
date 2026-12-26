@@ -796,6 +796,20 @@ end)()
         prices = { survivor = { price = 10, bidPrice = 5, buyback = true } } }, "survivor", offer.buyback, {})
     check(hiddenRow.remainFull == "0" and hiddenRow.remainText == "0" and not hiddenRow.buybackCanSell,
         "a hidden total is not unlimited or part of the copied details")
+    -- the card's own count on a server-wide row: this player's shares, or no line at all
+    dofile(MEDIA .. "/client/MinidoracatEconomy/ECPanelCards.lua")
+    local function bought(over)
+        local it = { id = "axe", item = "Base.Apple", name = "Axe", dailyCap = 20, dailyCapScope = "global", remaining = 13,
+            prices = { survivor = { price = 10 } } }
+        for k, v in pairs(over) do it[k] = v end
+        for _, line in ipairs(C.PanelCards.shop(nil, W.shopRow(it, "survivor", offer.buyback, {}), nil, "k", "t").rows) do
+            if line.label == T .. "Card_BoughtToday" then return line.value end
+        end
+        return "no line"
+    end
+    check(bought({ mine = 2 }) == T .. "Card_Lots|2" and bought({ mine = 0 }) == T .. "Card_Lots|0"
+        and bought({ used = 7 }) == "no line" and bought({ dailyCapScope = "player", used = 3 }) == T .. "Card_Lots|3",
+        "the card says what this player bought of a server-wide product, and says nothing when that count is missing")
     MinidoracatEconomy.CURRENCY_ORDER = order
     check(not buyOnly.soldOut and buyOnly.buybackCanSell and buyOnly.remainText == "7",
         "a buyback-only product shows sellable room even after the purchase allowance ran out")

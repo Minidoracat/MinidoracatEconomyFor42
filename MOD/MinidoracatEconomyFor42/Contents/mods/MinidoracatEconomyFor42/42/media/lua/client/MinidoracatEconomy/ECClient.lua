@@ -616,8 +616,6 @@ handlers["shop.stock"] = function(args)
     for _, item in ipairs(shop.items or {}) do
         if item.id == args.id then
             item.remaining = args.remaining
-            -- Clear missing used values rather than pairing stale usage with fresh remaining.
-            item.used = tonumber(args.used)
             notify(C.shopListeners, "shop", "stock", args)
             return
         end
