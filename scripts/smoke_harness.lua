@@ -1364,6 +1364,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a start whose row cannot
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: who had left before the pause marker went up (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 28   -- +28: the shop's sale side dealt out by a daily random restock, the per-player limit and its notices (RK-1..27, GV-4b)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 6    -- +6: a server-wide row tells a player their own shares, a full export queue is written instead of dropped (two, and SD-15), a command and a repeated order answered after the host clock goes back
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 7    -- +7: review of those: a file that takes no rows for a moment, an unreadable day in front of the next, the tick a new day starts, a purchase with the export queue full, the reward day over a clock set back (RH-26), a new connection's options (RC-17), an own count still owed (RK-28)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -6423,6 +6424,49 @@ io.write("scenario 38: bounded write fences and strict Unicode\n")
     EC.Storage.writable = writable
     check(nextTick and safe and X.queuedLines() == 2,
         "the next tick tries again, and an error on the way to the files never reaches whoever queued the row")
+    fire("OnTickEvenPaused")
+    -- 一個檔暫時寫不進去：別的檔照寫，它自己的列留著（上限調成一次只看一行，跟檔案數一樣多時也要每個檔都問到）
+    local perWrite, perTick, adopt = X.OVERFLOW_LINES, X.MAX_LINES_PER_TICK, EC.Storage.adopt
+    X.OVERFLOW_LINES, X.MAX_LINES_PER_TICK = 1, 1
+    local shutPath = "MinidoracatEconomy/shut.json"
+    EC.Storage.adopt = function(path) if path == shutPath then error("busy") end return adopt(path) end
+    X.enqueue(shutPath, "s")
+    X.enqueue("MinidoracatEconomy/open-1.json", "1")
+    X.enqueue("MinidoracatEconomy/open-2.json", "2")
+    local others = files["MinidoracatEconomy/open-1.json"] ~= nil and #files["MinidoracatEconomy/open-1.json"].lines == 1
+        and #files["MinidoracatEconomy/open-2.json"].lines == 1 and X.queuedLines() == 1
+    EC.Storage.adopt = adopt
+    for _ = 1, 3 do fire("OnTickEvenPaused") end
+    local came = files[shutPath] ~= nil and #files[shutPath].lines == 1
+    writerDeny[shutPath] = true                       -- opens for nobody for a moment
+    X.enqueue(shutPath, "t")
+    X.enqueue(shutPath, "u")
+    X.enqueue("MinidoracatEconomy/open-1.json", "3")
+    writerDeny[shutPath] = nil
+    for _ = 1, 3 do fire("OnTickEvenPaused") end
+    X.OVERFLOW_LINES, X.MAX_LINES_PER_TICK = perWrite, perTick
+    check(others and came and X.queuedLines() == 0 and X.fenceStatus(X.readFence({ shutPath })) == true
+        and table.concat(files[shutPath].lines) == "stu" and #files["MinidoracatEconomy/open-1.json"].lines == 2,
+        "a file that takes no rows for a moment costs neither the other files theirs nor itself its own")
+    -- 上一個 tick 塞滿寫不出去，換日的那個 tick 已經寫得出去：換日的檔頭不得擠掉紀錄
+    local clock = nowMs
+    EC.Storage.writable = function() return false end
+    X.enqueue(shutPath, "v"); X.enqueue(shutPath, "w"); X.enqueue(shutPath, "x")
+    EC.Storage.writable = writable
+    nowMs = nowMs + 86400000
+    for _ = 1, 3 do fire("OnTickEvenPaused") end
+    nowMs = clock
+    check(table.concat(files[shutPath].lines) == "stuwx" and X.queuedLines() == 0,
+        "a full queue that could not be written loses nothing more once the files take rows again, also on the tick a new day starts")
+    -- 前一天的檔讀不到檔尾，擋住今天的檔：前一天的列丟完之後，今天的列就照寫
+    local first, second = "MinidoracatEconomy/events-20260101.json", "MinidoracatEconomy/events-20260102.json"
+    local ended = EC.Storage.terminatedSize
+    EC.Storage.terminatedSize = function(path) if path == first then return nil end return ended(path) end
+    X.MAX_QUEUE_LINES = 2
+    X.enqueue(first, "y"); X.enqueue(second, "1"); X.enqueue(second, "2"); X.enqueue(second, "3")
+    EC.Storage.terminatedSize = ended
+    check(files[first] == nil and files[second] and table.concat(files[second].lines) == "123" and X.queuedLines() == 0,
+        "an unreadable day in front of a full queue costs its own rows, not those of the day after it")
     X.MAX_QUEUE_LINES = oldMax
     local json = EC.jsonDecode([[{"\u4e2d":"A\u2019s \uD840\uDC00"}]])
     check(json and json[utf8.char(20013)] == "A" .. utf8.char(8217) .. "s " .. utf8.char(131072),
@@ -6526,6 +6570,27 @@ io.write("scenario 39: quotas, consent and bounded batch attempts\n")
     local first = request(a, "shop.buy", { id = "small", revision = Shop.revision() })
     check(first.ok and first.remaining == 4 and Shop.used("quota-b", "small", nowMs) == 1,
         "the first purchase after building a new-day total is not counted twice")
+    -- 紀錄佇列滿的時候買東西：寫得出去、寫不出去、途中出錯，扣款、記帳與交付都一樣
+    local X, limit, adopt = S.Export, S.Export.MAX_QUEUE_LINES, EC.Storage.adopt
+    local written, full
+    local function buyFull(ready)
+        for i = 1, 3 do X.enqueue("MinidoracatEconomy/filler.json", "f" .. i) end
+        full = X.queuedLines()
+        X.MAX_QUEUE_LINES, EC.Storage.adopt = full, ready
+        local money, lots, got = L.getBalance("quota-b", "survivor").available, Shop.used("quota-b", "small", nowMs), b.inventory.count("Base.Bandage")
+        local reply = request(b, "shop.buy", { id = "small", revision = Shop.revision() })
+        X.MAX_QUEUE_LINES, EC.Storage.adopt = limit, adopt
+        written = files["MinidoracatEconomy/filler.json"] and #files["MinidoracatEconomy/filler.json"].lines or 0
+        full = X.queuedLines() == full
+        fire("OnTickEvenPaused")
+        return reply.ok and not reply.mailed and L.getBalance("quota-b", "survivor").available == money - 10
+            and Shop.used("quota-b", "small", nowMs) == lots + 1 and b.inventory.count("Base.Bandage") == got + 2
+    end
+    local open = buyFull(adopt) and written == 3
+    local shut = buyFull(function() return false end) and written == 3 and full
+    local broke = buyFull(function() error("no storage") end) and full
+    check(open and shut and broke,
+        "a purchase with the export queue full is paid, counted and delivered the same whether the queue can be written, cannot, or fails")
     local text = table.concat(files[Shop.FILE].lines, "\n")
     local bad = request(admin, "admin.catalog", { action = "batch", ids = { "small", "tools" }, fields = { prices = { survivor = { price = 1 } } }, revision = Shop.revision() })
     check(not bad.ok and bad.error == "invalid_args" and table.concat(files[Shop.FILE].lines, "\n") == text and Shop.sku("small").prices.survivor.price == 10,
@@ -13269,6 +13334,19 @@ fire("OnTickEvenPaused")
 local gained = claims["rh-ann"].playedMs - before
 check(gained == 60000,
     "RH-15: a clock set back and put right counts the minute that passed, never the five it jumped (" .. tostring(gained) .. ")")
+
+nowMs = R.nextResetMs(nowMs) + 1000
+fire("OnTickEvenPaused")
+for _ = 1, 5 do tick() end
+local newDay, stood = R.dayKey(nowMs), claims["rh-ann"].playedMs
+nowMs = nowMs - 1800000                      -- half an hour back, over the reset
+fire("OnClientCommand", EC.COMMAND_MODULE, "rewards.state", ann2, {})
+local wasBack = claims["rh-ann"].day ~= newDay
+nowMs = nowMs + 1860000                      -- and put right one minute later
+fire("OnTickEvenPaused")
+drain()
+check(wasBack and stood >= 300000 and claims["rh-ann"].day == newDay and claims["rh-ann"].playedMs == stood + 60000,
+    "RH-26: a clock set back over the reset and put right keeps the new day's connected time, also when the page was read in between")
 
 sb.CheckinAmount = 0
 R.pushAll()
@@ -25342,6 +25420,10 @@ local keptAgain = C.option("LeaderboardWealthEnabled") == true and C.currency("s
 server("hello.ack", { account = "fresh", login = "one", options = { LeaderboardWealthEnabled = { value = false } }, optionsRev = 6, currencies = coin(false) })
 check(keptNewer and keptAgain and C.option("LeaderboardWealthEnabled") == false and not C.currency("survivor").enabled and boardConfigs == 3,
     "RC-14: server commands arrive unordered: an older snapshot of the options and currencies, handshake or push, never replaces a newer one, and every handshake tells the leaderboard")
+added.OnGameStart()                          -- back in through the main menu: that server counts its own changes from 0
+server("hello.ack", { account = "fresh", login = "one", options = { LeaderboardWealthEnabled = { value = true } }, optionsRev = 0, currencies = coin(true) })
+check(C.option("LeaderboardWealthEnabled") == true and C.currency("survivor").enabled,
+    "RC-17: the first options and currencies of a new connection are taken whatever the last server had counted to")
 C.currencies = priorCoins
 C.session = { login = "old-login", account = "old-account" }
 C.myAuctions, C.auction, C.recoveryHeld = { selling = {} }, { items = {} }, 2

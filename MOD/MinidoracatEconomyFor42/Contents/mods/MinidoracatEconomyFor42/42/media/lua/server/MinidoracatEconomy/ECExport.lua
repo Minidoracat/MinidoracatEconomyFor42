@@ -9,9 +9,9 @@
 --
 -- Engine facts (stage A): getFileWriter appends in UTF-8 (LuaManager.java:6729-6761); writeln uses
 -- System.lineSeparator() (CRLF on Windows, LF on Linux; LuaManager.java:12762-12765); close() is the
--- only flush. Cost is almost entirely string building (A2): a tick may write at most
--- MAX_LINES_PER_TICK lines, the rest waits in the queue. Files are append-only and never deleted
--- by Lua (no delete API); the companion / server owner rotates them.
+-- only flush. Cost is almost entirely string building (A2): a tick writes MAX_LINES_PER_TICK
+-- lines, the rest waits in the queue; only a full queue writes more, at once (X.enqueue). Files are
+-- append-only and never deleted by Lua (no delete API); the companion / server owner rotates them.
 
 if not MinidoracatEconomy or not MinidoracatEconomy.Ledger then
     require "MinidoracatEconomy/ECLedger"
@@ -30,6 +30,7 @@ X.ROOT = "MinidoracatEconomy"
 X.MAX_LINES_PER_TICK = 50
 X.HEARTBEAT_INTERVAL_MS = 60000
 X.MAX_QUEUE_LINES = 20000           -- hard bound: beyond this the oldest lines are written at once, or dropped and logged
+X.OVERFLOW_LINES = 1000             -- how many of them at a time: few, large appends
 X.AUDIT_RING = 500                  -- admin operations kept in ModData for the panel (spec 19.2 / 20)
 X.AUDIT_REASON_CHARS = 40           -- ModData is readable by every client: only a reason prefix (spec 19.3.7)
 
@@ -86,6 +87,10 @@ X.marketPath = marketPath
 
 -- ---------- queue ----------
 
+local function dayOf(path)
+    return string.match(path, "/events%-(%d%d%d%d%d%d%d%d)%.json$")
+end
+
 function X.enqueue(path, line)
     local entry = queueIndex[path]
     if not entry then
@@ -97,13 +102,16 @@ function X.enqueue(path, line)
     entry.enqueued = entry.enqueued + 1
     queuedLines = queuedLines + 1
     -- One big edit queues more than this within a single tick: its oldest lines go out now instead of
-    -- being lost. An error here must not reach the caller, who may be in the middle of a payment.
+    -- being lost. Every file is asked, so one that takes no rows now cannot cost another its own. An
+    -- error here must not reach the caller, who may be in the middle of a payment.
     if queuedLines > X.MAX_QUEUE_LINES and not jammed then
-        pcall(X.flush)
-        jammed = queuedLines > X.MAX_QUEUE_LINES
+        local ok, err = pcall(X.flush, math.max(X.OVERFLOW_LINES, #queue), false, true)
+        jammed = not ok or queuedLines > X.MAX_QUEUE_LINES
+        if jammed then
+            EC.log("export queue overflow, no file takes rows now: the oldest are dropped until one does" .. (ok and "" or ": " .. tostring(err)))
+        end
     end
     if queuedLines > X.MAX_QUEUE_LINES then
-        -- Drop from the oldest file entry; log once per overflow episode.
         local oldest = queue[1]
         if oldest and #oldest.lines > 0 then
             table.remove(oldest.lines, 1)
@@ -111,10 +119,10 @@ function X.enqueue(path, line)
             oldest.failed = true
             failedPaths[oldest.path] = true
             queuedLines = queuedLines - 1
-            EC.log("export queue overflow, dropped a line for " .. oldest.path)
             if #oldest.lines == 0 then
                 table.remove(queue, 1)
                 queueIndex[oldest.path] = nil
+                if dayOf(oldest.path) then jammed = false end      -- it held the later days back
             end
         end
     end
@@ -161,9 +169,6 @@ end
 -- The website service reads the day files in order and never goes back to one: while rows of a day are
 -- still queued, the next day's file waits. Not for a day whose old file cannot be brought over yet, and
 -- not when this is the last chance (`last`).
-local function dayOf(path)
-    return string.match(path, "/events%-(%d%d%d%d%d%d%d%d)%.json$")
-end
 local function heldBack(path, last)
     local day = dayOf(path)
     if not day then return false end
@@ -192,30 +197,32 @@ end
 -- rotates to the back so a continuous event stream cannot starve a receipt/history read waiting behind it.
 -- `last`: Economy is off already (the end of this file), and nobody looks at these rows again.
 function X.flush(...)
-    local budget, last = ...
+    local budget, last, keep = ...      -- keep: rows of a file that does not open stay queued
     if #queue == 0 or not (last or S.storageActive()) then return 0 end
     budget = budget or X.MAX_LINES_PER_TICK
-    local processed, written, waiting, looked = 0, 0, {}, 0
-    while #queue > 0 and processed < budget and looked < budget do
-        looked = looked + 1
+    local processed, written = 0, 0
+    for _ = 1, math.min(#queue, budget) do                -- each file once
+        if processed >= budget then break end
         -- Asked again for each file: the folder may go away in between. The rows left keep their order.
         if not (last and S.ownFolder() or not last and EC.Storage.writable()) then break end
         local entry = table.remove(queue, 1)
         local n = #entry.lines
         -- The file's rows from before 42.23 come over first; until they have, and while the end of the file
         -- cannot be read, nothing is written there and the new rows wait.
-        local over = EC.Storage.adopt(entry.path)
-        local size, bytes
-        if over then size, bytes = EC.Storage.terminatedSize(entry.path) end
+        local asked, over, size, bytes = pcall(function()
+            if EC.Storage.adopt(entry.path) then return true, EC.Storage.terminatedSize(entry.path) end
+        end)
+        if not asked then over, size = nil, nil end
         entry.waiting = not over and "folder" or size == nil and "end" or nil
         if entry.waiting == "end" then warnOnce(entry.path, "the end of " .. entry.path .. " cannot be read; its new rows wait") end
         local held = heldBack(entry.path, last)
         local take = (entry.waiting or held) and 0 or math.min(n, budget - processed)
         if take > 0 then
-            local writer
+            local writer, opened
             local called, success = pcall(function()
                 writer = openWriter(entry.path)
                 if not writer then return false end
+                opened = true
                 -- a last row without its line end (a crash, an editor) would take the next one onto its line
                 if size == false then writer:write("\n") end
                 local least = (bytes or 0) + (size == false and 1 or 0)
@@ -233,6 +240,8 @@ function X.flush(...)
             if writer then pcall(function() writer:close() end) end
             if called and success == true then
                 written = written + take
+            elseif keep and not opened then
+                entry.waiting, take = "open", 0           -- nothing reached the disk
             else
                 entry.failed = true
                 failedPaths[entry.path] = true
@@ -249,13 +258,10 @@ function X.flush(...)
         end
         if #entry.lines == 0 then
             queueIndex[entry.path] = nil
-        elseif entry.waiting or held then
-            waiting[#waiting + 1] = entry
         else
             queue[#queue + 1] = entry
         end
     end
-    for _, entry in ipairs(waiting) do queue[#queue + 1] = entry end
     return written
 end
 
@@ -486,7 +492,7 @@ function X.init(root)
         ring.head = #entries + 1
         ring.capacity = X.AUDIT_RING
     end
-    queue, queueIndex, queuedLines = {}, {}, 0
+    queue, queueIndex, queuedLines, jammed = {}, {}, 0, false
     failedPaths, writerWarned, wroteLast = {}, {}, false
     publicViews, adminViews, ownerViews, viewsDirty = {}, {}, {}, false
     if not listenerRegistered then
@@ -516,13 +522,13 @@ end
 -- Throttled tick: flush the queue, heartbeat every minute, header on day change.
 function X.onTick()
     if not md then return end
+    jammed = false
     local ms = EC.now()
     local day = EC.dayKey(ms)
     if day ~= lastDay then
         lastDay = day
         X.enqueue(eventsPath(ms), fileHeader(ms))
     end
-    jammed = false
     if queuedLines > 0 then
         X.flush()
     end

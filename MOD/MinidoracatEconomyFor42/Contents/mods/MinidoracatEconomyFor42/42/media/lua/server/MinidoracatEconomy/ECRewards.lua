@@ -50,6 +50,9 @@ local md = nil
 local lastTick = 0
 local upOn = false                -- the daily reward was on at the last reward tick
 local sessions, countedUntil = {}, {} -- object observations, then the shared wallet watermark
+-- account -> the reward day and its connected time that a host clock put back over the reset took it
+-- from: once the clock is right again that day goes on where it stood
+local laterDay = {}
 -- IsoPlayer -> what the last rewards.state that object was sent said: { canClaim, day, claimed, counted },
 -- or false for an error. nil: it is owed one (never told, a claim reply since, or left). Per
 -- object, not per account: two logins can share the same wallet.
@@ -107,7 +110,7 @@ function R.init(root)
     md.rollups = md.rollups or {}
     md.upDays = md.upDays or {}
     lastTick, upOn = 0, false
-    sessions, countedUntil = {}, {}
+    sessions, countedUntil, laterDay = {}, {}, {}
     told = {}
 end
 
@@ -334,8 +337,10 @@ local function touchDay(username, c, day)
         end
     end
     if c.day ~= day then
+        local later = laterDay[username]
+        laterDay[username] = c.day ~= nil and day < c.day and { day = c.day, playedMs = c.playedMs } or nil
         c.day = day
-        c.playedMs = 0
+        c.playedMs = later and later.day == day and later.playedMs or 0
         c.claimedCount = c.paid[day] or 0    -- back on a day we paid: it keeps what it already got
     end
     if legacy then

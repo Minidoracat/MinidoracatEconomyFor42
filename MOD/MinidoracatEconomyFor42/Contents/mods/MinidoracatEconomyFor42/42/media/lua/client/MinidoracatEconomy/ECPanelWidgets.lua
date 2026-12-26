@@ -973,9 +973,9 @@ local function buybackInfo(args)
 end
 
 -- One catalog row, in the currency the page is trading in: every string the cell paints is built
--- here (they change with the snapshot, never per frame), `remaining` keeps the raw number the buy
--- dialog clamps its count with and `used` the count already spent against the cap (nil when the
--- snapshot carried none -- unknown, never 0). `buyback` is the snapshot's own buyback block, so
+-- here (they change with the snapshot, never per frame), `buyMax` keeps the number the buy dialog
+-- clamps its count with and `usedText` what this account has bought against the cap (nil when the
+-- snapshot does not say -- unknown, never 0). `buyback` is the snapshot's own buyback block, so
 -- the per-currency switch and the shared unit quota are read from the server, never inferred
 -- from a price.
 --
@@ -987,9 +987,9 @@ end
 -- still hold, and carries a "buyback only" tag with its bid on the second line; its buyback is
 -- untouched (ECShop: the sale switch closes the way in only), so on the page it is a sell-only row.
 --
--- A row restocked at random hours (`rs`: more today, or not) comes without its daily total or what
--- the server has sold of it: only what is on the shelf now. `perPlayerCap` / `mine` are this
--- account's own daily limit and count on a server-wide row, `used` its count on any other.
+-- A server-wide row never says what the server has sold of it: `perPlayerCap` / `mine` are this
+-- account's own daily limit and count, `used` its count on any other row. One restocked at random
+-- hours (`rs`: more today, or not) has no daily total either, only what is on the shelf now.
 local function shopRow(it, currency, buyback, snap)
     local cap = tonumber(it.dailyCap) or 0
     local remaining = tonumber(it.remaining)

@@ -555,6 +555,8 @@ C.shopError = nil
 C.shopListeners = {}
 function C.onShop(fn) C.shopListeners[#C.shopListeners + 1] = fn end
 
+local mineUnsure = false      -- this account's own counts in C.shop are behind until the next list is taken
+
 -- shopSeq dates the last full list. through advances on deltas without replacing that list.
 local function latestShopSeq(shop)
     return math.max(shop.shopSeq or 0, shop.through or 0)
@@ -586,10 +588,11 @@ handlers["shop.list"] = function(args)
     if args.through and ((shop and args.through < (shop.through or 0))
         or (C.session and args.through < (C.session.shopThrough or 0))) then
         -- A delta overtook this read. Its private balances still need a fresh full answer.
+        mineUnsure = true
         C.requestShop()
         return
     end
-    C.shopError = nil
+    C.shopError, mineUnsure = nil, false
     C.shop = args
     setUnclaimed(args)
     notify(C.shopListeners, "shop", "list", args)
@@ -631,7 +634,7 @@ local restocked, restockThrough, restockNextAt = nil, 0, 0
 local function restockWanted(item)
     if not restocked[item.id] or not item.rs or item.enabled == false or (tonumber(item.remaining) or 0) < 1 then return false end
     local each = tonumber(item.perPlayerCap) or 0
-    if each > 0 and (tonumber(item.mine) or 0) >= each then return false end
+    if each > 0 and (mineUnsure or (tonumber(item.mine) or 0) >= each) then return false end
     for id, quote in pairs(item.prices or {}) do
         local cur = C.currency(id)
         if quote.enabled ~= false and tonumber(quote.price) and cur and cur.enabled ~= false then return true end
@@ -686,7 +689,10 @@ end
 -- The catalog refresh below owns the snapshot; purchase replies do not patch it.
 handlers["shop.buy"] = function(args)
     setUnclaimed(args)
-    if args.ok then C.requestWallet() end
+    if args.ok then
+        mineUnsure = true
+        C.requestWallet()
+    end
     notify(C.shopListeners, "shop", "buy", args)
     C.requestShop()
 end
@@ -1621,7 +1627,7 @@ end
 local function onGameStart()
     if not isClient() then return end
     sent, checkinRequestId, rewardsSeq = false, nil, 0
-    C.identityUnverified, C.offReason = false, nil
+    C.identityUnverified, C.offReason, C.optionsRev = false, nil, nil      -- another server counts its own
     clearAccount()
     C.terminals = {}
     C.mapAtms = {}

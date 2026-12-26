@@ -802,14 +802,17 @@ end)()
         local it = { id = "axe", item = "Base.Apple", name = "Axe", dailyCap = 20, dailyCapScope = "global", remaining = 13,
             prices = { survivor = { price = 10 } } }
         for k, v in pairs(over) do it[k] = v end
-        for _, line in ipairs(C.PanelCards.shop(nil, W.shopRow(it, "survivor", offer.buyback, {}), nil, "k", "t").rows) do
-            if line.label == T .. "Card_BoughtToday" then return line.value end
+        local row, limits, full = W.shopRow(it, "survivor", offer.buyback, {}), {}, nil
+        W.shopLimitLines(row, limits)                      -- the buy dialog and the copied details
+        for _, line in ipairs(limits) do full = full or string.match(line, "Shop_Used.-(%d+)") end
+        for _, line in ipairs(C.PanelCards.shop(nil, row, nil, "k", "t").rows) do
+            if line.label == T .. "Card_BoughtToday" then return line.value .. "/" .. tostring(full) end
         end
-        return "no line"
+        return "no line/" .. tostring(full)
     end
-    check(bought({ mine = 2 }) == T .. "Card_Lots|2" and bought({ mine = 0 }) == T .. "Card_Lots|0"
-        and bought({ used = 7 }) == "no line" and bought({ dailyCapScope = "player", used = 3 }) == T .. "Card_Lots|3",
-        "the card says what this player bought of a server-wide product, and says nothing when that count is missing")
+    check(bought({ mine = 2 }) == T .. "Card_Lots|2/2" and bought({ mine = 0 }) == T .. "Card_Lots|0/0"
+        and bought({ used = 7 }) == "no line/nil" and bought({ dailyCapScope = "player", used = 3 }) == T .. "Card_Lots|3/3",
+        "the card and the full details say what this player bought of a server-wide product, and say nothing when that count is missing")
     MinidoracatEconomy.CURRENCY_ORDER = order
     check(not buyOnly.soldOut and buyOnly.buybackCanSell and buyOnly.remainText == "7",
         "a buyback-only product shows sellable room even after the purchase allowance ran out")
