@@ -330,6 +330,7 @@ end
 -- currency that sells it, and buying back. The delete confirmation names it per row, so a row
 -- that is live in either direction is never removed unnoticed.
 local function skuStateText(sku)
+    if sku.missing then return tr("Admin_Shop_Missing") end
     local sell, buy = skuDirections(sku)
     local state = sku.enabled == false and "Shop_Disabled" or (sell and "Admin_Shop_QuoteSellOn" or "Admin_Shop_NoSale")
     if buy then return tr(state) .. " / " .. tr("Admin_Shop_QuoteBuyOn") end
@@ -516,7 +517,7 @@ function ShopCell:render()
     end
     if prices.more then text(self, prices.more, prices.moreX, e.line1Y, priceToken) end
     textRight(self, e.stateText, e.rightX, e.line2Y,
-        e.listed and "positive" or (hot and "text" or "textMuted"))
+        e.listed and "positive" or (e.sku.missing and "warn") or (hot and "text" or "textMuted"))
     if e.buybackText then text(self, e.buybackText, e.buybackX, e.line2Y, e.buybackToken) end
 end
 
@@ -3046,11 +3047,14 @@ function Page:rebuildRows()
                 and (query == "" or string.find(hay, query, 1, true) ~= nil)
             if keep then
                 local sell, buyback = skuDirections(sku)
+                -- an item the server does not have trades in neither direction, whatever is switched on
+                if sku.missing then sell, buyback = false, false end
                 local listed = sku.enabled ~= false and sell
-                -- three states, not two: a SKU may be listed and still have no currency that
-                -- sells it, and that is not the same thing as being switched off
+                -- not two states: a SKU may be listed and still have no currency that sells it, and
+                -- that is not the same thing as being switched off, or as an item that is not here
                 local stateText
-                if sku.enabled == false then stateText = tr("Shop_Disabled")
+                if sku.missing then stateText = tr("Admin_Shop_Missing")
+                elseif sku.enabled == false then stateText = tr("Shop_Disabled")
                 elseif not sell then stateText = tr("Admin_Shop_NoSale")
                 else stateText = tr("Admin_Shop_Listed") end
                 -- buyback that the master switch is holding shut says so in words, not only in
@@ -3164,6 +3168,11 @@ function Page:buildDetailText()
         { label = tr("PCard_Shop_Reset"), value = self:resetNote(d.dailyCapScope) },
     }
     local paras = {}
+    local sku = not d.isNew and self:sku(d.id) or nil
+    if sku ~= nil and sku.missing then
+        lines[#lines + 1] = tr("Admin_Shop_MissingNote")
+        paras[#paras + 1] = tr("Admin_Shop_MissingNote")
+    end
     if master == false then
         lines[#lines + 1] = tr("Shop_BuybackPaused")
         paras[#paras + 1] = tr("Shop_BuybackPaused")
@@ -3203,7 +3212,6 @@ function Page:buildDetailText()
     -- What the server itself reported: how much of the count in force is left, and how much of
     -- it is already spent. nil remaining means the snapshot carried none (an unlimited SKU): no
     -- line rather than a guessed number, and a snapshot with no spent count says "-", not 0.
-    local sku = not d.isNew and self:sku(d.id) or nil
     local remaining = sku and tonumber(sku.remaining) or nil
     if remaining ~= nil then
         local left = self:remainingText(sku, qty)
@@ -3771,7 +3779,11 @@ function Page:refreshNote()
         elseif self.saveRequestId ~= nil then note, token = tr("Admin_Shop_Saving"), "textFaint"
         elseif self.baseMoved then note, token = tr("Admin_Shop_Changed"), "warn"
         elseif self.queue ~= nil and self.draft ~= nil and self.draft.isNew then note, token = self:queueText(), "accent"
-        elseif self:isDirty() then note, token = tr("Admin_Shop_Dirty"), "accent" end
+        elseif self:isDirty() then note, token = tr("Admin_Shop_Dirty"), "accent"
+        elseif self.draft ~= nil and not self.draft.isNew then
+            local sku = self:sku(self.draft.id)
+            if sku ~= nil and sku.missing then note, token = tr("Admin_Shop_MissingNote"), "warn" end
+        end
     end
     local width = g.noteW or self.width
     local all = note and U.wrapText(note, width, math.huge) or {}
@@ -4235,6 +4247,9 @@ function Page:placeHeader()
             tostring(count), tostring(limit or "-")), token = (limit ~= nil and count >= limit) and "warn" or "text" }
         pills[2] = { label = tr("Admin_Shop_PillLoaded"),
             value = stampText(file.loadedAt, self.owner.offsetMin), token = "textMuted" }
+        if file.missing then
+            pills[3] = { label = tr("Admin_Shop_Missing"), value = tostring(file.missing), token = "warn" }
+        end
     else
         pills[1] = { label = tr("Admin_Shop_PillCatalog"),
             value = pending and tr("Admin_Loading") or tr("Admin_Dash_Empty"), token = "textFaint" }

@@ -1168,6 +1168,10 @@ function Wd.raise(player, args)
     local opt = order.options[args.option]
     if not opt or opt.kind ~= "coin" then return { ok = false, error = "invalid_option" } end
     if args.unitPrice <= opt.unitPrice then return { ok = false, error = "price_not_higher", unitPrice = opt.unitPrice } end
+    -- nobody can bring what this server does not have: no more money or fee goes into such an order
+    local known = EC.itemScript(order.item)
+    for _, a in ipairs(order.alts or {}) do known = known or EC.itemScript(a.item) end
+    if not known then return { ok = false, error = "item_unavailable" } end
     local pmin, pmax = EC.sandbox("MarketPriceMin", 1), EC.sandbox("MarketPriceMax", 1000000)
     if not isInt(args.unitPrice, pmin, pmax) then return { ok = false, error = "price_range", min = pmin, max = pmax } end
     local def, cerr = Mk.currencyState(opt.currency)

@@ -53,6 +53,12 @@ local function notify(listeners, label, kind, args)
         if not ok then EC.log(label .. " listener failed: " .. tostring(err)) end
     end
 end
+
+-- MinidoracatEconomy.v1.Client.onShopChanged: called without arguments whenever what getShopItem
+-- answers may have moved (the shop snapshot, this player's counts, the currencies, the account).
+C.shopStateListeners = {}
+local function shopStateChanged() notify(C.shopStateListeners, "shopState", nil, nil) end
+
 -- ---------- the five snapshot reads ----------
 -- wallet.state, shop.list, mail.list, market.mine and auction.mine take no parameters at all:
 -- every caller -- a page that came into view, a views.changed notice, the reply of a purchase
@@ -166,6 +172,7 @@ handlers["hello.ack"] = function(args)
         .. " terminals=" .. tostring(args.terminals and #args.terminals or 0))
     -- The item menu uses the cached catalog. Refresh on login if this wallet missed a broadcast.
     if not C.shop or (args.shopThrough and args.shopThrough > (C.shop.through or 0)) then C.requestShop() end
+    shopStateChanged()
     -- an open leaderboard learns the switches that came with this session (a board may be off)
     notify(C.leaderboardListeners, "leaderboard", "config", args)
 end
@@ -205,7 +212,10 @@ handlers["config"] = function(args)
     local rev = tonumber(args.optionsRev)
     -- server commands arrive reliable but unordered: an older snapshot never replaces a newer one
     local fresh = rev == nil or C.optionsRev == nil or rev >= C.optionsRev
-    if fresh and type(args.currencies) == "table" then C.currencies = args.currencies end
+    if fresh and type(args.currencies) == "table" then
+        C.currencies = args.currencies
+        shopStateChanged()
+    end
     if fresh and type(args.options) == "table" then
         C.optionsRev = rev
         local changed = optionValue(C.options, "LeaderboardEnabled") ~= optionValue(args.options, "LeaderboardEnabled")
@@ -554,6 +564,58 @@ C.shop = nil
 C.shopError = nil
 C.shopListeners = {}
 function C.onShop(fn) C.shopListeners[#C.shopListeners + 1] = fn end
+C.onShop(function(kind)
+    if kind == "list" or kind == "slots" or kind == "stock" then shopStateChanged() end
+end)
+
+-- MinidoracatEconomy.v1.Client.getShopItem (docs/entitlements-api.md): how one item stands in the
+-- shop for this player, read from the snapshot already held; nothing is sent. Several rows may
+-- sell the same item: the best one answers.
+local SHOP_STATE_RANK = { missing = 1, stopped = 2, sold_out = 3, limit_reached = 4, on_sale = 5 }
+local shopIndex, shopIndexed    -- item -> rows, of the items table shopIndexed
+
+-- One row's state, and with a price a player can see: the quote, its currency (the first open one in
+-- the server's order) and the shares left (nil without a limit).
+local function shopRowState(row)
+    if row.missing then return "missing" end
+    if row.enabled == false then return "stopped" end
+    for _, cur in ipairs(C.currencies or {}) do
+        local quote = cur.marketUnit == true and cur.enabled ~= false and row.prices and row.prices[cur.id]
+        if quote and quote.enabled ~= false then
+            local left, each = tonumber(row.remaining), tonumber(row.perPlayerCap) or 0
+            local own = each > 0 and math.max(0, each - (tonumber(row.mine) or 0)) or nil
+            if own == 0 then return "limit_reached", quote, cur.id, 0 end
+            if left and left <= 0 then
+                return row.dailyCapScope == "global" and "sold_out" or "limit_reached", quote, cur.id, 0
+            end
+            return "on_sale", quote, cur.id, own and math.min(own, left or own) or left
+        end
+    end
+    return "stopped"
+end
+
+local function shopItem(fullType)
+    if type(fullType) ~= "string" or fullType == "" then return nil, "invalid_args" end
+    local out, shop = { state = "unknown", item = fullType }, C.shop
+    -- revision "0": the server could not read its catalog since it started
+    if shop == nil or shop.revision == "0" then return out end
+    if shopIndexed ~= shop.items then
+        shopIndex, shopIndexed = {}, shop.items
+        for _, row in ipairs(shop.items) do
+            shopIndex[row.item] = shopIndex[row.item] or {}
+            table.insert(shopIndex[row.item], row)
+        end
+    end
+    out.state = "unlisted"
+    for _, row in ipairs(shopIndex[fullType] or {}) do
+        local state, quote, currency, remaining = shopRowState(row)
+        if SHOP_STATE_RANK[state] > (SHOP_STATE_RANK[out.state] or 0) then
+            out = { state = state, item = fullType, id = row.id, remaining = remaining, currency = currency,
+                price = quote and quote.price, qty = quote and row.qty, currencyName = quote and C.currencyName(currency) }
+        end
+    end
+    return out
+end
 
 -- shopSeq dates the last full list. through advances on deltas without replacing that list.
 local function latestShopSeq(shop)
@@ -1168,7 +1230,8 @@ end
 -- payQty?, from?, memo?, remainingQty?, reason?, kinds? }. The toast has to fire without any page being
 -- open, so it lives here.
 -- %3 of the message: a sale nets the tax off, a cancellation names its reason, every auction
--- money line is the amount that moved; auction_unsold uses two parameters only.
+-- money line is the amount that moved; auction_unsold uses two parameters only (and has its own
+-- sentence when the item is what is missing, not a bidder).
 -- A won auction is claimed for the winner before this notice is sampled, so the second line
 -- says how many items actually reached the backpack and how many letters are still waiting.
 handlers["market.notice"] = function(args)
@@ -1205,7 +1268,8 @@ handlers["market.notice"] = function(args)
     -- main item and, on an order of several types, how many it takes
     local name = kind == "wanted_filled" and C.itemLabel(args.item) or C.wantedName(args.item, args.kinds)
     -- the args go in the one lookup: probing the key bare makes the engine warn about %1
-    local text = getTextOrNull("IGUI_MinidoracatEconomy_Market_Notice_" .. kind, name,
+    local key = kind == "auction_unsold" and args.error == "item_unavailable" and "auction_unsold_missing" or kind
+    local text = getTextOrNull("IGUI_MinidoracatEconomy_Market_Notice_" .. key, name,
         tostring(math.max(1, math.floor(tonumber(args.qty) or 1))), third, from, remaining)
     if text then
         -- a seller's note to the buyer is shown as written: it is the player's own words
@@ -1542,6 +1606,7 @@ local function clearAccount()
     seasonGeneration, leaderboardSentGeneration = seasonGeneration + 1, nil
     C.leaderboard, C.leaderboardError = nil, nil
     C.shop, C.shopError = nil, nil
+    shopStateChanged()
     dropRestocks()
     C.mail, C.recoveryHeld = nil, 0
     C.market = nil
@@ -1663,6 +1728,7 @@ end)
 -- both, each call in pcall). CAPABILITIES.rentalPeriods (rev 6): Entitlements.quote takes a
 -- trailing `periods` (1..RENTAL_PERIODS_MAX), one order paying that many rental periods.
 -- CAPABILITIES.adminSources (rev 7): openAdminSources.
+-- CAPABILITIES.shopState (rev 8): getShopItem / onShopChanged, what the shop asks for one item now.
 -- API_MAJOR lives on the server table on purpose: probing
 -- `MinidoracatEconomy.v1.API_MAJOR` on the client stays nil.
 require "MinidoracatEconomy/ECEntitlementClient"
@@ -1677,14 +1743,20 @@ end
 EC.v1 = EC.v1 or {}
 EC.v1.Client = {
     API_MAJOR = 1,
-    API_REVISION = 7,
+    API_REVISION = 8,
     CAPABILITIES = { wallet = true, entitlements = true, adminPlans = true, rentals = true, freeze = true,
-        shopAdd = true, uniqueItemViews = true, rentalPeriods = true, adminSources = true },
+        shopAdd = true, uniqueItemViews = true, rentalPeriods = true, adminSources = true, shopState = true },
     RENTAL_PERIODS_MAX = C.Entitlements.RENTAL_PERIODS_MAX,
     registerItemView = registerHook(C.itemViews),
     registerRefusalText = registerHook(C.refusalTexts),
     getWallet = function() return C.wallet end,
     onWalletChanged = C.onWallet,
+    getShopItem = shopItem,
+    onShopChanged = function(fn)
+        if type(fn) ~= "function" then return false, "invalid_args" end
+        table.insert(C.shopStateListeners, fn)
+        return true
+    end,
     Entitlements = C.Entitlements,
     -- Opens the Economy admin window on the integration plan page (a read-only overview; the
     -- terms are the source mod's own). false when this player may not read the admin pages.

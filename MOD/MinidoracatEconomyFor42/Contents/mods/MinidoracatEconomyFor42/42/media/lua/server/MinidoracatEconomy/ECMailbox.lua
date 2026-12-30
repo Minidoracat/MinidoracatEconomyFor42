@@ -393,7 +393,7 @@ local function build(entry, player, ctx)
     if type(entry.snapshot) == "table" and S.Codec then
         return S.Codec.rebuild(entry.snapshot, player, ctx)
     end
-    local item = instanceItem(entry.item)
+    local item = EC.itemScript(entry.item) and instanceItem(entry.item)
     if not item then return nil, "item_unavailable" end
     return item
 end
@@ -1349,11 +1349,8 @@ end
 -- Anything less leaves the letter as it is.
 -- a letter may name its item without the module; the engine's own lookup says which type that is
 local function letterType(item)
-    local ok, full = pcall(function()
-        local script = ScriptManager.instance:FindItem(item)
-        return script and script:getFullName() or nil
-    end)
-    return ok and type(full) == "string" and full or item
+    local script = EC.itemScript(item)
+    return script and script:getFullName() or item
 end
 local function provesWhole(entry, letter)
     local seen, loose, wanted = {}, 0, letterType(entry.item)

@@ -199,9 +199,7 @@ local function validId(id)
 end
 
 local function itemExists(fullType)
-    if type(fullType) ~= "string" or fullType == "" or #fullType > 128 then return false end
-    local ok, found = pcall(function() return ScriptManager.instance:FindItem(fullType) ~= nil end)
-    return ok and found == true
+    return type(fullType) == "string" and #fullType <= 128 and EC.itemScript(fullType) ~= nil
 end
 
 -- One currency's quote of a SKU: 0 <= bidPrice < price, and the two direction flags. The flags
@@ -233,6 +231,10 @@ end
 -- One raw catalog row -> normalised sku or nil, failure. A failure is a code plus the facts the
 -- panel words it from (ECWidgets U.fileErrorText) - the row's index and, once it is valid, its
 -- id, the JSON field, the bounds - never a sentence.
+-- An item this server does not have (its mod is not loaded, or the name is mistyped: nothing tells
+-- the two apart) does not fail the row: it comes back with `missing` set. The row keeps its place in
+-- the file, its price and its limits, and Shop.quote stops both directions until the item is here
+-- again. The mark is never written (rowDocument).
 local function validateSku(raw, index, schedules)
     local at = { index = index }
     local function fail(failure)
@@ -242,9 +244,10 @@ local function validateSku(raw, index, schedules)
     if type(raw) ~= "table" then return fail({ code = "row_not_object" }) end
     if not validId(raw.id) then return fail({ code = "bad_id", field = "id", max = Shop.ID_MAX }) end
     at.id = raw.id
-    if not itemExists(raw.item) then
+    if type(raw.item) ~= "string" or raw.item == "" or #raw.item > 128 or string.find(raw.item, "%c") then
         return fail({ code = "unknown_item", field = "item", item = type(raw.item) == "string" and raw.item or nil })
     end
+    local missing = not itemExists(raw.item) or nil
     local qty = raw.qty == nil and 1 or raw.qty
     if not isInt(qty, 1, Shop.QTY_MAX) then return fail({ code = "range", field = "qty", min = 1, max = Shop.QTY_MAX }) end
     local cap = raw.dailyCap == nil and 0 or raw.dailyCap
@@ -280,7 +283,7 @@ local function validateSku(raw, index, schedules)
     end
     -- an item with a fluid container never shows a name of its own (EC.hidesItemName): a name
     -- nobody would see is refused, not stored
-    if name ~= nil and EC.hidesItemName(raw.item) then
+    if name ~= nil and not missing and EC.hidesItemName(raw.item) then
         return fail({ code = "name_not_shown", field = "name" })
     end
     if raw.enabled ~= nil and type(raw.enabled) ~= "boolean" then return fail({ code = "not_boolean", field = "enabled" }) end
@@ -324,7 +327,7 @@ local function validateSku(raw, index, schedules)
     end
     if quoted == 0 then return fail({ code = "no_price", field = "prices" }) end
     return {
-        id = raw.id, item = raw.item, name = name, qty = qty, dailyCap = cap, dailyCapScope = scope,
+        id = raw.id, item = raw.item, missing = missing, name = name, qty = qty, dailyCap = cap, dailyCapScope = scope,
         perPlayerCap = each, restockSchedule = restockText, restock = restock,
         category = category, enabled = raw.enabled ~= false, buybackCap = bcap, prices = prices,
         buybackSchedule = text, schedule = schedule,
@@ -649,7 +652,15 @@ local function loadCatalog(text)
     local revision = hashOf(text)
     -- A same-content reload between a release and the tick must not consume the release.
     if revision ~= file.hash or not windowDay then indexSchedules(file.loadedAt) end
-    for _, sku in ipairs(file.items) do sku.weight = M.scriptWeight(sku.item) end
+    local missing = {}
+    for _, sku in ipairs(file.items) do
+        if sku.missing then missing[#missing + 1] = sku.id .. "=" .. sku.item else sku.weight = M.scriptWeight(sku.item) end
+    end
+    file.missing = #missing > 0 and #missing or nil
+    if file.missing then
+        EC.log("catalog: " .. #missing .. " row(s) paused, their item is not on this server: "
+            .. table.concat(missing, ", ", 1, math.min(#missing, 20)))
+    end
     file.errorCode, file.errorDetail = nil, nil
     file.hash = revision
     return true
@@ -673,7 +684,7 @@ function Shop.load()
 end
 
 function Shop.fileStatus()
-    return { count = file.count, loadedAt = file.loadedAt,
+    return { count = file.count, missing = file.missing, loadedAt = file.loadedAt,
         errorCode = file.errorCode, errorDetail = file.errorDetail,
         path = file.errorCode == "buyback_seed" and Shop.SEED_FILE or Shop.FILE }
 end
@@ -692,7 +703,7 @@ function Shop.sku(id)
         prices[currency] = { price = q.price, bidPrice = q.bidPrice, enabled = q.enabled, buyback = q.buyback }
     end
     return {
-        id = base.id, item = base.item, name = base.name, qty = base.qty, category = base.category,
+        id = base.id, item = base.item, missing = base.missing, name = base.name, qty = base.qty, category = base.category,
         dailyCap = base.dailyCap, dailyCapScope = base.dailyCapScope or "player", enabled = base.enabled,
         perPlayerCap = base.perPlayerCap > 0 and base.perPlayerCap or nil,
         weight = base.weight, buybackCap = base.buybackCap, prices = prices,
@@ -702,9 +713,10 @@ end
 -- The one place a request's currency becomes a price. `direction` is "buy" or "sell". It never
 -- falls back to another currency: a quote that is not there is not a free one.
 -- Returns the quote, or nil plus one of unknown_currency / currency_disabled /
--- currency_unavailable / currency_closed / invalid_args.
+-- currency_unavailable / currency_closed / invalid_args / item_unavailable.
 function Shop.quote(sku, currency, direction)
     if type(currency) ~= "string" or currency == "" then return nil, "invalid_args" end
+    if sku and sku.missing then return nil, "item_unavailable" end
     local def, err = currencyState(currency)
     if not def then return nil, err end
     local q = sku and sku.prices and sku.prices[currency] or nil
@@ -1347,6 +1359,11 @@ function Shop.updateMany(ids, fields, actor, reason, expectedRevision)
             local after = v
             if (f == "name" or f == "buybackSchedule" or f == "restockSchedule") and v == "" then after = nil end
             if after ~= row[f] then
+                -- nobody can tell whether an item that is not here shows a name (EC.hidesItemName):
+                -- one that does not would take the whole file down when it comes back
+                if f == "name" and after ~= nil and row.missing then
+                    return false, "invalid_args", { code = "item_missing", field = f, id = id }
+                end
                 patched[f] = after
                 -- schedules, and the daily total a restock hides, stay out of the shared audit ring
                 changes[#changes + 1] = { id = id, field = f, before = row[f], after = v,
@@ -1451,9 +1468,9 @@ function Shop.add(raw, actor, reason, expectedRevision)
     if #file.items >= Shop.maxItems() then return false, "catalog_full" end
     local badField, badExtra = unknownAddField(raw)
     if badField then return false, badField, badExtra end
+    if not itemExists(raw.item) then return false, "unknown_item" end
     local sku, failure = validateSku(raw, raw.id, nil)
     if not sku then
-        if not itemExists(raw.item) then return false, "unknown_item" end
         return false, "invalid_args", failure and TOLD[failure.code] and failure or nil
     end
     local items = {}
@@ -2006,7 +2023,7 @@ end
 function Shop.init(root)
     md = root
     drawKey, windowDay, latestMs = nil, nil, nil
-    file.items, file.byId, file.count, file.hash, file.loadedAt = {}, {}, 0, "0", 0
+    file.items, file.byId, file.count, file.hash, file.loadedAt, file.missing = {}, {}, 0, "0", 0, nil
     md.shopDaily = md.shopDaily or {}
     -- No history backfill: old day buckets are incomplete and event files may include rollbacks.
     md.shopLifetime = md.shopLifetime or {}

@@ -514,6 +514,8 @@ function Au.bid(player, args)
     local same = previous ~= nil and previous.bidder == username
     local delta = same and (amount - previous.amount) or amount   -- a raise only reserves the difference
     if L.getBalance(username, cur).available < delta then return { ok = false, error = "insufficient_funds", currency = cur } end
+    -- no money is set aside for something this server could not hand over
+    if Codec.canRebuild(a.snapshot) ~= true then return { ok = false, error = "item_unavailable", auctionId = a.id } end
     local postings = {
         { account = username, currency = cur, amount = -delta },
         { account = username, currency = cur, amount = delta, bucket = "reserved" },
@@ -578,8 +580,12 @@ end
 -- release is refused too, nothing is removed and nothing is handed over: the auction keeps its
 -- bid and its items and the next sweep tries again, because the row is the only thing that
 -- still names that reservation.
+-- Goods this server cannot make any more (their mod is gone) are refused like that before the ledger
+-- is asked; the seller's letter waits for them. A check that could not be made settles nothing yet.
 local function settle(a)
     local h = a.highest
+    local can = Codec.canRebuild(a.snapshot)
+    if can == nil then return end
     local tax = pct(h.amount, EC.sandbox("MarketSalesTaxPercent", 5))
     if tax >= h.amount then tax = h.amount - 1 end
     if tax < 0 then tax = 0 end
@@ -588,7 +594,7 @@ local function settle(a)
         { account = a.seller, currency = h.currency, amount = h.amount - tax, fee = tax > 0 and tax or nil },
     }
     if tax > 0 then postings[#postings + 1] = { account = Mk.BURN_ACCOUNT, currency = h.currency, amount = tax } end
-    local res = L.post({
+    local res = not can and { ok = false, error = "item_unavailable" } or L.post({
         kind = "auction_sale", requestId = "asettle:" .. a.id, reasonCode = "auction_sale", actor = h.bidder, allowFrozen = true,
         payload = { item = a.item, qty = a.qty, auctionId = a.id, seller = a.seller, buyer = h.bidder, tax = tax, currency = h.currency },
         postings = postings,
@@ -603,6 +609,8 @@ local function settle(a)
         returnToSeller(a, "unsold", { error = res.error })
         Mk.notify(a.seller, { kind = "auction_unsold", auctionId = a.id, item = a.item, qty = a.qty,
             price = a.startPrice, currency = a.currency, error = res.error })
+        Mk.notify(h.bidder, { kind = "auction_refund", auctionId = a.id, item = a.item, qty = a.qty,
+            price = h.amount, currency = h.currency, error = res.error })
         return
     end
     remove(a.id)

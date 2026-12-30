@@ -204,6 +204,20 @@ function EC.itemCategory(obj)
     return callText(obj, "getDisplayCategory") or callText(obj, "getCategory") or EC.classCategory(obj)
 end
 
+-- The script of exactly this item, nil when it is not loaded here. The engine answers a type whose
+-- mod is gone with the Base item of the same short name, and instanceItem makes that one
+-- (ScriptManager.getModule and FindItem, 42.23.0 ScriptManager.java:1341-1426): "Pack.Book" would be
+-- sold and handed over as Base.Book. A name without a module is looked up as the engine does.
+function EC.itemScript(fullType)
+    if type(fullType) ~= "string" or fullType == "" then return nil end
+    local ok, script = pcall(function()
+        local found = ScriptManager.instance:FindItem(fullType)
+        if found ~= nil and string.find(fullType, ".", 1, true) and found:getFullName() ~= fullType then return nil end
+        return found
+    end)
+    return ok and script or nil
+end
+
 -- Does an item of this type show a name of its own? One with a fluid container never does:
 -- InventoryItem.getName(player) answers getFluidContainer():getUiName() for it (42.21.0
 -- InventoryItem.java:2435-2439), so a custom name never reaches the inventory or the tooltip (a

@@ -326,7 +326,7 @@ end
 
 ## 客戶端 API
 
-能力探測位於 `MinidoracatEconomy.v1.Client`（不是客戶端的 `.v1.API_MAJOR`）。確認 major 1、rev >= 2、`CAPABILITIES.entitlements` 與 `CAPABILITIES.rentals` 後取 `.Entitlements`（rev 3 起另有 `CAPABILITIES.freeze`：租約可能是 `frozen`；rev 6 起另有 `CAPABILITIES.rentalPeriods` 與 `RENTAL_PERIODS_MAX = 365`：`quote` 可帶 `periods`）：
+能力探測位於 `MinidoracatEconomy.v1.Client`（不是客戶端的 `.v1.API_MAJOR`）。確認 major 1、rev >= 2、`CAPABILITIES.entitlements` 與 `CAPABILITIES.rentals` 後取 `.Entitlements`（rev 3 起另有 `CAPABILITIES.freeze`：租約可能是 `frozen`；rev 6 起另有 `CAPABILITIES.rentalPeriods` 與 `RENTAL_PERIODS_MAX = 365`：`quote` 可帶 `periods`；查商店狀況、開管理頁不需要 `.Entitlements`，見下面各節）：
 
 `requestState/getState/quote/purchase/setAutoRenew/getOrder/onChanged` 對應上述用途；送出方法回 requestId，若回 `nil, reason` 代表本機未送出且不會呼叫 callback。逾時 callback 包含 unknown 與原付款識別。客戶端只保存投影，不自行授權。
 
@@ -340,6 +340,51 @@ end
 - `remainingText(ms)`：剩餘時間的顯示文字，兩天以上是整天數（`Ent_Days`），不到兩天是小時（`Ent_Hours`，至少 1），所以天數一定是複數。放進自己的句子時注意兩件事：有些語言的縮寫以句點結尾（德文 `Std.`、波蘭文 `godz.`、俄文 `дн.`），`%N` 後面再接句點會變成「..」，句子要把 `%N` 放在句中或句尾不加句點；字串只有數字加單位，不含「剩」「還有」這類字，前後文由你的句子提供。
 
 `Client.openAdminPlans(sourceMod?, productId?)` 開啟管理台的唯讀方案總覽並選到該產品；讀取權限仍由伺服器重新驗證。
+
+### 查某件物品在商店的狀況（客戶端 rev 8，`CAPABILITIES.shopState`）
+
+提供物品的 MOD 可以在自己的畫面寫「商店在賣，120 倖存幣」「賣完了」。只讀這個玩家的客戶端已經收到的商店清單，**不送任何封包**，可以每次更新畫面就查；一次查幾十件也沒關係。只供顯示：能不能買、多少錢，由伺服器在購買當下決定。
+
+```lua
+local EC = MinidoracatEconomy and MinidoracatEconomy.v1 and MinidoracatEconomy.v1.Client
+local canAsk = EC and EC.API_MAJOR == 1 and EC.CAPABILITIES and EC.CAPABILITIES.shopState == true
+if canAsk then
+    local s = EC.getShopItem("MyMod.Widget")
+    if s.state == "on_sale" then --[[ s.price, s.currencyName, s.remaining ]] end
+    EC.onShopChanged(function() --[[ 重查並重畫 ]] end)
+end
+```
+
+`Client.getShopItem(fullType)` → 一張新的表（改它不影響 Economy），或 `nil, "invalid_args"`（不是非空字串）。`fullType` 要寫完整型別（`"MyMod.Widget"`），大小寫要一致。
+
+| `state` | 意義 | `id` | `price`、`currency`、`currencyName`、`qty` | `remaining` |
+|---|---|---|---|---|
+| `"unknown"` | 還沒收到商店清單：剛登入、這個登入名沒有開通、伺服器沒開經濟系統，或伺服器開服後還沒讀到商品目錄 | 無 | 無 | 無 |
+| `"unlisted"` | 清單收到了，沒有這件 | 無 | 無 | 無 |
+| `"stopped"` | 有這件，現在不賣：下架、只收購、販售幣別都關著 | 有 | 無 | 無 |
+| `"missing"` | 有這件，但伺服器現在沒有這個物品（它的 MOD 沒載入，或目錄裡的名稱打錯）；買和收購都暫停，物品回來就恢復 | 有 | 無 | 無 |
+| `"on_sale"` | 這個玩家現在買得到 | 有 | 有 | 還能買幾份；**沒有這一欄＝不限量** |
+| `"sold_out"` | 全服賣完，今天或換日後可能再有 | 有 | 有 | `0` |
+| `"limit_reached"` | 這個玩家買到自己的上限（每日、每人上限或永久） | 有 | 有 | `0` |
+
+| 欄位 | 內容 |
+|---|---|
+| `state` | 上表七個值之一，每次都有 |
+| `item` | 查詢的物品類型，每次都有 |
+| `id` | 商品 ID |
+| `price` | 一份的價格（整數） |
+| `currency` | 幣別代號，例如 `"survivor"` |
+| `currencyName` | 幣別的顯示名稱，已經是玩家的語言或服主改過的名字；不要存起來，服主隨時能改 |
+| `qty` | 一份有幾件 |
+| `remaining` | 這個玩家還能買幾份：庫存與他自己的上限取小的。不含錢夠不夠、信箱有沒有空位 |
+
+- 同一件物品有好幾列商品時，回最好的一列：`on_sale` > `limit_reached` > `sold_out` > `stopped` > `missing`；同樣好的取清單順序第一列。
+- 一列有好幾種幣別時，回伺服器幣別順序中第一個開著販售的。
+- 隨機補貨的商品不會透露每日總份數、全服已售與下一批時間，和商店頁相同。
+
+`Client.onShopChanged(fn)` → `true`，或 `false, "invalid_args"`。清單更新、買賣、補貨、價格、上下架、幣別開關、換帳號時呼叫 `fn()`；不帶參數，內容可能其實沒變，收到就重查。一次登入期間有效，不能取消註冊，所以在載入時註冊一次，不要每開一次視窗就註冊。`fn` 出錯只記 log，不影響其他 MOD。
+
+**會一直維持的**：major 1 期間，兩個函式的名稱與參數、上面兩張表的欄位名稱與意義、七個 `state` 的字串與意義都不改、不移除。之後可能**增加**欄位或新的 `state`（另開能力旗標或升 rev），遇到不認得的 `state` 請當成 `"unknown"`。沒寫在這裡的（例如 `MinidoracatEconomy.Client` 底下的清單本身）隨時會變，不要直接讀。
 
 ### 到整合來源頁（客戶端 rev 7，`CAPABILITIES.adminSources`）
 

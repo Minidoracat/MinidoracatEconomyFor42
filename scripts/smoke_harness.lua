@@ -274,11 +274,16 @@ local MAIN_TO_TYPE = { Normal = "NORMAL", Food = "FOOD", Weapon = "WEAPON", Lite
 -- ComponentType（LuaManager.java:2277）：哨兵表；腳本的 containsComponent（GameEntityScript.java:95）
 -- 只回答液體容器（knownItems 的 fluid）
 ComponentType = { FluidContainer = { name = "FluidContainer" } }
--- FindItem 也認省略模組的名稱（ScriptManager.java:1414-1439），getFullName 回完整名稱（Item.java:883）
+-- FindItem 也認省略模組的名稱（ScriptManager.java:1414-1439），getFullName 回完整名稱（Item.java:883）；
+-- 模組沒載入時引擎改答 Base 的同短名物品（getModule :1341-1380）
 ScriptManager = { instance = { FindItem = function(_, name)
     local k = knownItems[name]
-    if not k and type(name) == "string" and knownItems["Base." .. name] then
-        name = "Base." .. name
+    if not k and type(name) == "string" then
+        local module, short = string.match(name, "^([^.]+)%.(.+)$")
+        for known in pairs(module and knownItems or {}) do
+            if string.sub(known, 1, #module + 1) == module .. "." then return nil end
+        end
+        name = "Base." .. (short or name)
         k = knownItems[name]
     end
     if not k then return nil end
@@ -364,7 +369,12 @@ Capability = { AddItem = "AddItem", SaveWorld = "SaveWorld", RolesWrite = "Roles
 nextItemId = 1
 function instanceItem(fullType)
     local k = knownItems[fullType]
-    if not k then return nil end
+    if not k then
+        local script = ScriptManager.instance:FindItem(fullType)     -- InventoryItemFactory.java:83-152：同一個查法
+        if not script then return nil end
+        fullType = script:getFullName()
+        k = knownItems[fullType]
+    end
     local id = nextItemId
     nextItemId = nextItemId + 1
     local it = { fullType = fullType, id = id, modData = {}, condition = 10, uses = 1, age = 0, repaired = 0, readPages = 0,
@@ -1371,6 +1381,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: review of those: a claim
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: the catch-up rate and what refused files cost (scenario 12)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 19   -- +19: a death while Economy is off, and whose claim marks count (scenario HU; RC-29..31 the client's copy of the marks)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: the records of a tick are written at its end too, a pause in the middle of it or not, within its one share (scenario HU)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 37   -- +37: goods whose item is not on this server, and the shop query other mods read (MI-1..37)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")
@@ -3578,11 +3589,11 @@ local bad = cmd(boss, "admin.catalog", { action = "reload" })
 check(bad.ok == false and bad.error == "catalog_invalid" and bad.count == 13 and bad.file.errorCode == "catalog_invalid" and bad.file.error == nil
     and type(bad.detail) == "table" and bad.detail.code == "json" and bad.detail.line == 1 and bad.file.errorDetail.code == "json",
     "a broken catalog.json is rejected and the previous catalog stays; the reply names the JSON failure and its line as facts")
-files["MinidoracatEconomy/catalog.json"] = { lines = { '{"items":[{"id":"ghost","item":"Base.Nope","price":5}]}' }, opens = 0 }
+files["MinidoracatEconomy/catalog.json"] = { lines = { '{"items":[{"id":"ghost","item":"","price":5}]}' }, opens = 0 }
 local ghost = cmd(boss, "admin.catalog", { action = "reload" })
 check(ghost.ok == false and type(ghost.detail) == "table" and ghost.detail.code == "unknown_item" and ghost.detail.id == "ghost"
-    and ghost.detail.field == "item" and ghost.detail.item == "Base.Nope" and ghost.detail.index == 1 and Shop.fileStatus().count == 13,
-    "an unknown item type names the offending SKU and keeps the previous catalog")
+    and ghost.detail.field == "item" and ghost.detail.item == "" and ghost.detail.index == 1 and Shop.fileStatus().count == 13,
+    "a row that names no item is named and keeps the previous catalog (one whose item is not here only waits: scenario MI)")
 check((function()
     local asBytes, asChar = loadWithBoms("MinidoracatEconomy/catalog.json",
         '{"items":[{"id":"only","item":"Base.Twine","qty":2,"price":7,"dailyCap":0,"category":"z"}]}',
@@ -21996,6 +22007,7 @@ local function longest(over)
         assert(row.remaining and row.buybackRemaining and row.bs and row.prices.cat, "SD-12 row")
         row.id, row.item, row.category = string.rep("i", Shop.ID_MAX), string.rep("t", 128), string.rep("\228\184\173", Shop.CATEGORY_MAX)
         row.name = string.rep("\228\184\173", Shop.NAME_MAX)   -- a send name at its longest, every character 3 bytes
+        row.missing = true                                     -- its item is not on this server
         for i = 1, Shop.MAX_SKUS do reply.items[i] = row end
         worst = math.max(worst, S.wireBytes(reply))
     end
@@ -27473,6 +27485,15 @@ assert(loadfile("scripts/test_listing_requests.lua"))({
 io.write("scenario SC: the integration sources' daily mint caps in a file the host can edit\n")
 assert(loadfile("scripts/test_source_caps.lua"))({
     check = check, fire = fire, fakePlayer = fakePlayer,
+    now = function() return nowMs end, setNow = function(v) nowMs = v end,
+    files = function() return files end, clearFiles = function() files = {} end,
+    sent = function() return sentCommands end, clearSent = function() sentCommands = {} end,
+    setOnline = function(list) onlinePlayers = list end, store = function() return modDataStore end,
+})
+
+-- ===== 物品所屬的 MOD 被拿掉（情境在 scripts/test_shop_missing.lua；共用本檔的假全域與 check）=====
+assert(loadfile("scripts/test_shop_missing.lua"))({
+    check = check, fire = fire, fakePlayer = fakePlayer, media = MEDIA,
     now = function() return nowMs end, setNow = function(v) nowMs = v end,
     files = function() return files end, clearFiles = function() files = {} end,
     sent = function() return sentCommands end, clearSent = function() sentCommands = {} end,

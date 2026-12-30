@@ -1442,8 +1442,10 @@ end
 -- one always is. One the admin took off the shelf has stopped selling, not buying back (ECShop:
 -- the sale switch closes the way in only), so it stays a row exactly where the player can still
 -- sell it -- that currency's quote buys it back and the shop is buying in it -- and is not on the
--- page anywhere else. The row itself says it is not for sale (W.shopRow).
+-- page anywhere else. The row itself says it is not for sale (W.shopRow). A row whose item the
+-- server does not have trades in neither direction: only the admin page lists it.
 function Panel:shopOffered(it, currency)
+    if it.missing then return false end
     if it.enabled ~= false then return true end
     local buyback = C.shop and C.shop.buyback
     if currency ~= nil then
@@ -2056,7 +2058,7 @@ function Panel:refreshBuyRow(dlg, items, buyback, revision, snap)
     for _, it in ipairs(items or {}) do
         -- a purchase needs a row that is still on the shelf; a sale only one that still buys
         -- back (the caller closes a sale whose buyback went), so a delisted row keeps its sale
-        if it.id == dlg.row.id and (it.enabled ~= false or dlg.sell) then
+        if it.id == dlg.row.id and not it.missing and (it.enabled ~= false or dlg.sell) then
             fresh = shopRow(it, dlg.currency, buyback, snap)
             slotSeq = it.slotSeq
         end

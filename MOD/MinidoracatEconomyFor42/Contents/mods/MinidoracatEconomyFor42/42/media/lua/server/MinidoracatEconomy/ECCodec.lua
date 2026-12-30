@@ -1029,8 +1029,8 @@ end
 -- Returns true, or false, the reason and (not_whitelisted) the rule.
 function Codec.typeAllowed(fullType)
     if type(fullType) ~= "string" or fullType == "" or #fullType > 128 then return false, "unknown_item" end
-    local ok, script = pcall(function() return ScriptManager.instance:FindItem(fullType) end)
-    if not ok or script == nil then return false, "unknown_item" end
+    local script = EC.itemScript(fullType)
+    if script == nil then return false, "unknown_item" end
     if wl.excludeTypes[fullType] then return false, "not_whitelisted", "excluded" end
     if Codec.blockedTypes[fullType] then return false, "not_whitelisted", "blocked" end
     if Codec.uniqueTypes[fullType] then return false, "not_whitelisted", "unique" end
@@ -1720,10 +1720,15 @@ end
 -- A fresh item for a snapshot. Picked-up furniture has no script of its own: it is made from
 -- "Moveables.<sprite>" (InventoryItemFactory.java:87-92), but answers getFullType with the module
 -- of the shared Base.Moveable script ("Base.<sprite>", :144-150), which instanceItem cannot make
--- again - so its sprite is kept apart (Codec.snapshot) and the item is made from that.
+-- again - so its sprite is kept apart (Codec.snapshot) and the item is made from that. Neither is
+-- made when its mod is gone: the engine would hand out a Base item of the same short name
+-- (EC.itemScript), or furniture that shows nothing (Moveable.ReadFromWorldSprite leaves no sprite).
 local function freshOf(s)
-    if type(s.sprite) == "string" then return instanceItem("Moveables." .. s.sprite) end
-    return instanceItem(s.type)
+    if type(s.sprite) == "string" then
+        local item = instanceItem("Moveables." .. s.sprite)
+        return item and call(item, "getWorldSprite") == s.sprite and item or nil
+    end
+    return EC.itemScript(s.type) and instanceItem(s.type) or nil
 end
 
 -- A food's relief against food sickness (lemongrass -12, ginger -1) is read through a getter that
@@ -1940,6 +1945,22 @@ local function rebuildState(s)
         end
     end
     return item
+end
+
+-- Can this snapshot be made here at all - its item, the parts fitted on it, the mod of a unique one -
+-- without telling that mod anything? Asked where money is about to be held or paid for an item
+-- nobody makes yet (ECAuction). true or false; nil when the attempt itself raised.
+function Codec.canRebuild(s)
+    local ok, item = pcall(rebuildState, s)
+    if not ok then
+        EC.log("snapshot check failed: " .. tostring(item))
+        return nil
+    end
+    if item == nil then return false end
+    local u = s.unique
+    if u == nil then return true end
+    local entry = Codec.uniqueTypes[s.type]
+    return type(u) == "table" and entry ~= nil and entry.mod == u.mod
 end
 
 -- Fresh item from a snapshot, and the one door every handover goes through (ECMailbox build, for
