@@ -320,6 +320,7 @@ local tooLong = cmd(seller, "market.list", { itemIds = { tileLong }, price = 90 
 local kept = bal(seller).available == purse.available and bal(seller).reserved == purse.reserved and #seller.inventory.items == held
 check(sale.error == "invalid_item" and lot.error == "invalid_item" and swap.error == "invalid_item" and tooLong.error == "invalid_item" and kept
     and Codec.check(chair) == true and carried == nil and whyNot == "invalid_item"
+    and Codec.snapshot(M.findTopLevel(seller.inventory, tileLong)).sprite == nil      -- a picker still lists it
     and cmd(seller, "market.list", { itemIds = { tileHere }, price = 90 }).ok == true,
     "MI-46: furniture whose tiles are gone is not taken in, and no fee either: it could not be handed back")
 SV.MarketListingFeePercent = 0
