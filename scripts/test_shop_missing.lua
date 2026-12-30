@@ -5,7 +5,7 @@ itself, and no page takes money for a thing nobody can be handed. Files, money, 
 commands go through the real modules, and the query other mods read through the real client. The book
 shares its short name with a Base item: the engine answers for a gone "PackMod.Book" with "Base.Book"
 (ScriptManager.getModule), and that one must never be sold or handed over in its place.
-Every check counts toward EXPECTED_ASSERTIONS (MI-1..45).
+Every check counts toward EXPECTED_ASSERTIONS (MI-1..47).
 ]]
 
 local ctx = ...
@@ -295,6 +295,30 @@ end
 check(Codec.canRebuild({ type = "Base.tiles_1", sprite = "tiles_1" }) == true
     and Codec.canRebuild({ type = "Base.gone_1", sprite = "gone_1" }) == false,
     "MI-27: furniture whose tiles are gone cannot be made, though the engine still answers with an item")
+-- the piece an old save still holds: it loads with its sprite's name though the tiles are gone
+local function piece(sprite)
+    local it = make("Base.Mov_Chair")
+    it.fullType = "Base." .. sprite
+    it.getFullType = function() return it.fullType end
+    it.getScriptItem = function() return nil end
+    it.getWorldSprite = function() return sprite end
+    assert(seller.inventory:AddItem(it) == it)
+    return it:getID()
+end
+ctx.files()[Codec.FILE] = { lines = { '{"categories":["Furniture","Material"],"types":[],"excludeTypes":[]}' }, opens = 0 }
+assert(Codec.load())
+SV.MarketListingFeePercent = 10
+local tileGone, tileHere = piece("gone_1"), piece("tiles_1")
+local purse, held = bal(seller), #seller.inventory.items
+local sale = cmd(seller, "market.list", { itemIds = { tileGone }, price = 90 })
+local lot = cmd(seller, "auction.create", { itemIds = { tileGone }, startPrice = 100, minutes = 120 })
+local swap = cmd(seller, "wanted.create", { item = "Base.Nails", qty = 1,
+    options = { { kind = "item", itemIds = { tileGone }, perUnit = 1 } } })
+local kept = bal(seller).available == purse.available and bal(seller).reserved == purse.reserved and #seller.inventory.items == held
+check(sale.error == "invalid_item" and lot.error == "invalid_item" and swap.error == "invalid_item" and kept
+    and cmd(seller, "market.list", { itemIds = { tileHere }, price = 90 }).ok == true,
+    "MI-46: furniture whose tiles are gone is not taken in, and no fee either: it could not be handed back")
+SV.MarketListingFeePercent = 0
 -- a pistol with a scope: the vanilla one goes on, the gone mod's scope of the same short name does not
 local tried
 instanceItem = function(ft)
@@ -306,6 +330,7 @@ end
 check(Codec.canRebuild({ type = "Base.Pistol", parts = { Scope = { type = "Base.x2Scope" } } }) == true
     and Codec.canRebuild({ type = "Base.Pistol", parts = { Scope = { type = "GoneMod.x2Scope" } } }) == false
     and Codec.canRebuild({ type = "Base.Pistol", parts = { Clip = { type = "Base.x2Scope" } } }) == false
+    and Codec.canRebuild({ type = "GoneMod.NoSuch" }) == false      -- not in Base either: one nil, a sure answer
     and Codec.canRebuild({ type = "Base.Nails", unique = { mod = "GoneMod" } }) == false
     and Codec.canRebuild({ type = "Base.Nails" }) == true and Codec.canRebuild(nil) == false,
     "MI-28: a missing part or the missing mod of a unique item counts too")
@@ -319,8 +344,9 @@ local quiet = true
 for _, broken in ipairs(unanswered) do
     engine.FindItem = broken
     local shown, none, why = Codec.preview(blade), Codec.rebuild(blade)
+    local gave, said = EC.v1.rebuildItem(blade)
     quiet = quiet and shown.cond == 3 and shown.condMax == nil and none == nil and why == "item_unavailable"
-        and Codec.canRebuild(blade) == nil
+        and Codec.canRebuild(blade) == nil and gave == nil and said == "item_unavailable"
 end
 engine.FindItem = function(self, ft) if ft == "Base.x2Scope" then error("not now") end; return lookup(self, ft) end
 local part = Codec.canRebuild(blade)
@@ -442,7 +468,7 @@ check(same == 0 and gone == 1 and still == 0 and reloadPushes() == 1,
     EC.Client.shop.items = copy(EC.Client.shop.items)      -- a list nobody asked about yet
     local unsure = Q.getShopItem("Base.Plank").state
     manager.FindItem = find
-    check(unsure == "stopped" and Q.getShopItem("Base.Plank").id == "short-name" and Q.getShopItem("Pack.Nails").state == "missing"
+    check(unsure == "unknown" and Q.getShopItem("Base.Plank").id == "short-name" and Q.getShopItem("Pack.Nails").state == "missing"
         and Q.getShopItem("Base.Nails").state == "unlisted",
         "MI-41: a row written without its module answers for the item it sells; a missing one never for the Base item")
     local config = moved(function() server("config", { currencies = { { id = "survivor", enabled = false, marketUnit = true }, coins[2] } }) end)
@@ -458,6 +484,8 @@ check(same == 0 and gone == 1 and still == 0 and reloadPushes() == 1,
         and EC.Client.options.fromPush == true and moved(function() server("config", { currencies = coins, options = {}, optionsRev = 7 }) end)
         and Q.getShopItem("Base.Free").currency == "survivor",
         "MI-42: an admin reply that brings the currencies is told as well; a snapshot older than the one shown changes nothing")
+    server("hello.ack", { login = "a", account = "a", unclaimed = 0, currencies = { coins[2] }, optionsRev = 6 })
+    local lateHello = Q.getShopItem("Base.Free").currency
     server("config", { currencies = coins })
     local stock = moved(function() server("shop.stock", { id = "some", remaining = 0, revision = "r", shopSeq = 3, through = 2 }) end)
     local after = Q.getShopItem("Base.Some")
@@ -473,8 +501,10 @@ check(same == 0 and gone == 1 and still == 0 and reloadPushes() == 1,
 
     advance(60000)
     added.OnGameStart()
-    server("hello.ack", { login = "a", account = "a", unclaimed = 0, currencies = coins })
+    server("hello.ack", { login = "a", account = "a", unclaimed = 0, currencies = { coins[2] }, optionsRev = 0 })
     shelf(9, { sale("free", "Base.Free") })
+    check(lateHello == "survivor" and Q.getShopItem("Base.Free").currency == "cat",
+        "MI-47: a handshake older than the currencies shown changes nothing, and another server starts its own count")
     local before = said("Base.Free")
     isClient = function() return false end
     added.OnGameStart()

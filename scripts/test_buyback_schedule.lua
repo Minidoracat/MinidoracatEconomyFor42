@@ -1711,6 +1711,20 @@ end)()
         and shared.dailyCap == 3 and shared.mine == 1 and e.ok and f.error == "player_cap" and open.remaining == nil and open.mine == 2 and open.rs == nil
         and #alone == 1 and alone[1].mine == 2 and alone[1].remaining == nil,
         "RK-11: the per-player limit also holds beside a shared total that is all out at the reset, and alone when the total is unlimited, which the report counts as a per-player cap and the wallet's other login hears of")
+
+    -- the row's own cap counted per wallet: nobody else's list moves
+    local fine = {}
+    for i, scope in ipairs({ "player", "lifetime" }) do
+        assert(cmd(boss, "admin.catalog", { action = "set", id = "rk", perPlayerCap = 0, dailyCap = 90, dailyCapScope = scope, revision = Shop.revision() }).ok)
+        ctx.setNow(day + (3 + i) * DAY + 1000)
+        from = #ctx.sent() + 1
+        local before = rowFor(buyer).remaining
+        local g = buy(buyer, "rk", 2)
+        local told = heard("shop.list", from, alt)
+        fine[i] = g.ok and #told == 1 and findRow(told[1], "rk").remaining == before - 2 and #heard("shop.list", from) == 1 and #heard("shop.stock", from) == 0
+    end
+    check(fine[1] == true and fine[2] == true,
+        "RK-28: a limit counted per wallet, daily or for good, reaches the wallet's other login and nobody else")
 end)()
 
 ;(function()

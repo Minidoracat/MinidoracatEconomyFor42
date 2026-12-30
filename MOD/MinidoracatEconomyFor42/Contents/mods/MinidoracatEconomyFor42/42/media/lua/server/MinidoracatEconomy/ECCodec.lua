@@ -976,6 +976,32 @@ local function uniqueDetail(detail)
     return type(copy) == "table" and copy or nil
 end
 
+-- A fresh item for a snapshot. Picked-up furniture has no script of its own: it is made from
+-- "Moveables.<sprite>" (InventoryItemFactory.java:87-92), but answers getFullType with the module
+-- of the shared Base.Moveable script ("Base.<sprite>", :144-150), which instanceItem cannot make
+-- again - so its sprite is kept apart (Codec.snapshot) and the item is made from that. Neither is
+-- made when its mod is gone: the engine would hand out a Base item of the same short name
+-- (EC.itemScript), or furniture that shows nothing (Moveable.ReadFromWorldSprite leaves no sprite).
+local function freshOf(s)
+    if type(s.sprite) == "string" then
+        local item = instanceItem("Moveables." .. s.sprite)
+        return item and call(item, "getWorldSprite") == s.sprite and item or nil
+    end
+    local script, failed = EC.itemScript(s.type)
+    return script and instanceItem(s.type) or nil, failed
+end
+
+-- The sprite of picked-up furniture without a script of its own, nil for anything else.
+local function pieceSprite(item, fullType)
+    local sprite = call(item, "getWorldSprite")
+    if type(sprite) == "string" and sprite ~= "" and #sprite <= Codec.MODDATA_STRING_MAX
+        and ScriptManager.instance:FindItem(fullType) == nil then
+        return sprite
+    end
+    return nil
+end
+local madeSprites = {}      -- sprites this server made a piece from
+
 -- pass, reason[, rule[, detail]]: a not_whitelisted refusal also says which rule refused the item,
 -- so the picker can say what would change the answer -- "excluded" (the item itself is on
 -- excludeTypes), "blocked" (another mod blocked the type, Codec.blockItemType), "unique" (a unique
@@ -1013,6 +1039,13 @@ function Codec.check(item, ...)
         local eligible, category = Codec.requestableType(fullType)
         if not eligible or category ~= EC.itemCategory(item) then return false, "not_whitelisted", "category" end
         direct = true
+    end
+    -- a piece loads with its sprite's name even when the tiles are gone (Moveable.java:384-396), but it
+    -- could never be made again: refused before anything is taken for it
+    local sprite = pieceSprite(item, fullType)
+    if sprite and not madeSprites[sprite] then
+        if not freshOf({ sprite = sprite }) then return false, "invalid_item" end
+        madeSprites[sprite] = true
     end
     local pass, reason = Codec.stateCheck(item, unique ~= nil)
     if pass and direct then return true, nil, "direct" end
@@ -1584,11 +1617,7 @@ function Codec.snapshot(item)
     end
     -- picked-up furniture without a script of its own is its sprite (freshOf; Moveable.save keeps it,
     -- Moveable.java:362-364), and a lamp keeps its battery, bulb and colour (:365-380, getters :289-360)
-    local sprite = call(item, "getWorldSprite")
-    if type(sprite) == "string" and sprite ~= "" and #sprite <= Codec.MODDATA_STRING_MAX
-        and ScriptManager.instance:FindItem(s.type) == nil then
-        s.sprite = sprite
-    end
+    s.sprite = pieceSprite(item, s.type)
     if call(item, "isLight") == true then
         local bulb = call(item, "getLightBulbItem")
         s.light = {
@@ -1715,21 +1744,6 @@ function Codec.lotSnapshot(items)
     end
     s.modData = any and md or nil
     return s
-end
-
--- A fresh item for a snapshot. Picked-up furniture has no script of its own: it is made from
--- "Moveables.<sprite>" (InventoryItemFactory.java:87-92), but answers getFullType with the module
--- of the shared Base.Moveable script ("Base.<sprite>", :144-150), which instanceItem cannot make
--- again - so its sprite is kept apart (Codec.snapshot) and the item is made from that. Neither is
--- made when its mod is gone: the engine would hand out a Base item of the same short name
--- (EC.itemScript), or furniture that shows nothing (Moveable.ReadFromWorldSprite leaves no sprite).
-local function freshOf(s)
-    if type(s.sprite) == "string" then
-        local item = instanceItem("Moveables." .. s.sprite)
-        return item and call(item, "getWorldSprite") == s.sprite and item or nil
-    end
-    local script, failed = EC.itemScript(s.type)
-    return script and instanceItem(s.type) or nil, failed
 end
 
 -- A food's relief against food sickness (lemongrass -12, ginger -1) is read through a getter that

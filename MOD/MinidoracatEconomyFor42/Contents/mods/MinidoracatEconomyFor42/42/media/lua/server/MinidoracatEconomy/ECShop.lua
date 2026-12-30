@@ -1046,6 +1046,13 @@ local function stamp(payload, broadcast)
     return payload
 end
 
+local function pushList(p, account, ms)
+    local snap = Shop.snapshot(account, ms)
+    snap.atTerminal = T.near(p)
+    snap.unclaimed = M.unclaimed(account)
+    S.reply(p, "shop.list", stamp(snap, false))
+end
+
 -- Every online player gets a fresh snapshot: the list they are looking at must not go stale
 -- after an admin took something off the shelf or repriced it.
 function Shop.pushAll()
@@ -1053,12 +1060,7 @@ function Shop.pushAll()
     shopSeq = shopSeq + 1
     Shop.pushedSeq = shopSeq
     local ms = EC.now()
-    S.forEachOnline(function(p, account)
-        local snap = Shop.snapshot(account, ms)
-        snap.atTerminal = T.near(p)
-        snap.unclaimed = M.unclaimed(account)
-        S.reply(p, "shop.list", stamp(snap, false))
-    end)
+    S.forEachOnline(function(p, account) pushList(p, account, ms) end)
 end
 
 -- One notice per restock, only while the server is running: `since` is the last clock reading
@@ -1680,6 +1682,10 @@ function Shop.buy(player, args)
     })
     if mine and (left or base.perPlayerCap > 0) then
         pushStock(sku.id, left and left - count, username, mine + count)
+    elseif left and not mine then
+        -- a cap of the wallet's own moves nobody else's row: its other logins get their list again, and
+        -- the buyer reads after the reply
+        S.forEachOnline(function(p, account) if account == username and p ~= player then pushList(p, account, ms) end end)
     end
     local out = {
         ok = true, txId = res.txId, mailId = entry.id, item = sku.item, qty = sku.qty * count, count = count,

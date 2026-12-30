@@ -611,19 +611,19 @@ local function shopItem(fullType)
     -- revision "0": the server could not read its catalog since it started
     if shop == nil or shop.revision == "0" then return out end
     if shopIndexed ~= shop.items then
-        local index, sure = {}, true
+        local index = {}
         for _, row in ipairs(shop.items) do
             local key = row.item
             -- a hand-written row may leave the module out; what it sells has a full name
             if not string.find(key, ".", 1, true) then
                 local script, failed = EC.itemScript(key)
+                if failed then return out end      -- nobody can say which item that row is: asked again next time
                 key = script and script:getFullName() or key
-                sure = sure and not failed
             end
             index[key] = index[key] or {}
             table.insert(index[key], row)
         end
-        shopIndex, shopIndexed = index, sure and shop.items or nil      -- a failed lookup is asked again
+        shopIndex, shopIndexed = index, shop.items
     end
     out.state = "unlisted"
     for _, row in ipairs(shopIndex[fullType] or {}) do

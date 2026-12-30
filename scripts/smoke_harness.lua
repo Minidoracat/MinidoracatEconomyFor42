@@ -1381,7 +1381,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: review of those: a claim
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: the catch-up rate and what refused files cost (scenario 12)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 19   -- +19: a death while Economy is off, and whose claim marks count (scenario HU; RC-29..31 the client's copy of the marks)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: the records of a tick are written at its end too, a pause in the middle of it or not, within its one share (scenario HU)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 45   -- +45: goods whose item is not on this server, and the shop query other mods read (MI-1..45)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 48   -- +48: goods whose item is not on this server, and the shop query other mods read (MI-1..47), a wallet's other login hears of its own limit (RK-28)
 local function check(ok, label)
     assertions = assertions + 1
     if ok then io.write("  PASS  ", label, "\n")

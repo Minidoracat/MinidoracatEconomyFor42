@@ -209,20 +209,19 @@ end
 -- (ScriptManager.getModule and FindItem, 42.23.0 ScriptManager.java:1341-1426): "Pack.Book" would be
 -- sold and handed over as Base.Book. A name without a module is looked up as the engine does.
 -- A lookup that failed is nil, true: nobody knows whether the item is there.
-local function answer(...)
-    -- an exception inside Java is logged there and comes back as no value at all (MethodCaller.java:37-46)
-    if select("#", ...) == 0 then error("no answer") end
-    return (...)
-end
+-- An exception inside Java is logged there and comes back as no value at all, "no such item" as one
+-- nil (MethodCaller.java:34-46).
+local function answer(...) return (...), select("#", ...) == 0 end
 function EC.itemScript(fullType)
     if type(fullType) ~= "string" or fullType == "" then return nil end
-    local ok, script = pcall(function()
-        local found = answer(ScriptManager.instance:FindItem(fullType))
+    local ok, script, failed = pcall(function()
+        local found, none = answer(ScriptManager.instance:FindItem(fullType))
+        if none then return nil, true end
         if found ~= nil and string.find(fullType, ".", 1, true) and found:getFullName() ~= fullType then return nil end
         return found
     end)
     if not ok then return nil, true end
-    return script
+    return script, failed
 end
 
 -- Does an item of this type show a name of its own? One with a fluid container never does:
