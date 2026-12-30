@@ -296,7 +296,7 @@ function U.itemTexture(fullType)
             if tex and not grid then tex = tex:splitIcon() end
             return
         end
-        local script = ScriptManager and ScriptManager.instance and ScriptManager.instance:FindItem(fullType)
+        local script = EC.itemScript(fullType)
         if script then tex = script:getNormalTexture() end
     end)
     itemTextures[fullType] = tex or false

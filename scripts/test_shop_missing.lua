@@ -237,10 +237,11 @@ check(dropped.ok == true and bal(buyer).available == before + 70 and bal(buyer).
 local sellerHad = bal(seller).available
 ctx.clearSent()
 advance(3 * 3600000)
-local lookup = EC.itemScript
-EC.itemScript = function() error("not now") end
+local engine = ScriptManager.instance
+local lookup = engine.FindItem
+engine.FindItem = function() error("not now") end
 fire("OnTickEvenPaused")
-EC.itemScript = lookup
+engine.FindItem = lookup
 check(Au.operationInfo(auction.auctionId) ~= nil and bal(buyer).reserved == 100 and bal(seller).available == sellerHad,
     "MI-26: an auction whose item cannot be asked about is left alone until the next look")
 advance(61000)
@@ -289,11 +290,40 @@ end
 check(Codec.canRebuild({ type = "Base.tiles_1", sprite = "tiles_1" }) == true
     and Codec.canRebuild({ type = "Base.gone_1", sprite = "gone_1" }) == false,
     "MI-27: furniture whose tiles are gone cannot be made, though the engine still answers with an item")
-instanceItem = make
-check(Codec.canRebuild({ type = "Base.Nails", parts = { Clip = { type = "GoneMod.Clip" } } }) == false
+-- a pistol that takes a clip: the vanilla one goes on, the gone mod's clip of the same short name does not
+local tried
+instanceItem = function(ft)
+    local it = make(ft)
+    if ft == "Base.Pistol" then it.getWeaponPart = function() return it.parts[1] end end
+    tried = it
+    return it
+end
+check(Codec.canRebuild({ type = "Base.Pistol", parts = { Clip = { type = "Base.9mmClip" } } }) == true
+    and Codec.canRebuild({ type = "Base.Pistol", parts = { Clip = { type = "GoneMod.9mmClip" } } }) == false
     and Codec.canRebuild({ type = "Base.Nails", unique = { mod = "GoneMod" } }) == false
     and Codec.canRebuild({ type = "Base.Nails" }) == true and Codec.canRebuild(nil) == false,
     "MI-28: a missing part or the missing mod of a unique item counts too")
+local alarmed = Codec.canRebuild({ type = "Base.WristWatch_Right_DigitalBlack", alarm = { hour = 6, minute = 0, set = true } })
+check(alarmed == true and tried.alarmHour == 6 and tried:isAlarmSet() == false,
+    "MI-38: a clock made only to see whether it can be made is not left with its alarm on")
+instanceItem = make
+check(EC.hidesItemName("Base.PetrolCan") == true and EC.hidesItemName("GoneMod.PetrolCan") == false,
+    "MI-39: whether an item shows a name of its own is not read off a Base item of the same short name")
+
+-- ===== an item comes or goes without a change to the file =====
+local function reloadPushes()
+    ctx.clearSent()
+    assert(cmd(boss, "admin.catalog", { action = "reload" }).ok)
+    local n = 0
+    for _, s in ipairs(ctx.sent()) do if s.command == "shop.list" and s.player == buyer then n = n + 1 end end
+    return n
+end
+local same = reloadPushes()
+pack(false)
+local gone, still = reloadPushes(), reloadPushes()
+pack(true)
+check(same == 0 and gone == 1 and still == 0 and reloadPushes() == 1,
+    "MI-40: reloading the same file tells everyone online when an item it names came or went, and nobody otherwise")
 
 -- ===== the query other mods read (MinidoracatEconomy.v1.Client), through the real client =====
 ;(function()
@@ -331,10 +361,9 @@ check(Codec.canRebuild({ type = "Base.Nails", parts = { Clip = { type = "GoneMod
     end
     local calls = 0
     local _, badCall = Q.onShopChanged("no")
-    assert(Q.onShopChanged(function() error("a broken listener") end) and Q.onShopChanged(function(...)
-        assert(select("#", ...) == 0 or (...) == nil)
-        calls = calls + 1
-    end))
+    -- what the first one raises cannot even become text; the second counts only calls without arguments
+    assert(Q.onShopChanged(function() error(setmetatable({}, { __tostring = function() error("again") end })) end)
+        and Q.onShopChanged(function(...) if select("#", ...) == 0 then calls = calls + 1 end end))
     local function moved(fn) local n = calls; fn(); return calls > n end
     local noArg, why = Q.getShopItem("")
     check(Q.API_REVISION >= 8 and Q.CAPABILITIES.shopState == true and noArg == nil and why == "invalid_args"
@@ -368,6 +397,7 @@ check(Codec.canRebuild({ type = "Base.Nails", parts = { Clip = { type = "GoneMod
         sale("cats", "Base.Cats", { prices = { cat = { price = 3, enabled = true } } }),
         sale("two-gone", "Base.Two", { enabled = false }), sale("two-out", "Base.Two", { remaining = 0, dailyCapScope = "global" }),
         sale("two-sale", "Base.Two", { qty = 1 }), sale("two-late", "Base.Two", { qty = 9 }),
+        sale("full-name", "Base.Plank", { enabled = false }), sale("short-name", "Plank"), sale("gone-nails", "Pack.Nails", { missing = true }),
     }) end)
     local quoted = " price=120 qty=2"
     sent = 0
@@ -385,20 +415,46 @@ check(Codec.canRebuild({ type = "Base.Nails", parts = { Clip = { type = "GoneMod
         "MI-33: off the shelf, only bought back, and an item the server does not have carry no price")
     check(said("Base.Two") == "currency=survivor currencyName=Shells id=two-sale item=Base.Two price=120 qty=1 state=on_sale",
         "MI-34: of several rows of one item the first one that can be bought answers")
+    check(Q.getShopItem("Base.Plank").id == "short-name" and Q.getShopItem("Pack.Nails").state == "missing"
+        and Q.getShopItem("Base.Nails").state == "unlisted",
+        "MI-41: a row written without its module answers for the item it sells; a missing one never for the Base item")
     local config = moved(function() server("config", { currencies = { { id = "survivor", enabled = false, marketUnit = true }, coins[2] } }) end)
     local cats, some = Q.getShopItem("Base.Cats"), Q.getShopItem("Base.Free")
     check(config and cats.currency == "cat" and cats.price == 3 and some.currency == "cat" and some.price == 3 and sent == 0,
         "MI-35: a currency switched off leaves the next one; asking never sends anything")
+    server("config", { currencies = coins, options = {}, optionsRev = 5 })
+    local late = moved(function() EC.Client.adoptCurrencies({ currencies = {}, optionsRev = 4 }) end)
+    local kept = Q.getShopItem("Base.Free").currency
+    local reply = moved(function() EC.Client.adoptCurrencies({ currencies = { coins[2] }, optionsRev = 5 }) end)
+    check(not late and kept == "survivor" and reply and Q.getShopItem("Base.Free").currency == "cat",
+        "MI-42: an admin reply that brings the currencies is told as well, and one older than the last push changes nothing")
     server("config", { currencies = coins })
     local stock = moved(function() server("shop.stock", { id = "some", remaining = 0, revision = "r", shopSeq = 3, through = 2 }) end)
     local after = Q.getShopItem("Base.Some")
+    local soldOut = after.state == "sold_out" and after.remaining == 0
     after.state = "touched"
+    soldOut = soldOut and Q.getShopItem("Base.Some").state == "sold_out"
     local slots = moved(function() server("shop.slots", { revision = "r", shopSeq = 4, through = 3, nowMinute = 1,
         items = { { id = "some", remaining = 9, rs = -1 } } }) end)
-    check(stock and slots and Q.getShopItem("Base.Some").state == "on_sale" and Q.getShopItem("Base.Some").remaining == 2,
+    check(stock and soldOut and slots and Q.getShopItem("Base.Some").state == "on_sale" and Q.getShopItem("Base.Some").remaining == 2,
         "MI-36: someone else's purchase and a restock are told and answered from the same snapshot; the answer is a copy")
     local locked = moved(function() server("identity.unverified", { seq = 5 }) end)
     check(locked and said("Base.Free") == "item=Base.Free state=unknown", "MI-37: without an account the answer is unknown again")
+
+    advance(60000)
+    added.OnGameStart()
+    server("hello.ack", { login = "a", account = "a", unclaimed = 0, currencies = coins })
+    shelf(9, { sale("free", "Base.Free") })
+    local before = said("Base.Free")
+    isClient = function() return false end
+    added.OnGameStart()
+    check(string.find(before, "state=on_sale", 1, true) ~= nil and said("Base.Free") == "item=Base.Free state=unknown",
+        "MI-43: a single-player game after a server does not answer with that server's shop")
+    local names = getItemName
+    getItemName = function(ft) return (string.gsub(ft, "^.+%.", "")) end
+    check(EC.Client.itemLabel("Base.Nails") == "Nails" and EC.Client.itemLabel("GoneMod.Nails") == "GoneMod.Nails",
+        "MI-44: an item that is not here is shown by its type, not by the name of a Base item")
+    getItemName = names
 
     require, EC.Client, Events, isClient = old.require, old.client, old.events, old.isClient
     sendClientCommand, getPlayer, getText, getTextOrNull = old.send, old.getPlayer, old.getText, old.getTextOrNull

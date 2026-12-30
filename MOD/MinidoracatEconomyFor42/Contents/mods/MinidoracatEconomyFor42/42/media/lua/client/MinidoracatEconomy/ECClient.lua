@@ -47,17 +47,27 @@ end
 local handlers = {}
 C.handlers = handlers
 
-local function notify(listeners, label, kind, args)
+local function notify(listeners, label, ...)
     for _, fn in ipairs(listeners) do
-        local ok, err = pcall(fn, kind, args)
-        if not ok then EC.log(label .. " listener failed: " .. tostring(err)) end
+        local ok, err = pcall(fn, ...)
+        -- a table another mod raised may fail to become text as well
+        if not ok then EC.log(label .. " listener failed: " .. (type(err) == "table" and "(a table)" or tostring(err))) end
     end
 end
 
 -- MinidoracatEconomy.v1.Client.onShopChanged: called without arguments whenever what getShopItem
 -- answers may have moved (the shop snapshot, this player's counts, the currencies, the account).
 C.shopStateListeners = {}
-local function shopStateChanged() notify(C.shopStateListeners, "shopState", nil, nil) end
+local function shopStateChanged() notify(C.shopStateListeners, "shopState") end
+
+-- The currencies of a push or an admin reply, unless a newer snapshot already landed: server
+-- commands arrive reliable but unordered.
+function C.adoptCurrencies(args)
+    local rev = tonumber(args.optionsRev)
+    if type(args.currencies) ~= "table" or (rev and C.optionsRev and rev < C.optionsRev) then return end
+    C.currencies = args.currencies
+    shopStateChanged()
+end
 
 -- ---------- the five snapshot reads ----------
 -- wallet.state, shop.list, mail.list, market.mine and auction.mine take no parameters at all:
@@ -212,10 +222,7 @@ handlers["config"] = function(args)
     local rev = tonumber(args.optionsRev)
     -- server commands arrive reliable but unordered: an older snapshot never replaces a newer one
     local fresh = rev == nil or C.optionsRev == nil or rev >= C.optionsRev
-    if fresh and type(args.currencies) == "table" then
-        C.currencies = args.currencies
-        shopStateChanged()
-    end
+    C.adoptCurrencies(args)
     if fresh and type(args.options) == "table" then
         C.optionsRev = rev
         local changed = optionValue(C.options, "LeaderboardEnabled") ~= optionValue(args.options, "LeaderboardEnabled")
@@ -602,8 +609,11 @@ local function shopItem(fullType)
     if shopIndexed ~= shop.items then
         shopIndex, shopIndexed = {}, shop.items
         for _, row in ipairs(shop.items) do
-            shopIndex[row.item] = shopIndex[row.item] or {}
-            table.insert(shopIndex[row.item], row)
+            -- a hand-written row may leave the module out; what it sells has a full name
+            local script = not string.find(row.item, ".", 1, true) and EC.itemScript(row.item)
+            local key = script and script:getFullName() or row.item
+            shopIndex[key] = shopIndex[key] or {}
+            table.insert(shopIndex[key], row)
         end
     end
     out.state = "unlisted"
@@ -1515,7 +1525,8 @@ function C.itemLabel(fullType)
         local sprite = C.moveableSprite(fullType)
         name = sprite and moveableLabel(sprite)
         if name == nil then
-            local ok, value = pcall(getItemName, fullType)
+            -- the engine names a type whose mod is gone after the Base item of the same short name
+            local ok, value = pcall(function() return EC.itemScript(fullType) and getItemName(fullType) end)
             name = (ok and type(value) == "string" and value ~= "") and value or tostring(fullType)
         end
         itemLabels[fullType] = name
@@ -1697,10 +1708,10 @@ local function firstTick()
 end
 
 local function onGameStart()
-    if not isClient() then return end
     sent, checkinRequestId, rewardsSeq = false, nil, 0
     C.identityUnverified, C.offReason, C.optionsRev = false, nil, nil      -- another server counts its own
-    clearAccount()
+    clearAccount()      -- a single-player game after a server as well: nothing of that server stays
+    if not isClient() then return end
     C.terminals = {}
     C.mapAtms = {}
     Events.OnTick.Add(firstTick)

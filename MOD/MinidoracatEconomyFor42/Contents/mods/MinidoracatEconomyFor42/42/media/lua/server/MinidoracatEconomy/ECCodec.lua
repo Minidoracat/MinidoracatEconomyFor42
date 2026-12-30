@@ -1728,7 +1728,9 @@ local function freshOf(s)
         local item = instanceItem("Moveables." .. s.sprite)
         return item and call(item, "getWorldSprite") == s.sprite and item or nil
     end
-    return EC.itemScript(s.type) and instanceItem(s.type) or nil
+    local script, failed = EC.itemScript(s.type)
+    if failed then error("no answer about " .. s.type) end
+    return script and instanceItem(s.type) or nil
 end
 
 -- A food's relief against food sickness (lemongrass -12, ginger -1) is read through a getter that
@@ -1957,6 +1959,8 @@ function Codec.canRebuild(s)
         return nil
     end
     if item == nil then return false end
+    -- a set alarm keeps a clock in the engine's update list for good (AlarmClockClothing.java:212, 259)
+    call(item, "setAlarmSet", false)
     local u = s.unique
     if u == nil then return true end
     local entry = Codec.uniqueTypes[s.type]

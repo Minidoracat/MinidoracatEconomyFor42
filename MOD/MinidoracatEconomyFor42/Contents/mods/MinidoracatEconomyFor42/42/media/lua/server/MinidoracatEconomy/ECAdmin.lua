@@ -711,7 +711,7 @@ function A.config(player, args)
         return { ok = false, error = "invalid_args" }
     end
     if not ok then return { ok = false, error = err or "invalid_args" } end
-    return { ok = true, currencies = Cfg.snapshot() }
+    return { ok = true, currencies = Cfg.snapshot(), optionsRev = Cfg.optionsRev() }
 end
 
 -- ---------- system / dashboard ----------
@@ -885,7 +885,7 @@ S.handlers["admin.currency"] = function(player, args)
     if not gate(player, "admin.currency", false, requestId) then return end
     local res
     if idOk then
-        res = { ok = true, currencies = Cfg.snapshot(), options = Cfg.options() }
+        res = { ok = true, currencies = Cfg.snapshot(), options = Cfg.options(), optionsRev = Cfg.optionsRev() }
     else
         res = { ok = false, error = "invalid_args" }
     end
@@ -1088,7 +1088,7 @@ S.handlers["admin.option"] = function(player, args)
     end
     if type(args) == "table" then res.requestId = args.requestId end
     res.options = Cfg.options()
-    res.currencies = Cfg.snapshot()
+    res.currencies, res.optionsRev = Cfg.snapshot(), Cfg.optionsRev()
     res.perms = { read = true, write = A.isAdmin(player), manage = EC.canManageSettings(player) }
     S.reply(player, "admin.option", res)
 end

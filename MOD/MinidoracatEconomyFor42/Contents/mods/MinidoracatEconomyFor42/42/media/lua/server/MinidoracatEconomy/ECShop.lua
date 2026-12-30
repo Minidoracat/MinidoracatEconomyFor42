@@ -657,6 +657,7 @@ local function loadCatalog(text)
         if sku.missing then missing[#missing + 1] = sku.id .. "=" .. sku.item else sku.weight = M.scriptWeight(sku.item) end
     end
     file.missing = #missing > 0 and #missing or nil
+    file.paused = table.concat(missing, ",")
     if file.missing then
         EC.log("catalog: " .. #missing .. " row(s) paused, their item is not on this server: "
             .. table.concat(missing, ", ", 1, math.min(#missing, 20)))
@@ -1540,15 +1541,16 @@ end
 -- only: ok, the row count and the revisions before and after, or the same errorCode/errorDetail
 -- pair the file status carries.
 local function reloadWith(actor, load, text)
-    local from = file.hash
+    local from, paused = file.hash, file.paused
     local ok, code, failure = load(text)
     local count = ok and file.count or nil
     X.emit("admin.catalog", { field = "reload", after = count, errorCode = code, errorDetail = failure, actor = actor })
     X.audit({ action = "catalog", target = "file", field = "reload", ok = ok, count = count,
         from = from, to = ok and file.hash or nil,
         errorCode = code, errorDetail = failure, admin = actor })
-    -- the same catalog again (a broken file put back as it was) is nothing new to anyone
-    if ok and file.hash ~= from then Shop.pushAll() end
+    -- the same catalog again (a broken file put back as it was) is nothing new to anyone, unless
+    -- an item it names came or went
+    if ok and (file.hash ~= from or file.paused ~= paused) then Shop.pushAll() end
     return ok, code, failure
 end
 

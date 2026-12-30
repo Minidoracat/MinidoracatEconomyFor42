@@ -5928,7 +5928,7 @@ function Admin:onReply(kind, args)
             self.message = { text = errorText(args.error), error = true }
             return
         end
-        if type(args.currencies) == "table" then C.currencies = args.currencies end
+        C.adoptCurrencies(args)
         if type(args.options) == "table" then
             self.options = args.options
             self.optionsSeen = C.options
@@ -5945,7 +5945,7 @@ function Admin:onReply(kind, args)
         if not req then return end
         self.pendingConfig = nil
         if args.ok then
-            if type(args.currencies) == "table" then C.currencies = args.currencies end
+            C.adoptCurrencies(args)
             self.message = { text = tr("Admin_Config_Ok") }
             self:closeDialog()
             self:layout()
@@ -5955,7 +5955,7 @@ function Admin:onReply(kind, args)
     elseif kind == "option" then
         -- every reply carries the whole snapshot, a refusal included, so the page always shows
         -- what the server actually runs with
-        if type(args.currencies) == "table" then C.currencies = args.currencies end
+        C.adoptCurrencies(args)
         if type(args.options) == "table" then
             self.options = args.options
             self.optionsSeen = C.options
