@@ -1729,8 +1729,7 @@ local function freshOf(s)
         return item and call(item, "getWorldSprite") == s.sprite and item or nil
     end
     local script, failed = EC.itemScript(s.type)
-    if failed then error("no answer about " .. s.type) end
-    return script and instanceItem(s.type) or nil
+    return script and instanceItem(s.type) or nil, failed
 end
 
 -- A food's relief against food sickness (lemongrass -12, ginger -1) is read through a getter that
@@ -1753,14 +1752,15 @@ local function restoreSickness(item, want, listedAge)
     call(item, "setFoodSicknessChange", script and call(script, "getFoodSicknessChange") or 0)
 end
 
--- The item state of a snapshot on a fresh item; nil, err when the script no longer exists here.
+-- The item state of a snapshot on a fresh item; nil, err when the script no longer exists here,
+-- with true after it when the lookup failed and nobody knows (Codec.canRebuild).
 -- A `fresh` snapshot ({ type, name, fresh = true }: a named shop row, ECShop.buy) is a new item
 -- under that name and nothing else - none of the restores below runs, so the script's own state
 -- (a full bottle's fluid, a new tool's condition) stays exactly as the engine made it.
 local function rebuildState(s)
     if type(s) ~= "table" or type(s.type) ~= "string" then return nil, "invalid_snapshot" end
-    local item = freshOf(s)
-    if not item then return nil, "item_unavailable" end
+    local item, failed = freshOf(s)
+    if not item then return nil, "item_unavailable", failed end
     if s.fresh == true then
         if type(s.name) == "string" then
             call(item, "setName", s.name)
@@ -1779,8 +1779,8 @@ local function rebuildState(s)
     if type(clip) == "number" then call(item, "setClipSize", clip) end
     if type(s.parts) == "table" then
         for slot, ps in pairs(s.parts) do
-            local part, perr = rebuildState(ps)
-            if not part then return nil, perr end
+            local part, perr, unsure = rebuildState(ps)
+            if not part then return nil, perr, unsure end
             call(item, "attachWeaponPart", part, true)
             if call(item, "getWeaponPart", slot) ~= part then return nil, "item_unavailable" end
         end
@@ -1951,11 +1951,11 @@ end
 
 -- Can this snapshot be made here at all - its item, the parts fitted on it, the mod of a unique one -
 -- without telling that mod anything? Asked where money is about to be held or paid for an item
--- nobody makes yet (ECAuction). true or false; nil when the attempt itself raised.
+-- nobody makes yet (ECAuction). true or false; nil when the attempt raised or nobody could be asked.
 function Codec.canRebuild(s)
-    local ok, item = pcall(rebuildState, s)
-    if not ok then
-        EC.log("snapshot check failed: " .. tostring(item))
+    local ok, item, err, failed = pcall(rebuildState, s)
+    if not ok or failed then
+        EC.log("snapshot check failed: " .. tostring(ok and err or item))
         return nil
     end
     if item == nil then return false end
@@ -2075,7 +2075,7 @@ local function maximaOf(s)
     local m = maxima[fullType]
     if m then return m end
     m = {}
-    local fresh = freshOf(s)
+    local fresh, failed = freshOf(s)
     if fresh then
         m.cond = call(fresh, "getConditionMax")
         if call(fresh, "hasHeadCondition") == true then m.head = call(fresh, "getHeadConditionMax") end
@@ -2090,7 +2090,7 @@ local function maximaOf(s)
         local script = call(fresh, "getScriptItem")
         m.base = script and call(script, "getDisplayName")
     end
-    maxima[fullType] = m
+    if not failed then maxima[fullType] = m end
     return m
 end
 

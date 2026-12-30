@@ -60,13 +60,17 @@ end
 C.shopStateListeners = {}
 local function shopStateChanged() notify(C.shopStateListeners, "shopState") end
 
--- The currencies of a push or an admin reply, unless a newer snapshot already landed: server
--- commands arrive reliable but unordered.
-function C.adoptCurrencies(args)
+-- The currencies of a handshake, a push or an admin reply, unless a newer snapshot already landed:
+-- server commands arrive reliable but unordered. An admin reply may carry no options, so their
+-- revision (C.optionsRev) is another one.
+local function takeCurrencies(args)
     local rev = tonumber(args.optionsRev)
-    if type(args.currencies) ~= "table" or (rev and C.optionsRev and rev < C.optionsRev) then return end
-    C.currencies = args.currencies
-    shopStateChanged()
+    if type(args.currencies) ~= "table" or (rev and C.currenciesRev and rev < C.currenciesRev) then return false end
+    C.currencies, C.currenciesRev = args.currencies, rev or C.currenciesRev
+    return true
+end
+function C.adoptCurrencies(args)
+    if takeCurrencies(args) then shopStateChanged() end
 end
 
 -- ---------- the five snapshot reads ----------
@@ -167,8 +171,8 @@ handlers["hello.ack"] = function(args)
     if rev == nil or C.optionsRev == nil or rev >= C.optionsRev then
         C.options = type(args.options) == "table" and args.options or nil
         C.optionsRev = rev
-        C.currencies = args.currencies or C.currencies
     end
+    takeCurrencies(args)
     C.seasonState = type(args.seasonState) == "table" and args.seasonState or nil
     setUnclaimed(args)
     -- a server older than deposit sources sends none: its deposits are all Discord's
@@ -607,14 +611,19 @@ local function shopItem(fullType)
     -- revision "0": the server could not read its catalog since it started
     if shop == nil or shop.revision == "0" then return out end
     if shopIndexed ~= shop.items then
-        shopIndex, shopIndexed = {}, shop.items
+        local index, sure = {}, true
         for _, row in ipairs(shop.items) do
+            local key = row.item
             -- a hand-written row may leave the module out; what it sells has a full name
-            local script = not string.find(row.item, ".", 1, true) and EC.itemScript(row.item)
-            local key = script and script:getFullName() or row.item
-            shopIndex[key] = shopIndex[key] or {}
-            table.insert(shopIndex[key], row)
+            if not string.find(key, ".", 1, true) then
+                local script, failed = EC.itemScript(key)
+                key = script and script:getFullName() or key
+                sure = sure and not failed
+            end
+            index[key] = index[key] or {}
+            table.insert(index[key], row)
         end
+        shopIndex, shopIndexed = index, sure and shop.items or nil      -- a failed lookup is asked again
     end
     out.state = "unlisted"
     for _, row in ipairs(shopIndex[fullType] or {}) do
@@ -1709,7 +1718,8 @@ end
 
 local function onGameStart()
     sent, checkinRequestId, rewardsSeq = false, nil, 0
-    C.identityUnverified, C.offReason, C.optionsRev = false, nil, nil      -- another server counts its own
+    C.identityUnverified, C.offReason = false, nil
+    C.optionsRev, C.currenciesRev = nil, nil      -- another server counts its own
     clearAccount()      -- a single-player game after a server as well: nothing of that server stays
     if not isClient() then return end
     C.terminals = {}

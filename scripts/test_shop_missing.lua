@@ -5,7 +5,7 @@ itself, and no page takes money for a thing nobody can be handed. Files, money, 
 commands go through the real modules, and the query other mods read through the real client. The book
 shares its short name with a Base item: the engine answers for a gone "PackMod.Book" with "Base.Book"
 (ScriptManager.getModule), and that one must never be sold or handed over in its place.
-Every check counts toward EXPECTED_ASSERTIONS (MI-1..37).
+Every check counts toward EXPECTED_ASSERTIONS (MI-1..45).
 ]]
 
 local ctx = ...
@@ -239,8 +239,13 @@ ctx.clearSent()
 advance(3 * 3600000)
 local engine = ScriptManager.instance
 local lookup = engine.FindItem
-engine.FindItem = function() error("not now") end
-fire("OnTickEvenPaused")
+-- what a Lua error looks like, and what an exception inside the Java method does: no value, not a nil
+local unanswered = { function() error("not now") end, function() end }
+for _, broken in ipairs(unanswered) do
+    engine.FindItem = broken
+    advance(61000)
+    fire("OnTickEvenPaused")
+end
 engine.FindItem = lookup
 check(Au.operationInfo(auction.auctionId) ~= nil and bal(buyer).reserved == 100 and bal(seller).available == sellerHad,
     "MI-26: an auction whose item cannot be asked about is left alone until the next look")
@@ -290,16 +295,17 @@ end
 check(Codec.canRebuild({ type = "Base.tiles_1", sprite = "tiles_1" }) == true
     and Codec.canRebuild({ type = "Base.gone_1", sprite = "gone_1" }) == false,
     "MI-27: furniture whose tiles are gone cannot be made, though the engine still answers with an item")
--- a pistol that takes a clip: the vanilla one goes on, the gone mod's clip of the same short name does not
+-- a pistol with a scope: the vanilla one goes on, the gone mod's scope of the same short name does not
 local tried
 instanceItem = function(ft)
     local it = make(ft)
-    if ft == "Base.Pistol" then it.getWeaponPart = function() return it.parts[1] end end
+    if ft == "Base.Pistol" then it.getWeaponPart = function(_, slot) return slot == "Scope" and it.parts[1] or nil end end
     tried = it
     return it
 end
-check(Codec.canRebuild({ type = "Base.Pistol", parts = { Clip = { type = "Base.9mmClip" } } }) == true
-    and Codec.canRebuild({ type = "Base.Pistol", parts = { Clip = { type = "GoneMod.9mmClip" } } }) == false
+check(Codec.canRebuild({ type = "Base.Pistol", parts = { Scope = { type = "Base.x2Scope" } } }) == true
+    and Codec.canRebuild({ type = "Base.Pistol", parts = { Scope = { type = "GoneMod.x2Scope" } } }) == false
+    and Codec.canRebuild({ type = "Base.Pistol", parts = { Clip = { type = "Base.x2Scope" } } }) == false
     and Codec.canRebuild({ type = "Base.Nails", unique = { mod = "GoneMod" } }) == false
     and Codec.canRebuild({ type = "Base.Nails" }) == true and Codec.canRebuild(nil) == false,
     "MI-28: a missing part or the missing mod of a unique item counts too")
@@ -307,6 +313,21 @@ local alarmed = Codec.canRebuild({ type = "Base.WristWatch_Right_DigitalBlack", 
 check(alarmed == true and tried.alarmHour == 6 and tried:isAlarmSet() == false,
     "MI-38: a clock made only to see whether it can be made is not left with its alarm on")
 instanceItem = make
+knownItems["PackMod.Blade"] = { w = 1, cat = "ToolWeapon", main = "Weapon", weapon = true }      -- shown nowhere before
+local blade = { type = "PackMod.Blade", condition = 3, parts = { Scope = { type = "Base.x2Scope" } } }
+local quiet = true
+for _, broken in ipairs(unanswered) do
+    engine.FindItem = broken
+    local shown, none, why = Codec.preview(blade), Codec.rebuild(blade)
+    quiet = quiet and shown.cond == 3 and shown.condMax == nil and none == nil and why == "item_unavailable"
+        and Codec.canRebuild(blade) == nil
+end
+engine.FindItem = function(self, ft) if ft == "Base.x2Scope" then error("not now") end; return lookup(self, ft) end
+local part = Codec.canRebuild(blade)
+engine.FindItem = lookup
+check(quiet and part == nil and Codec.preview(blade).condMax ~= nil,
+    "MI-45: while items cannot be asked about, lists still show them, nothing is handed over, and the next look asks again")
+knownItems["PackMod.Blade"] = nil
 check(EC.hidesItemName("Base.PetrolCan") == true and EC.hidesItemName("GoneMod.PetrolCan") == false,
     "MI-39: whether an item shows a name of its own is not read off a Base item of the same short name")
 
@@ -415,7 +436,13 @@ check(same == 0 and gone == 1 and still == 0 and reloadPushes() == 1,
         "MI-33: off the shelf, only bought back, and an item the server does not have carry no price")
     check(said("Base.Two") == "currency=survivor currencyName=Shells id=two-sale item=Base.Two price=120 qty=1 state=on_sale",
         "MI-34: of several rows of one item the first one that can be bought answers")
-    check(Q.getShopItem("Base.Plank").id == "short-name" and Q.getShopItem("Pack.Nails").state == "missing"
+    local manager = ScriptManager.instance
+    local find = manager.FindItem
+    manager.FindItem = function() error("not now") end
+    EC.Client.shop.items = copy(EC.Client.shop.items)      -- a list nobody asked about yet
+    local unsure = Q.getShopItem("Base.Plank").state
+    manager.FindItem = find
+    check(unsure == "stopped" and Q.getShopItem("Base.Plank").id == "short-name" and Q.getShopItem("Pack.Nails").state == "missing"
         and Q.getShopItem("Base.Nails").state == "unlisted",
         "MI-41: a row written without its module answers for the item it sells; a missing one never for the Base item")
     local config = moved(function() server("config", { currencies = { { id = "survivor", enabled = false, marketUnit = true }, coins[2] } }) end)
@@ -425,9 +452,12 @@ check(same == 0 and gone == 1 and still == 0 and reloadPushes() == 1,
     server("config", { currencies = coins, options = {}, optionsRev = 5 })
     local late = moved(function() EC.Client.adoptCurrencies({ currencies = {}, optionsRev = 4 }) end)
     local kept = Q.getShopItem("Base.Free").currency
-    local reply = moved(function() EC.Client.adoptCurrencies({ currencies = { coins[2] }, optionsRev = 5 }) end)
-    check(not late and kept == "survivor" and reply and Q.getShopItem("Base.Free").currency == "cat",
-        "MI-42: an admin reply that brings the currencies is told as well, and one older than the last push changes nothing")
+    local reply = moved(function() EC.Client.adoptCurrencies({ currencies = { coins[2] }, optionsRev = 7 }) end)
+    local behind = moved(function() server("config", { currencies = coins, options = { fromPush = true }, optionsRev = 6 }) end)
+    check(not late and kept == "survivor" and reply and not behind and Q.getShopItem("Base.Free").currency == "cat"
+        and EC.Client.options.fromPush == true and moved(function() server("config", { currencies = coins, options = {}, optionsRev = 7 }) end)
+        and Q.getShopItem("Base.Free").currency == "survivor",
+        "MI-42: an admin reply that brings the currencies is told as well; a snapshot older than the one shown changes nothing")
     server("config", { currencies = coins })
     local stock = moved(function() server("shop.stock", { id = "some", remaining = 0, revision = "r", shopSeq = 3, through = 2 }) end)
     local after = Q.getShopItem("Base.Some")
