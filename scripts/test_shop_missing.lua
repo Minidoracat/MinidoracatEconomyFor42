@@ -289,7 +289,7 @@ instanceItem = function(ft)
     local sprite = string.match(ft, "^Moveables%.(.+)$")
     if not sprite then return make(ft) end
     local it = make("Base.Nails")
-    it.getWorldSprite = function() return sprite == "tiles_1" and sprite or nil end
+    it.getWorldSprite = function() return string.sub(sprite, 1, 6) == "tiles_" and sprite or nil end
     return it
 end
 check(Codec.canRebuild({ type = "Base.tiles_1", sprite = "tiles_1" }) == true
@@ -300,22 +300,26 @@ local function piece(sprite)
     local it = make("Base.Mov_Chair")
     it.fullType = "Base." .. sprite
     it.getFullType = function() return it.fullType end
-    it.getScriptItem = function() return nil end
-    it.getWorldSprite = function() return sprite end
+    it.getWorldSprite = function() return sprite end      -- its script is the shared Moveable one, not one of its own
     assert(seller.inventory:AddItem(it) == it)
     return it:getID()
 end
 ctx.files()[Codec.FILE] = { lines = { '{"categories":["Furniture","Material"],"types":[],"excludeTypes":[]}' }, opens = 0 }
 assert(Codec.load())
 SV.MarketListingFeePercent = 10
-local tileGone, tileHere = piece("gone_1"), piece("tiles_1")
+local tileGone, tileHere, tileLong = piece("gone_1"), piece("tiles_1"), piece("tiles_" .. string.rep("1", 123))
+local chair = make("Base.Mov_Chair")
+chair.getWorldSprite = function() return "gone_1" end      -- a script of its own: made from that
 local purse, held = bal(seller), #seller.inventory.items
+local carried, whyNot = EC.v1.snapshotItem(M.findTopLevel(seller.inventory, tileGone))      -- another mod packing it away
 local sale = cmd(seller, "market.list", { itemIds = { tileGone }, price = 90 })
 local lot = cmd(seller, "auction.create", { itemIds = { tileGone }, startPrice = 100, minutes = 120 })
 local swap = cmd(seller, "wanted.create", { item = "Base.Nails", qty = 1,
     options = { { kind = "item", itemIds = { tileGone }, perUnit = 1 } } })
+local tooLong = cmd(seller, "market.list", { itemIds = { tileLong }, price = 90 })
 local kept = bal(seller).available == purse.available and bal(seller).reserved == purse.reserved and #seller.inventory.items == held
-check(sale.error == "invalid_item" and lot.error == "invalid_item" and swap.error == "invalid_item" and kept
+check(sale.error == "invalid_item" and lot.error == "invalid_item" and swap.error == "invalid_item" and tooLong.error == "invalid_item" and kept
+    and Codec.check(chair) == true and carried == nil and whyNot == "invalid_item"
     and cmd(seller, "market.list", { itemIds = { tileHere }, price = 90 }).ok == true,
     "MI-46: furniture whose tiles are gone is not taken in, and no fee either: it could not be handed back")
 SV.MarketListingFeePercent = 0

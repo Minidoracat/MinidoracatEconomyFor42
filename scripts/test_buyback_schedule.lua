@@ -1718,13 +1718,21 @@ end)()
         assert(cmd(boss, "admin.catalog", { action = "set", id = "rk", perPlayerCap = 0, dailyCap = 90, dailyCapScope = scope, revision = Shop.revision() }).ok)
         ctx.setNow(day + (3 + i) * DAY + 1000)
         from = #ctx.sent() + 1
-        local before = rowFor(buyer).remaining
-        local g = buy(buyer, "rk", 2)
+        local before, public, bag = rowFor(buyer).remaining, Shop.pushedSeq, buyer.inventory
+        if i == 2 then buyer.inventory = fakeInventory(0.01) end      -- one handed over, one left as a letter
+        local args = { id = "rk", count = 2, currency = "survivor", revision = Shop.revision(), acceptMail = true, requestId = "rk28-" .. i }
+        local g, again, over = cmd(buyer, "shop.buy", args), cmd(buyer, "shop.buy", args), buy(buyer, "rk", 91)
+        buyer.inventory = bag
         local told = heard("shop.list", from, alt)
-        fine[i] = g.ok and #told == 1 and findRow(told[1], "rk").remaining == before - 2 and #heard("shop.list", from) == 1 and #heard("shop.stock", from) == 0
+        local list, account = told[1] or {}, S.principal(buyer)
+        fine[i] = g.ok and (g.mailed == true) == (i == 2) and again.duplicate == true and over.ok == false
+            and #told == 1 and findRow(list, "rk").remaining == before - 2 and list.account == account
+            and list.unclaimed == M.unclaimed(account)
+            and list.through == public and list.shopSeq > public and Shop.pushedSeq == public
+            and #heard("shop.list", from) == 1 and #heard("shop.stock", from) == 0
     end
     check(fine[1] == true and fine[2] == true,
-        "RK-28: a limit counted per wallet, daily or for good, reaches the wallet's other login and nobody else")
+        "RK-28: a limit counted per wallet, daily or for good, reaches the wallet's other login once, with the letters it has left, and nobody else")
 end)()
 
 ;(function()

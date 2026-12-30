@@ -1682,10 +1682,6 @@ function Shop.buy(player, args)
     })
     if mine and (left or base.perPlayerCap > 0) then
         pushStock(sku.id, left and left - count, username, mine + count)
-    elseif left and not mine then
-        -- a cap of the wallet's own moves nobody else's row: its other logins get their list again, and
-        -- the buyer reads after the reply
-        S.forEachOnline(function(p, account) if account == username and p ~= player then pushList(p, account, ms) end end)
     end
     local out = {
         ok = true, txId = res.txId, mailId = entry.id, item = sku.item, qty = sku.qty * count, count = count,
@@ -1700,6 +1696,11 @@ function Shop.buy(player, args)
         -- the client asked for the mailbox: park it there instead of a failed handover
         M.deliveryFields(out, nil, sku.qty * count)
         out.mailed = true
+    end
+    if left and not mine then
+        -- a cap of the wallet's own moves nobody else's row: its other logins get their list again (the
+        -- buyer reads after the reply), once the letter is settled: the list counts the letters too
+        S.forEachOnline(function(p, account) if account == username and p ~= player then pushList(p, account, ms) end end)
     end
     return out
 end
