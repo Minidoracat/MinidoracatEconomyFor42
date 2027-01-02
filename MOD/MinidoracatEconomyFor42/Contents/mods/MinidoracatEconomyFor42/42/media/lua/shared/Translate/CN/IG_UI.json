@@ -3053,7 +3053,7 @@
   "IGUI_MinidoracatEconomy_Admin_Ov_LedgerGapsDetail": "相关信件暂时不能领取，相关转账暂缓",
   "IGUI_MinidoracatEconomy_Admin_Ov_Catalog": "商店目录档有问题",
   "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissing": "%1 件商品停卖：服务器上找不到物品",
-  "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissingDetail": "贩售和收购都暂停；把 MOD 装回并重开服务器就会恢复",
+  "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissingDetail": "贩售和收购都暂停；商店页有标出是哪几件、怎么恢复",
   "IGUI_MinidoracatEconomy_Admin_Ov_Whitelist": "上架白名单档有问题",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldListings": "有 %1 笔刊登因币别无法证明而暂停",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldAuctions": "有 %1 笔拍卖因币别无法证明而暂停",

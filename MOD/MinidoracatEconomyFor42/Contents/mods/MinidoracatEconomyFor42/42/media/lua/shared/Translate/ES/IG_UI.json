@@ -3053,7 +3053,7 @@
   "IGUI_MinidoracatEconomy_Admin_Ov_LedgerGapsDetail": "Las cartas que abarca no se pueden reclamar y sus transferencias quedan retenidas por ahora",
   "IGUI_MinidoracatEconomy_Admin_Ov_Catalog": "El archivo del catálogo de la tienda tiene un problema",
   "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissing": "Artículos de la tienda en pausa, faltan en el servidor: %1",
-  "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissingDetail": "Venta y recompra en pausa; vuelve a poner el mod y reinicia el servidor para reanudar",
+  "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissingDetail": "Venta y recompra en pausa; la página de la tienda indica cuáles son y cómo reanudarlas",
   "IGUI_MinidoracatEconomy_Admin_Ov_Whitelist": "El archivo de la lista blanca de publicación tiene un problema",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldListings": "%1 anuncios retenidos: no se pudo demostrar su moneda",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldAuctions": "%1 subastas retenidas: no se pudo demostrar su moneda",

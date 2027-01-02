@@ -3053,7 +3053,7 @@
   "IGUI_MinidoracatEconomy_Admin_Ov_LedgerGapsDetail": "Davon betroffene Briefe können nicht abgeholt werden und ihre Übertragungen bleiben vorerst zurückgehalten",
   "IGUI_MinidoracatEconomy_Admin_Ov_Catalog": "Die Ladenkatalogdatei hat ein Problem",
   "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissing": "Pausierte Ladenartikel, Gegenstand fehlt auf dem Server: %1",
-  "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissingDetail": "Verkauf und Ankauf pausieren; Mod wieder hinzufügen und Server neu starten, dann geht es weiter",
+  "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissingDetail": "Verkauf und Ankauf pausieren; die Ladenseite zeigt, welche es sind und wie es weitergeht",
   "IGUI_MinidoracatEconomy_Admin_Ov_Whitelist": "Die Datei der Angebots-Whitelist hat ein Problem",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldListings": "%1 Angebote zurückgehalten: Ihre Währung konnte nicht bewiesen werden",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldAuctions": "%1 Auktionen zurückgehalten: Ihre Währung konnte nicht bewiesen werden",

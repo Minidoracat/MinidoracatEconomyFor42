@@ -3053,7 +3053,7 @@
   "IGUI_MinidoracatEconomy_Admin_Ov_LedgerGapsDetail": "相關信件暫時不能領取，相關轉帳暫緩",
   "IGUI_MinidoracatEconomy_Admin_Ov_Catalog": "商店目錄檔有問題",
   "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissing": "%1 件商品停賣：伺服器上找不到物品",
-  "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissingDetail": "販售和收購都暫停；把 MOD 裝回並重開伺服器就會恢復",
+  "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissingDetail": "販售和收購都暫停；商店頁有標出是哪幾件、怎麼恢復",
   "IGUI_MinidoracatEconomy_Admin_Ov_Whitelist": "上架白名單檔有問題",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldListings": "有 %1 筆刊登因幣別無法證明而暫停",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldAuctions": "有 %1 筆拍賣因幣別無法證明而暫停",
