@@ -812,7 +812,8 @@ local function pieceSprite(item, fullType)
     return nil
 end
 local madeSprites = {}      -- sprites this server made a piece from
-local heldFluids = {}       -- "type|liquid" a new item here was seen to take
+-- shortcut: an answer per amount seen until the server restarts; make one per type if a host ever sees it grow
+local heldFluids = {}       -- "type|liquid|amount" -> whether a new item here can be made with that in it
 
 -- State an item must not be in to leave a backpack through us, whatever the list says. Returns
 -- ok, reason. Vanilla itself writes modData (customName, condition:<type>,
@@ -882,11 +883,12 @@ local function stateOf(item, carriesContents, fitted)
     local fluid = fc and fluidOf(item)
     if fluid and fluid.amount > 0 then
         local fullType = call(item, "getFullType")
-        local key = tostring(fullType) .. "|" .. fluid.name
-        if not heldFluids[key] then
-            if Codec.canRebuild({ type = fullType, sprite = sprite, fluid = fluid }) ~= true then return false, "invalid_item" end
-            heldFluids[key] = true
+        -- by amount: a new one may come with exactly this much in it and take no more of it
+        local key = tostring(fullType) .. "|" .. fluid.name .. "|" .. tostring(fluid.amount)
+        if heldFluids[key] == nil then
+            heldFluids[key] = Codec.canRebuild({ type = fullType, sprite = sprite, fluid = fluid })
         end
+        if heldFluids[key] ~= true then return false, "item_unavailable" end
     end
     -- the parts that travel inside it (carriedParts) must pass on their own, and the whole snapshot
     -- must still fit the recovery journal (128 values)
@@ -1955,15 +1957,16 @@ local function rebuildState(s)
     -- A bottle nobody opened and a locked input take nothing and raise nothing (canAddFluid, :898):
     -- one that held anything but the script's own fill had been opened, full or empty.
     local want = type(s.fluid) == "table" and (s.fluid.amount or 0) > 0 and s.fluid or nil
-    local fluid, unsure
+    local fc, fluid, unsure = call(item, "getFluidContainer"), nil, nil
+    -- picked-up furniture (Moveable.getWorldSprite, Moveable.java:108; "" on a walkie-talkie) is made
+    -- without the container its object had, a water dispenser for one: its liquid has never travelled
+    local piece = not fc and call(item, "getWorldSprite")
+    if type(piece) == "string" and piece ~= "" then want = nil end
     if want then
         fluid, unsure = EC.fluid(want.name)
-        if fluid == nil then return nil, "item_unavailable", unsure end
+        if fluid == nil or not fc then return nil, "item_unavailable", unsure end
     end
-    local fc, new = call(item, "getFluidContainer"), want and fluidOf(item)
-    -- picked-up furniture (Moveable.getWorldSprite, Moveable.java:108) is made without the container
-    -- its object had, a water dispenser for one: what was in it has never travelled
-    if fluid and not fc and call(item, "getWorldSprite") == nil then return nil, "item_unavailable" end
+    local new = want and fluidOf(item)
     if fc and not (new and new.name == want.name and math.abs(new.amount - want.amount) < 0.0001
         and call(fc, "isMixture") ~= true) then
         call(fc, "Empty")
