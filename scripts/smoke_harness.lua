@@ -24097,7 +24097,7 @@ do
     end
     local paused = rows[1][1] or {}
     check(#rows[1] == 1 and paused.title == getText(T .. "Admin_Ov_ShopMissing", "12") and string.find(paused.title, "12", 1, true) ~= nil
-        and paused.detail == say("Admin_Shop_MissingNote") and paused.go == "Shop" and paused.token == "warn"
+        and paused.detail == say("Admin_Ov_ShopMissingDetail") and paused.go == "Shop" and paused.token == "warn"
         and #rows[2] == 0 and #rows[3] == 0 and #rows[4] == 2 and rows[4][1].title == say("Admin_Ov_Catalog") and rows[4][2].go == "Shop",
         "OV-1: the overview counts the shop items whose item is gone and leads to the shop page; none, or a server that does not say, adds no row (" .. tostring(paused.title) .. ")")
 end

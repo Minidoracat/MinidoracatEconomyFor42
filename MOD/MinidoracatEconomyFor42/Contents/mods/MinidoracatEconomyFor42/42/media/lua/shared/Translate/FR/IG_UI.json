@@ -3053,6 +3053,7 @@
   "IGUI_MinidoracatEconomy_Admin_Ov_LedgerGapsDetail": "Les lettres qu'il couvre ne peuvent pas être récupérées et ses transferts sont bloqués pour l'instant",
   "IGUI_MinidoracatEconomy_Admin_Ov_Catalog": "Le fichier catalogue de la boutique a un problème",
   "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissing": "Articles de la boutique suspendus, absents du serveur : %1",
+  "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissingDetail": "Vente et rachat suspendus ; remettez le mod et redémarrez le serveur pour reprendre",
   "IGUI_MinidoracatEconomy_Admin_Ov_Whitelist": "Le fichier de liste blanche des annonces a un problème",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldListings": "%1 annonces retenues : leur monnaie n'a pas pu être prouvée",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldAuctions": "%1 enchères retenues : leur monnaie n'a pas pu être prouvée",

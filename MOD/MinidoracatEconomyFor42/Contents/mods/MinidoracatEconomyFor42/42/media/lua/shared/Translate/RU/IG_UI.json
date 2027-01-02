@@ -3053,6 +3053,7 @@
   "IGUI_MinidoracatEconomy_Admin_Ov_LedgerGapsDetail": "Письма, которые они охватывают, пока нельзя забрать, а их переводы удерживаются",
   "IGUI_MinidoracatEconomy_Admin_Ov_Catalog": "С файлом каталога магазина проблема",
   "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissing": "Товары магазина приостановлены, предмета нет на сервере: %1",
+  "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissingDetail": "Продажа и скупка приостановлены; верните мод и перезапустите сервер, чтобы возобновить",
   "IGUI_MinidoracatEconomy_Admin_Ov_Whitelist": "С файлом белого списка лотов проблема",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldListings": "Удержано лотов: %1 - их валюту не удалось доказать",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldAuctions": "Удержано аукционов: %1 - их валюту не удалось доказать",

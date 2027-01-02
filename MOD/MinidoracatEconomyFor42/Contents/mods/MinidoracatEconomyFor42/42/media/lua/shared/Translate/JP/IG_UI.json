@@ -3053,6 +3053,7 @@
   "IGUI_MinidoracatEconomy_Admin_Ov_LedgerGapsDetail": "対象の手紙は受け取れず、対象の送金は保留されています",
   "IGUI_MinidoracatEconomy_Admin_Ov_Catalog": "ショップ目録ファイルに問題があります",
   "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissing": "停止中の商品 %1 件：サーバーにアイテムがありません",
+  "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissingDetail": "販売と買い取りは停止中です。MODを戻してサーバーを再起動すると再開します",
   "IGUI_MinidoracatEconomy_Admin_Ov_Whitelist": "出品ホワイトリストのファイルに問題があります",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldListings": "通貨を確定できず停止中の出品が %1 件あります",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldAuctions": "通貨を確定できず停止中のオークションが %1 件あります",

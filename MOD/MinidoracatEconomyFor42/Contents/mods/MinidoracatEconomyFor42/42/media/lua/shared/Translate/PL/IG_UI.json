@@ -3053,6 +3053,7 @@
   "IGUI_MinidoracatEconomy_Admin_Ov_LedgerGapsDetail": "Listów, które obejmuje, nie można odebrać, a jej przeniesienia są na razie wstrzymane",
   "IGUI_MinidoracatEconomy_Admin_Ov_Catalog": "Plik katalogu sklepu ma problem",
   "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissing": "Wstrzymane towary sklepu, brak przedmiotu na serwerze: %1",
+  "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissingDetail": "Sprzedaż i skup wstrzymane; przywróć mod i uruchom serwer ponownie, aby wznowić",
   "IGUI_MinidoracatEconomy_Admin_Ov_Whitelist": "Plik białej listy ofert ma problem",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldListings": "Wstrzymane oferty: %1 - nie udało się potwierdzić, w jakiej walucie je wystawiono",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldAuctions": "Wstrzymane aukcje: %1 - nie udało się udowodnić ich waluty",
