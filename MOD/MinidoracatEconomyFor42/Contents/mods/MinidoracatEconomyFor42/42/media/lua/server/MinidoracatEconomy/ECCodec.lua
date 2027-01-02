@@ -812,8 +812,8 @@ local function pieceSprite(item, fullType)
     return nil
 end
 local madeSprites = {}      -- sprites this server made a piece from
--- shortcut: an answer per amount seen until the server restarts; make one per type if a host ever sees it grow
-local heldFluids = {}       -- "type|liquid|amount" -> whether a new item here can be made with that in it
+-- shortcut: an entry per amount seen until the server restarts, cap it if a host ever sees it grow
+local heldFluids = {}       -- "type|liquid|amount" a new item here was made with
 
 -- State an item must not be in to leave a backpack through us, whatever the list says. Returns
 -- ok, reason. Vanilla itself writes modData (customName, condition:<type>,
@@ -885,10 +885,11 @@ local function stateOf(item, carriesContents, fitted)
         local fullType = call(item, "getFullType")
         -- by amount: a new one may come with exactly this much in it and take no more of it
         local key = tostring(fullType) .. "|" .. fluid.name .. "|" .. tostring(fluid.amount)
-        if heldFluids[key] == nil then
-            heldFluids[key] = Codec.canRebuild({ type = fullType, sprite = sprite, fluid = fluid })
+        -- only a yes is kept: an item that failed to be made once may come the next time
+        if not heldFluids[key] then
+            if Codec.canRebuild({ type = fullType, sprite = sprite, fluid = fluid }) ~= true then return false, "item_unavailable" end
+            heldFluids[key] = true
         end
-        if heldFluids[key] ~= true then return false, "item_unavailable" end
     end
     -- the parts that travel inside it (carriedParts) must pass on their own, and the whole snapshot
     -- must still fit the recovery journal (128 values)

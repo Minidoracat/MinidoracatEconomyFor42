@@ -403,14 +403,15 @@ check(opened.ok == true and home.ok == true and deal.ok == true and filled.ok ==
     jug.fluidName = "Petrol"
     local other = Codec.stateCheck(jug)
     jug.fluidAmount = 3
-    here = false
-    local get = Fluid.Get
+    local get, new = Fluid.Get, instanceItem
     Fluid.Get = function() error("not now") end
     local _, unsure = Codec.stateCheck(jug)
-    Fluid.Get, here = get, true
+    Fluid.Get, instanceItem = get, function() end
+    local _, unmade = Codec.stateCheck(jug)
+    instanceItem = new
     check(whole == true and refused.error == "item_unavailable" and stayed and other == true
-        and unsure == "item_unavailable" and Codec.stateCheck(jug) == true,
-        "MI-60: a liquid that could not be handed back is not taken in, and no fee either; an unanswered question is asked again")
+        and unsure == "item_unavailable" and unmade == "item_unavailable" and Codec.stateCheck(jug) == true,
+        "MI-60: a liquid that could not be handed back is not taken in, and no fee either; one that failed once is tried again")
     SV.MarketListingFeePercent = 0
     seller.inventory:Remove(jug)
     -- a flask with an alarm clock on it: refused for its liquid, the clock must not be running
@@ -466,10 +467,13 @@ end
 check(Codec.canRebuild({ type = "Base.tiles_1", sprite = "tiles_1" }) == true
     and Codec.canRebuild({ type = "Base.gone_1", sprite = "gone_1" }) == false,
     "MI-27: furniture whose tiles are gone cannot be made, though the engine still answers with an item")
+local anyFluid = Fluid.Get
+Fluid.Get = function(name) if name == "GoneMod.Juice" then return nil end; return anyFluid(name) end
 check(Codec.canRebuild({ type = "Base.tiles_1", sprite = "tiles_1", fluid = { name = "Water", amount = 5 } }) == true
     and Codec.canRebuild({ type = "Base.Mov_Chair", fluid = { name = "GoneMod.Juice", amount = 5 } }) == true      -- one with a script of its own
     and Codec.canRebuild({ type = "Base.Saw", fluid = { name = "Water", amount = 5 } }) == false,
     "MI-62: a water dispenser somebody picked up full is still handed over, whatever was in it; what never stood in the world is not")
+Fluid.Get = anyFluid
 -- the piece an old save still holds: it loads with its sprite's name though the tiles are gone
 local function piece(sprite)
     local it = make("Base.Mov_Chair")
