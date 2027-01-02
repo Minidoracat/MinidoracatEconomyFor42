@@ -1386,6 +1386,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a start whose row cannot
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: a container whose liquid is gone or does not go in, and bottles that start out closed (MI-48..56)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: what an auction whose sale was refused is called on each side (RC-32..34)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: a sale the ledger refuses, from the sweep to both notices (MI-57)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: the overview's row for shop items whose item is gone (OV-1, MI-58)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: who had left before the pause marker went up (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 28   -- +28: the shop's sale side dealt out by a daily random restock, the per-player limit and its notices (RK-1..27, GV-4b)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: a server-wide row tells a player their own shares, the largest catalog edit keeps every row (SD-15), a command and a repeated order answered after the host clock goes back
@@ -24084,6 +24085,19 @@ do
     check(okO and alarm.title == say("Admin_Tab_Sources") and worded(alarm.detail) and alarm.go == "Sources" and okN and #home.attentionItems == 0
         and call(U.adminErrorText, "source_caps_stale") == say("Admin_Error_source_caps_stale") and say("Admin_Error_source_caps_stale") ~= nil,
         "SCC-3: the overview shows a refused file with its reason and the page to go to, and nothing while the file is in force")
+    -- OV-1: shop items paused because the server has no such item; an older server sends no count
+    local rows = {}
+    for i, cat in ipairs({ { missing = 12 }, {}, { missing = 0 }, { missing = 2, errorCode = "catalog_invalid" } }) do
+        home.system.catalog = cat
+        local ok, err = pcall(Admin.rebuildAttention, home)
+        if not ok then io.write("  OV-1 ", tostring(err), "\n") end
+        rows[i] = ok and home.attentionItems or { "raised" }
+    end
+    local paused = rows[1][1] or {}
+    check(#rows[1] == 1 and paused.title == getText(T .. "Admin_Ov_ShopMissing", "12") and string.find(paused.title, "12", 1, true) ~= nil
+        and paused.detail == say("Admin_Shop_MissingNote") and paused.go == "Shop" and paused.token == "warn"
+        and #rows[2] == 0 and #rows[3] == 0 and #rows[4] == 2 and rows[4][1].title == say("Admin_Ov_Catalog") and rows[4][2].go == "Shop",
+        "OV-1: the overview counts the shop items whose item is gone and leads to the shop page; none, or a server that does not say, adds no row (" .. tostring(paused.title) .. ")")
 end
 do
 end

@@ -5,7 +5,7 @@ itself, and no page takes money for a thing nobody can be handed. Files, money, 
 commands go through the real modules, and the query other mods read through the real client. The book
 shares its short name with a Base item: the engine answers for a gone "PackMod.Book" with "Base.Book"
 (ScriptManager.getModule), and that one must never be sold or handed over in its place.
-Every check counts toward EXPECTED_ASSERTIONS (MI-1..57).
+Every check counts toward EXPECTED_ASSERTIONS (MI-1..58).
 ]]
 
 local ctx = ...
@@ -263,6 +263,10 @@ check(Au.operationInfo(auction.auctionId) == nil and wonLetters == 0 and bal(buy
 check(told["auction_refund:sm-buyer"] ~= nil and told["auction_refund:sm-buyer"].price == 100
     and told["auction_unsold:sm-seller"] ~= nil and told["auction_unsold:sm-seller"].error == "item_unavailable",
     "MI-21: both sides are told")
+
+local paused = cmd(boss, "admin.system").catalog or {}
+check(paused.missing == 2 and paused.errorCode == nil and paused.items == nil,
+    "MI-58: what the admin overview reads says how many rows wait, and nothing else about them (" .. tostring(paused.missing) .. ")")
 
 -- ===== the pack is back =====
 restart(true)

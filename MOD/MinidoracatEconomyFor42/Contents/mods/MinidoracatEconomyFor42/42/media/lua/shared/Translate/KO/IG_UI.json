@@ -3052,6 +3052,7 @@
   "IGUI_MinidoracatEconomy_Admin_Ov_LedgerGaps": "롤백 원장 %1개를 전부 읽지 못했습니다",
   "IGUI_MinidoracatEconomy_Admin_Ov_LedgerGapsDetail": "해당 원장이 포함하는 우편은 수령할 수 없고, 그 이동은 당분간 보류됩니다",
   "IGUI_MinidoracatEconomy_Admin_Ov_Catalog": "상점 카탈로그 파일에 문제가 있습니다",
+  "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissing": "판매 중지된 상품 %1개: 서버에 아이템이 없습니다",
   "IGUI_MinidoracatEconomy_Admin_Ov_Whitelist": "등록 화이트리스트 파일에 문제가 있습니다",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldListings": "등록 물품 %1개 보류: 화폐를 증명할 수 없음",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldAuctions": "경매 %1건 보류: 화폐를 증명할 수 없음",

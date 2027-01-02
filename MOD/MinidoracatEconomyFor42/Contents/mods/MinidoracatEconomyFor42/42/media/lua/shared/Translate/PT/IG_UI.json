@@ -3052,6 +3052,7 @@
   "IGUI_MinidoracatEconomy_Admin_Ov_LedgerGaps": "%1 livros-razão de reversão não puderam ser lidos por completo",
   "IGUI_MinidoracatEconomy_Admin_Ov_LedgerGapsDetail": "As cartas que ele cobre não podem ser resgatadas e as transferências dele ficam retidas por enquanto",
   "IGUI_MinidoracatEconomy_Admin_Ov_Catalog": "O arquivo do catálogo da loja tem um problema",
+  "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissing": "Itens da loja em pausa, ausentes no servidor: %1",
   "IGUI_MinidoracatEconomy_Admin_Ov_Whitelist": "O arquivo da lista de permissões de anúncio tem um problema",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldListings": "%1 anúncios retidos: a moeda deles não pôde ser comprovada",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldAuctions": "%1 leilões retidos: a moeda deles não pôde ser comprovada",

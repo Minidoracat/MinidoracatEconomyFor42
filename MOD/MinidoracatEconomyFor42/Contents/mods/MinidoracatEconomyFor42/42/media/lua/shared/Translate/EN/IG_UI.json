@@ -3052,6 +3052,7 @@
   "IGUI_MinidoracatEconomy_Admin_Ov_LedgerGaps": "%1 rollback ledgers could not be read in full",
   "IGUI_MinidoracatEconomy_Admin_Ov_LedgerGapsDetail": "Letters it covers cannot be claimed and its transfers are held for now",
   "IGUI_MinidoracatEconomy_Admin_Ov_Catalog": "The shop catalog file has a problem",
+  "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissing": "Shop items paused, missing on the server: %1",
   "IGUI_MinidoracatEconomy_Admin_Ov_Whitelist": "The listing whitelist file has a problem",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldListings": "%1 listings held back: their currency could not be proven",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldAuctions": "%1 auctions held back: their currency could not be proven",

@@ -2672,6 +2672,9 @@ function Admin:rebuildAttention()
         if type(cat.errorCode) == "string" and cat.errorCode ~= "" then
             add("errorText", tr("Admin_Ov_Catalog"), U.fileErrorText(cat.errorCode, cat.errorDetail), "Shop")
         end
+        if (tonumber(cat.missing) or 0) > 0 then
+            add("warn", getText(T .. "Admin_Ov_ShopMissing", numText(cat.missing)), tr("Admin_Shop_MissingNote"), "Shop")
+        end
         local wl = type(sys.whitelist) == "table" and sys.whitelist or EMPTY_ROW
         if type(wl.errorCode) == "string" and wl.errorCode ~= "" then
             add("errorText", tr("Admin_Ov_Whitelist"), U.fileErrorText(wl.errorCode, wl.errorDetail), "Whitelist")

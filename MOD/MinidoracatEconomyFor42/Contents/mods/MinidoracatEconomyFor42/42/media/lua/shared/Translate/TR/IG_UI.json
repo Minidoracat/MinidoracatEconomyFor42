@@ -3052,6 +3052,7 @@
   "IGUI_MinidoracatEconomy_Admin_Ov_LedgerGaps": "%1 geri alma defteri tamamen okunamadı",
   "IGUI_MinidoracatEconomy_Admin_Ov_LedgerGapsDetail": "Kapsadığı mektuplar teslim alınamaz ve transferleri şimdilik bekletilir",
   "IGUI_MinidoracatEconomy_Admin_Ov_Catalog": "Mağaza katalog dosyasında bir sorun var",
+  "IGUI_MinidoracatEconomy_Admin_Ov_ShopMissing": "Duraklatılan mağaza ürünleri, eşya sunucuda yok: %1",
   "IGUI_MinidoracatEconomy_Admin_Ov_Whitelist": "İlan beyaz listesi dosyasında bir sorun var",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldListings": "%1 ilan bekletiliyor: para birimleri kanıtlanamadı",
   "IGUI_MinidoracatEconomy_Admin_Ov_HeldAuctions": "%1 açık artırma bekletiliyor: para birimleri kanıtlanamadı",
