@@ -1384,6 +1384,8 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: a listing switch the des
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: the bytes a row takes in the file are counted; another folder at the first row of a start (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a start whose row cannot be finished; a file emptied while a row is added (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: a container whose liquid is gone or does not go in, and bottles that start out closed (MI-48..56)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: what an auction whose sale was refused is called on each side (RC-32..34)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: a sale the ledger refuses, from the sweep to both notices (MI-57)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: who had left before the pause marker went up (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 28   -- +28: the shop's sale side dealt out by a daily random restock, the per-player limit and its notices (RK-1..27, GV-4b)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: a server-wide row tells a player their own shares, the largest catalog edit keeps every row (SD-15), a command and a repeated order answered after the host clock goes back
@@ -25244,6 +25246,33 @@ do
     check(fromTable == key .. "QQ Robot|#1200|" .. C.currencyName("cat") .. "|#4800"
         and string.find(fromServer, key .. "QQ Bot|", 1, true) == 1 and string.find(noSource, key .. "Discord|", 1, true) == 1,
         "RC-8: the deposit notice names its source and formats its points like the amount (" .. tostring(fromTable) .. ")")
+end
+-- RC-32..34: what an auction that ended is called on each side. `error` is there only when it had a
+-- bid and was not completed; the code itself is never shown.
+do
+    local savedOrNull, savedLabel, savedToast = getTextOrNull, C.itemLabel, C.toast
+    local said
+    getTextOrNull = function(key, ...)
+        return string.gsub(key, "^IGUI_MinidoracatEconomy_Market_Notice_", "") .. "|" .. table.concat({ ... }, "|")
+    end
+    C.itemLabel = function(fullType) return fullType end
+    C.toast = function(msg) said[#said + 1] = msg end
+    local function told(kind, err)
+        said = {}
+        server("market.notice", { kind = kind, auctionId = "1:1", item = "Base.Axe", qty = 2, price = 100, currency = "cat", error = err })
+        return table.concat(said, " / ")
+    end
+    local none, gone, refused = told("auction_unsold"), told("auction_unsold", "item_unavailable"), told("auction_unsold", "insufficient_funds")
+    check(string.find(none, "auction_unsold|Base.Axe|2|", 1, true) == 1 and string.find(gone, "auction_unsold_missing|Base.Axe|2|", 1, true) == 1,
+        "RC-32: a seller nobody bid to is told so, and one whose item is gone is told that")
+    check(string.find(refused, "auction_unsold_failed|Base.Axe|2|", 1, true) == 1 and not string.find(refused, "insufficient_funds", 1, true),
+        "RC-33: a seller whose sale was refused is told it was not completed, not that nobody bid (" .. refused .. ")")
+    local coins = "|Base.Axe|2|100 " .. C.currencyName("cat")
+    local off, back, lost = told("auction_refund"), told("auction_refund", "insufficient_funds"), told("auction_refund", "item_unavailable")
+    check(string.find(off, "auction_refund" .. coins, 1, true) == 1 and string.find(back, "auction_refund_failed" .. coins, 1, true) == 1
+        and string.find(lost, "auction_refund_failed" .. coins, 1, true) == 1 and not string.find(back, "insufficient_funds", 1, true),
+        "RC-34: its bidder is told the same with what came back; only an auction an administrator called off reads as cancelled (" .. back .. ")")
+    getTextOrNull, C.itemLabel, C.toast = savedOrNull, savedLabel, savedToast
 end
 getPlayer = function() return { getUsername = function() return "Pine_04" end } end
 C.session, C.wallet = { login = "Pine_04" }, { balances = {} }

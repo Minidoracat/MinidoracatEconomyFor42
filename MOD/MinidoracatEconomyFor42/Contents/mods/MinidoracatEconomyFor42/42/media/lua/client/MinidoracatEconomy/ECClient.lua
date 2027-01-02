@@ -1249,8 +1249,9 @@ end
 -- payQty?, from?, memo?, remainingQty?, reason?, kinds? }. The toast has to fire without any page being
 -- open, so it lives here.
 -- %3 of the message: a sale nets the tax off, a cancellation names its reason, every auction
--- money line is the amount that moved; auction_unsold uses two parameters only (and has its own
--- sentence when the item is what is missing, not a bidder).
+-- money line is the amount that moved; auction_unsold uses two parameters only. An `error` on
+-- auction_unsold / auction_refund means there was a bid and the sale was refused: it has sentences
+-- of its own, and never shows the code.
 -- A won auction is claimed for the winner before this notice is sampled, so the second line
 -- says how many items actually reached the backpack and how many letters are still waiting.
 handlers["market.notice"] = function(args)
@@ -1287,7 +1288,10 @@ handlers["market.notice"] = function(args)
     -- main item and, on an order of several types, how many it takes
     local name = kind == "wanted_filled" and C.itemLabel(args.item) or C.wantedName(args.item, args.kinds)
     -- the args go in the one lookup: probing the key bare makes the engine warn about %1
-    local key = kind == "auction_unsold" and args.error == "item_unavailable" and "auction_unsold_missing" or kind
+    local key = kind
+    if args.error ~= nil and (kind == "auction_unsold" or kind == "auction_refund") then
+        key = kind == "auction_unsold" and args.error == "item_unavailable" and "auction_unsold_missing" or kind .. "_failed"
+    end
     local text = getTextOrNull("IGUI_MinidoracatEconomy_Market_Notice_" .. key, name,
         tostring(math.max(1, math.floor(tonumber(args.qty) or 1))), third, from, remaining)
     if text then

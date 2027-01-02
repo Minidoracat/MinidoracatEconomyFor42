@@ -5,7 +5,7 @@ itself, and no page takes money for a thing nobody can be handed. Files, money, 
 commands go through the real modules, and the query other mods read through the real client. The book
 shares its short name with a Base item: the engine answers for a gone "PackMod.Book" with "Base.Book"
 (ScriptManager.getModule), and that one must never be sold or handed over in its place.
-Every check counts toward EXPECTED_ASSERTIONS (MI-1..56).
+Every check counts toward EXPECTED_ASSERTIONS (MI-1..57).
 ]]
 
 local ctx = ...
@@ -380,6 +380,30 @@ check(opened.ok == true and home.ok == true and deal.ok == true and filled.ok ==
         "MI-56: a container that no longer takes its liquid is not handed over empty either")
     knownItems["Base.Wine"], knownItems["PackMod.Keg"], knownItems["PackMod.Jug"] = nil, nil, nil
     Fluid.Get = getFluid
+end)()
+
+-- ===== the ledger refuses the sale of an auction that has a bid =====
+;(function()
+    local lot = cmd(seller, "auction.create", { itemIds = give(seller, "Base.Hammer"), startPrice = 100, minutes = 120 })
+    local bidden = cmd(buyer, "auction.bid", { auctionId = lot.auctionId, amount = 100 })
+    assert(lot.ok and bidden.ok, tostring(lot.error) .. tostring(bidden.error))
+    local had, hers, post, from = bal(buyer), bal(seller).available, L.post, #ctx.sent()
+    L.post = function(spec)
+        if spec.kind == "auction_sale" then return { ok = false, error = "insufficient_funds" } end
+        return post(spec)
+    end
+    advance(3 * 3600000)
+    fire("OnTickEvenPaused")
+    L.post = post
+    local told = {}
+    for i = from + 1, #ctx.sent() do
+        local s = ctx.sent()[i]
+        if s.command == "market.notice" then told[s.args.kind .. ":" .. s.player:getUsername()] = s.args end
+    end
+    local hers2, his = told["auction_unsold:sm-seller"] or {}, told["auction_refund:sm-buyer"] or {}
+    check(Au.operationInfo(lot.auctionId) == nil and bal(buyer).available == had.available + 100 and bal(buyer).reserved == had.reserved - 100
+        and bal(seller).available == hers and hers2.error == "insufficient_funds" and his.error == "insufficient_funds" and his.price == 100,
+        "MI-57: an auction whose sale the ledger refuses gives the bid back, and both notices say it was refused")
 end)()
 
 -- ===== what counts as "can still be made" beyond the item's own script =====
