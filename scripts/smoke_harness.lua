@@ -590,15 +590,17 @@ function instanceItem(fullType)
         local cap = k.cap or 10
         it.fluidName, it.fluidAmount = k.holds or "", k.holds and cap or 0
         it.sealed, it.inputLocked, it.tint = k.sealed == true, k.inputLocked == true, k.tint   -- tint = 腳本給這瓶的顏色，倒掉就沒了
+        it.blended = k.blended == true      -- 腳本一次裝兩種液體（主要的那種是 holds），倒掉就沒了
         it.getFluidContainer = function()
-            return { Empty = function() it.fluidName, it.fluidAmount, it.tint = "", 0, nil end,
+            return { Empty = function() it.fluidName, it.fluidAmount, it.tint, it.blended = "", 0, nil, false end,
+                isMixture = function() return it.blended end,
                 addFluid = function(_, fl, amount)
                     if it.sealed or it.inputLocked or k.refuses == fl.name then return end
                     it.fluidName, it.fluidAmount = fl.name, math.min(amount, cap)
                 end,
                 canPlayerEmpty = function() return not it.sealed end, setCanPlayerEmpty = function(_, v) it.sealed = not v end,
                 isInputLocked = function() return it.inputLocked end, setInputLocked = function(_, v) it.inputLocked = v end,
-                getAmount = function() return it.fluidAmount end, getCapacity = function() return cap end,
+                getAmount = function() if k.unread then error("not now") end return it.fluidAmount end, getCapacity = function() return cap end,
                 getPrimaryFluid = function() if it.fluidName == "" then return nil end; return { getFluidTypeString = function() return it.fluidName end } end }
         end
     end
@@ -1383,7 +1385,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: 同一商品兩張租約
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: a listing switch the desk was refused is never found in the settings file (LQ-39f..i, HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: the bytes a row takes in the file are counted; another folder at the first row of a start (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a start whose row cannot be finished; a file emptied while a row is added (scenario HU)
-EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: a container whose liquid is gone or does not go in, and bottles that start out closed (MI-48..56)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 13    -- +13: a container whose liquid is gone or does not go in, and bottles that start out closed (MI-48..56, 59..62)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 3    -- +3: what an auction whose sale was refused is called on each side (RC-32..34)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: a sale the ledger refuses, from the sweep to both notices (MI-57)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: the overview's row for shop items whose item is gone (OV-1, MI-58)

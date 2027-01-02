@@ -5,7 +5,7 @@ itself, and no page takes money for a thing nobody can be handed. Files, money, 
 commands go through the real modules, and the query other mods read through the real client. The book
 shares its short name with a Base item: the engine answers for a gone "PackMod.Book" with "Base.Book"
 (ScriptManager.getModule), and that one must never be sold or handed over in its place.
-Every check counts toward EXPECTED_ASSERTIONS (MI-1..58).
+Every check counts toward EXPECTED_ASSERTIONS (MI-1..62).
 ]]
 
 local ctx = ...
@@ -347,7 +347,7 @@ check(opened.ok == true and home.ok == true and deal.ok == true and filled.ok ==
     local juice, petrol = { name = JUICE, amount = 3.5 }, { name = "Petrol", amount = 3.5 }
     local inside = { type = "Base.Pistol", parts = { Scope = { type = CAN, fluid = juice } } }
     here = false
-    local sure, why, unsure = Codec.rebuild({ type = CAN, fluid = juice })
+    local sure, why = Codec.rebuild({ type = CAN, fluid = juice })
     check(Codec.canRebuild({ type = CAN, fluid = juice }) == false and sure == nil and why == "item_unavailable"
         and Codec.canRebuild(inside) == false
         and Codec.canRebuild({ type = CAN }) == true and Codec.canRebuild({ type = CAN, fluid = petrol }) == true
@@ -380,9 +380,41 @@ check(opened.ok == true and home.ok == true and deal.ok == true and filled.ok ==
     check(seen == "Wine 0.75 closed white, Wine 0.4 open, Water 0.75 open,  0 open"
         and keg.fluidName == "Beer" and keg.fluidAmount == 2 and keg.inputLocked == true,
         "MI-55: a bottle nobody opened comes back as it was; one that was opened comes back open with what was in it, or empty; a locked one keeps its liquid (" .. seen .. ")")
-    check(Codec.canRebuild({ type = "PackMod.Jug", fluid = juice }) == false and Codec.canRebuild({ type = "PackMod.Jug", fluid = petrol }) == true,
-        "MI-56: a container that no longer takes its liquid is not handed over empty either")
-    knownItems["Base.Wine"], knownItems["PackMod.Keg"], knownItems["PackMod.Jug"] = nil, nil, nil
+    knownItems["PackMod.Vat"] = { w = 1, cat = "Food", main = "Normal", fluid = true, cap = 5, unread = true }
+    check(Codec.canRebuild({ type = "PackMod.Jug", fluid = juice }) == false and Codec.canRebuild({ type = "PackMod.Jug", fluid = petrol }) == true
+        and Codec.canRebuild({ type = "Base.Nails", fluid = petrol }) == false and Codec.canRebuild({ type = "PackMod.Vat", fluid = petrol }) == nil,
+        "MI-56: a container that no longer takes its liquid, or an item that no longer holds any, is not handed over empty either")
+    -- one that comes filled with two liquids, the larger of them the one wanted
+    knownItems["PackMod.Mix"] = { w = 1, cat = "Food", main = "Normal", fluid = true, cap = 1, holds = "Water", blended = true }
+    local pure = Codec.rebuild({ type = "PackMod.Mix", fluid = { name = "Water", amount = 1 } })
+    check(pure.fluidName == "Water" and pure.fluidAmount == 1 and pure.blended == false,
+        "MI-59: a new container that comes with a mixture is not taken for one holding the single liquid")
+    -- a jug from before its script changed still holds the juice no new one takes
+    SV.MarketListingFeePercent = 10
+    local jug = instanceItem("PackMod.Jug")
+    jug.fluidName, jug.fluidAmount = JUICE, 2
+    assert(seller.inventory:AddItem(jug) == jug)
+    local purse, held = bal(seller).available, #seller.inventory.items
+    local refused = cmd(seller, "market.list", { itemIds = { jug:getID() }, price = 90 })
+    local stayed = bal(seller).available == purse and #seller.inventory.items == held
+    jug.fluidName = "Petrol"
+    check(refused.error == "invalid_item" and stayed and Codec.stateCheck(jug) == true,
+        "MI-60: a liquid that could not be handed back is not taken in, and no fee either")
+    SV.MarketListingFeePercent = 0
+    seller.inventory:Remove(jug)
+    -- a flask with an alarm clock on it: refused for its liquid, the clock must not be running
+    knownItems["PackMod.Bell"] = { w = 1, cat = "Food", main = "Normal", fluid = true, cap = 5, refuses = JUICE, alarm = true }
+    local makeOne, tried = instanceItem, {}
+    instanceItem = function(ft) local it = makeOne(ft); it.alarmSet = false; tried[#tried + 1] = it; return it end
+    local bell, rang = { type = "PackMod.Bell", fluid = juice, alarm = { hour = 6, minute = 0, set = true } }, false
+    local no = Codec.rebuild(bell)
+    here = false
+    local gone = Codec.canRebuild(bell)
+    here = true
+    instanceItem = makeOne
+    for _, it in ipairs(tried) do rang = rang or it.alarmSet end
+    check(no == nil and gone == false and #tried == 2 and rang == false, "MI-61: an item refused for its liquid leaves no alarm on")
+    for _, name in ipairs({ "Base.Wine", "PackMod.Keg", "PackMod.Jug", "PackMod.Vat", "PackMod.Mix", "PackMod.Bell" }) do knownItems[name] = nil end
     Fluid.Get = getFluid
 end)()
 
@@ -413,7 +445,7 @@ end)()
 -- ===== what counts as "can still be made" beyond the item's own script =====
 local make = instanceItem
 instanceItem = function(ft)
-    local sprite = string.match(ft, "^Moveables%.(.+)$")
+    local sprite = ft == "Base.Mov_Chair" and "tiles_9" or string.match(ft, "^Moveables%.(.+)$")
     if not sprite then return make(ft) end
     local it = make("Base.Nails")
     it.getWorldSprite = function() return string.sub(sprite, 1, 6) == "tiles_" and sprite or nil end
@@ -422,6 +454,9 @@ end
 check(Codec.canRebuild({ type = "Base.tiles_1", sprite = "tiles_1" }) == true
     and Codec.canRebuild({ type = "Base.gone_1", sprite = "gone_1" }) == false,
     "MI-27: furniture whose tiles are gone cannot be made, though the engine still answers with an item")
+check(Codec.canRebuild({ type = "Base.tiles_1", sprite = "tiles_1", fluid = { name = "Water", amount = 5 } }) == true
+    and Codec.canRebuild({ type = "Base.Mov_Chair", fluid = { name = "Water", amount = 5 } }) == true,      -- one with a script of its own
+    "MI-62: a water dispenser somebody picked up full is still handed over")
 -- the piece an old save still holds: it loads with its sprite's name though the tiles are gone
 local function piece(sprite)
     local it = make("Base.Mov_Chair")

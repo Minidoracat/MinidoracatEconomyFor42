@@ -812,6 +812,7 @@ local function pieceSprite(item, fullType)
     return nil
 end
 local madeSprites = {}      -- sprites this server made a piece from
+local heldFluids = {}       -- "type|liquid" a new item here was seen to take
 
 -- State an item must not be in to leave a backpack through us, whatever the list says. Returns
 -- ok, reason. Vanilla itself writes modData (customName, condition:<type>,
@@ -877,6 +878,16 @@ local function stateOf(item, carriesContents, fitted)
     -- FluidContainer.java:855-857) would come back as the whole amount of its primary fluid.
     local fc = call(item, "getFluidContainer")
     if fc and call(fc, "isMixture") == true then return false, "fluid_mixture" end
+    -- an old bottle keeps what its changed script no longer takes: no new one could be handed back with it
+    local fluid = fc and fluidOf(item)
+    if fluid and fluid.amount > 0 then
+        local fullType = call(item, "getFullType")
+        local key = tostring(fullType) .. "|" .. fluid.name
+        if not heldFluids[key] then
+            if Codec.canRebuild({ type = fullType, sprite = sprite, fluid = fluid }) ~= true then return false, "invalid_item" end
+            heldFluids[key] = true
+        end
+    end
     -- the parts that travel inside it (carriedParts) must pass on their own, and the whole snapshot
     -- must still fit the recovery journal (128 values)
     local carried = carriedParts(item)
@@ -1925,11 +1936,6 @@ local function rebuildState(s)
             end
         end
     end
-    if type(s.alarm) == "table" then
-        if type(s.alarm.hour) == "number" then call(item, "setHour", s.alarm.hour) end
-        if type(s.alarm.minute) == "number" then call(item, "setMinute", s.alarm.minute) end
-        call(item, "setAlarmSet", s.alarm.set == true)
-    end
     if type(s.mapId) == "string" then call(item, "setMapID", s.mapId) end
     if type(s.keys) == "number" then call(item, "setNumberOfKey", s.keys) end
     if type(s.reduction) == "number" then call(item, "setWeightReduction", s.reduction) end
@@ -1954,8 +1960,12 @@ local function rebuildState(s)
         fluid, unsure = EC.fluid(want.name)
         if fluid == nil then return nil, "item_unavailable", unsure end
     end
-    local fc, new = call(item, "getFluidContainer"), fluidOf(item)
-    if fc and not (want and new and new.name == want.name and math.abs(new.amount - want.amount) < 0.0001) then
+    local fc, new = call(item, "getFluidContainer"), want and fluidOf(item)
+    -- picked-up furniture (Moveable.getWorldSprite, Moveable.java:108) is made without the container
+    -- its object had, a water dispenser for one: what was in it has never travelled
+    if fluid and not fc and call(item, "getWorldSprite") == nil then return nil, "item_unavailable" end
+    if fc and not (new and new.name == want.name and math.abs(new.amount - want.amount) < 0.0001
+        and call(fc, "isMixture") ~= true) then
         call(fc, "Empty")
         if call(fc, "canPlayerEmpty") == false then call(fc, "setCanPlayerEmpty", true) end
         if fluid then
@@ -1966,6 +1976,12 @@ local function rebuildState(s)
             local got = call(fc, "getAmount")
             if got == nil or got <= 0 then return nil, "item_unavailable", got == nil end
         end
+    end
+    -- last: once it is on the clock stays in the engine's update list (Codec.canRebuild), refused or not
+    if type(s.alarm) == "table" then
+        if type(s.alarm.hour) == "number" then call(item, "setHour", s.alarm.hour) end
+        if type(s.alarm.minute) == "number" then call(item, "setMinute", s.alarm.minute) end
+        call(item, "setAlarmSet", s.alarm.set == true)
     end
     if type(s.modData) == "table" then
         local md = call(item, "getModData")
