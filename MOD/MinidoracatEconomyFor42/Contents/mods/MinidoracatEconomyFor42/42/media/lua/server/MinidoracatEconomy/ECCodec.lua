@@ -33,6 +33,7 @@
 --   getModData                      InventoryItem.java:433-437
 --   Literature read pages           Literature.java:456
 --   FluidContainer Empty/addFluid/getAmount/getPrimaryFluid  FluidContainer.java:867, 921, 558, 792 ; Fluid.Get Fluid.java:99
+--     canPlayerEmpty/setCanPlayerEmpty/isInputLocked/setInputLocked  FluidContainer.java:200-212
 --   HandWeapon getAllWeaponParts/detachWeaponPart  HandWeapon.java:1690-1692, 1807-1809
 --   getCategory (main type) / getDisplayCategory   InventoryItem.java:681-683, 3135-3137
 --   script daysTotallyRotten (1e9 = never rots)    Item.java:90-91, 594-596
@@ -1764,7 +1765,7 @@ local function restoreSickness(item, want, listedAge)
     call(item, "setFoodSicknessChange", script and call(script, "getFoodSicknessChange") or 0)
 end
 
--- The item state of a snapshot on a fresh item; nil, err when the script no longer exists here,
+-- The item state of a snapshot on a fresh item; nil, err when its script or liquid is not here,
 -- with true after it when the lookup failed and nobody knows (Codec.canRebuild).
 -- A `fresh` snapshot ({ type, name, fresh = true }: a named shop row, ECShop.buy) is a new item
 -- under that name and nothing else - none of the restores below runs, so the script's own state
@@ -1942,14 +1943,29 @@ local function rebuildState(s)
         end
     end
     -- a fresh container starts with its script's fluid (FluidContainer.readFromScript,
-    -- FluidContainer.java:99-112) and an empty one leaves no fluid in the snapshot: empty it either way
-    local fc = call(item, "getFluidContainer")
-    if fc then
-        pcall(function()
-            fc:Empty()
-            local fl = type(s.fluid) == "table" and Fluid.Get(s.fluid.name)
-            if fl and (s.fluid.amount or 0) > 0 then fc:addFluid(fl, s.fluid.amount) end
-        end)
+    -- FluidContainer.java:99-112) and an empty one leaves no fluid in the snapshot: empty it unless it
+    -- already holds what it should, which then keeps its seal and its own colour.
+    -- A liquid whose mod is gone, or that does not go in, leaves no item, as a missing part does.
+    -- A bottle nobody opened and a locked input take nothing and raise nothing (canAddFluid, :898):
+    -- one that held anything but the script's own fill had been opened, full or empty.
+    local want = type(s.fluid) == "table" and (s.fluid.amount or 0) > 0 and s.fluid or nil
+    local fluid, unsure
+    if want then
+        fluid, unsure = EC.fluid(want.name)
+        if fluid == nil then return nil, "item_unavailable", unsure end
+    end
+    local fc, new = call(item, "getFluidContainer"), fluidOf(item)
+    if fc and not (want and new and new.name == want.name and math.abs(new.amount - want.amount) < 0.0001) then
+        call(fc, "Empty")
+        if call(fc, "canPlayerEmpty") == false then call(fc, "setCanPlayerEmpty", true) end
+        if fluid then
+            local locked = call(fc, "isInputLocked") == true
+            if locked then call(fc, "setInputLocked", false) end
+            call(fc, "addFluid", fluid, want.amount)
+            if locked then call(fc, "setInputLocked", true) end
+            local got = call(fc, "getAmount")
+            if got == nil or got <= 0 then return nil, "item_unavailable", got == nil end
+        end
     end
     if type(s.modData) == "table" then
         local md = call(item, "getModData")
@@ -1961,7 +1977,7 @@ local function rebuildState(s)
     return item
 end
 
--- Can this snapshot be made here at all - its item, the parts fitted on it, the mod of a unique one -
+-- Can this snapshot be made here at all - its item, its liquid, the parts on it, the mod of a unique one -
 -- without telling that mod anything? Asked where money is about to be held or paid for an item
 -- nobody makes yet (ECAuction). true or false; nil when the attempt raised or nobody could be asked.
 function Codec.canRebuild(s)

@@ -5,7 +5,7 @@ itself, and no page takes money for a thing nobody can be handed. Files, money, 
 commands go through the real modules, and the query other mods read through the real client. The book
 shares its short name with a Base item: the engine answers for a gone "PackMod.Book" with "Base.Book"
 (ScriptManager.getModule), and that one must never be sold or handed over in its place.
-Every check counts toward EXPECTED_ASSERTIONS (MI-1..47).
+Every check counts toward EXPECTED_ASSERTIONS (MI-1..56).
 ]]
 
 local ctx = ...
@@ -282,6 +282,105 @@ check(opened.ok == true and home.ok == true and deal.ok == true and filled.ok ==
     and cmd(seller, "mail.claim", { mailId = mailed.id }).ok == false and seller.inventory.count(BOOK) == 3
     and buyer.inventory.count("Base.Book") == 0 and seller.inventory.count("Base.Book") == 0,
     "MI-24: the letters open once and the listing and the order go through once the item is back")
+
+-- ===== the liquid in a container is gone (its mod is not loaded), the container is still here =====
+;(function()
+    local JUICE, CAN = "GlowJuice", "Base.PetrolCan"
+    local getFluid, here = Fluid.Get, true
+    Fluid.Get = function(name) if name == JUICE and not here then return nil end; return getFluid(name) end
+    local function filled(p)
+        local can = instanceItem(CAN)
+        can:getFluidContainer():addFluid(Fluid.Get(JUICE), 3.5)
+        assert(p.inventory:AddItem(can) == can)
+        return can
+    end
+    -- what a backpack holds of it: cans, and how many of them carry the whole 3.5 of the right liquid
+    local function cans(p)
+        local n, whole = 0, 0
+        for _, it in ipairs(p.inventory.items) do
+            if it:getFullType() == CAN then
+                n = n + 1
+                if it.fluidName == JUICE and it.fluidAmount == 3.5 then whole = whole + 1 end
+            end
+        end
+        return n .. "/" .. whole
+    end
+    local letter = M.add("sm-buyer", { kind = "return", item = CAN, qty = 1, snapshot = Codec.snapshot(filled(buyer)) })
+    buyer.inventory.items = {}
+    local sale = cmd(seller, "market.list", { itemIds = { filled(seller):getID() }, price = 90 })
+    local lot = cmd(seller, "auction.create", { itemIds = { filled(seller):getID() }, startPrice = 100, minutes = 120 })
+    local first = cmd(buyer, "auction.bid", { auctionId = lot.auctionId, amount = 100 })
+    assert(sale.ok and lot.ok and first.ok and cans(seller) == "0/0", tostring(sale.error) .. tostring(lot.error) .. tostring(first.error))
+
+    here = false
+    restart(true)
+    local had, hers = bal(buyer), bal(seller).available
+    local claim = cmd(buyer, "mail.claim", { mailId = letter.id })
+    check(claim.ok == false and claim.error == "item_unavailable" and M.entryOf("sm-buyer", letter.id).state == "ready" and cans(buyer) == "0/0",
+        "MI-48: a letter whose liquid is gone waits instead of handing over an empty container")
+    local buyIt = cmd(buyer, "market.buy", { listingId = sale.listingId, price = 90, acceptMail = true })
+    check(buyIt.error == "item_unavailable" and bal(buyer).available == had.available and Mk.operationInfo(sale.listingId) ~= nil,
+        "MI-49: a listing of it is not sold, nothing charged, and it stays listed")
+    local over = cmd(buyer, "auction.bid", { auctionId = lot.auctionId, amount = 200 })
+    check(over.error == "item_unavailable" and bal(buyer).available == had.available and bal(buyer).reserved == had.reserved,
+        "MI-50: nobody can bid on it, and nothing more is set aside")
+    advance(3 * 3600000)
+    fire("OnTickEvenPaused")
+    local home
+    for _, e in ipairs(M.list("sm-seller")) do if e.item == CAN then home = e end end
+    check(Au.operationInfo(lot.auctionId) == nil and bal(buyer).reserved == had.reserved - 100 and bal(buyer).available == had.available + 100
+        and bal(seller).available == hers and home ~= nil and home.kind == "return" and cans(buyer) == "0/0",
+        "MI-51: its auction gives the bid back, pays nobody and returns the container to its seller")
+
+    here = true
+    restart(true)
+    local opened = cmd(buyer, "mail.claim", { mailId = letter.id })
+    local bought = cmd(buyer, "market.buy", { listingId = sale.listingId, price = 90, acceptMail = true })
+    local kept = cmd(seller, "mail.claim", { mailId = home and home.id or "none" })
+    check(opened.ok == true and bought.ok == true and kept.ok == true and cans(buyer) == "2/2" and cans(seller) == "1/1",
+        "MI-52: once the liquid is back all three are handed over with the same liquid and amount")
+
+    local juice, petrol = { name = JUICE, amount = 3.5 }, { name = "Petrol", amount = 3.5 }
+    local inside = { type = "Base.Pistol", parts = { Scope = { type = CAN, fluid = juice } } }
+    here = false
+    local sure, why, unsure = Codec.rebuild({ type = CAN, fluid = juice })
+    check(Codec.canRebuild({ type = CAN, fluid = juice }) == false and sure == nil and why == "item_unavailable"
+        and Codec.canRebuild(inside) == false
+        and Codec.canRebuild({ type = CAN }) == true and Codec.canRebuild({ type = CAN, fluid = petrol }) == true
+        and Codec.canRebuild({ type = CAN, fluid = { name = JUICE, amount = 0 } }) == true
+        and Codec.canRebuild({ type = CAN, fluid = juice, fresh = true }) == true,
+        "MI-53: only a liquid that should be in there counts: an empty container, a known liquid and a new item are made as before")
+    here = true
+    local quiet = true
+    for _, broken in ipairs({ function() error("not now") end, function() end }) do
+        local get = Fluid.Get
+        Fluid.Get = broken
+        quiet = quiet and Codec.canRebuild({ type = CAN, fluid = juice }) == nil and Codec.canRebuild(inside) == nil
+            and Codec.rebuild({ type = CAN, fluid = juice }) == nil and Codec.canRebuild({ type = CAN }) == true
+        Fluid.Get = get
+    end
+    check(quiet, "MI-54: while liquids cannot be asked about nobody knows, which is not the same as gone")
+
+    -- a container that takes nothing as it comes: a bottle nobody opened, an input that is locked
+    knownItems["Base.Wine"] = { w = 0.3, cat = "Food", main = "Normal", fluid = true, cap = 0.75, holds = "Wine", sealed = true, tint = "white" }
+    knownItems["PackMod.Keg"] = { w = 1, cat = "Food", main = "Normal", fluid = true, cap = 5, holds = "Beer", inputLocked = true }
+    knownItems["PackMod.Jug"] = { w = 1, cat = "Food", main = "Normal", fluid = true, cap = 5, refuses = JUICE }
+    local function bottle(name, amount)
+        local b = instanceItem("Base.Wine")
+        if name then b.sealed, b.fluidName, b.fluidAmount = false, name, amount end
+        b = Codec.rebuild(Codec.snapshot(b))
+        return b.fluidName .. " " .. b.fluidAmount .. (b.sealed and " closed" or " open") .. (b.tint and " " .. b.tint or "")
+    end
+    local keg = Codec.rebuild({ type = "PackMod.Keg", fluid = { name = "Beer", amount = 2 } })
+    local seen = table.concat({ bottle(), bottle("Wine", 0.4), bottle("Water", 0.75), bottle("", 0) }, ", ")
+    check(seen == "Wine 0.75 closed white, Wine 0.4 open, Water 0.75 open,  0 open"
+        and keg.fluidName == "Beer" and keg.fluidAmount == 2 and keg.inputLocked == true,
+        "MI-55: a bottle nobody opened comes back as it was; one that was opened comes back open with what was in it, or empty; a locked one keeps its liquid (" .. seen .. ")")
+    check(Codec.canRebuild({ type = "PackMod.Jug", fluid = juice }) == false and Codec.canRebuild({ type = "PackMod.Jug", fluid = petrol }) == true,
+        "MI-56: a container that no longer takes its liquid is not handed over empty either")
+    knownItems["Base.Wine"], knownItems["PackMod.Keg"], knownItems["PackMod.Jug"] = nil, nil, nil
+    Fluid.Get = getFluid
+end)()
 
 -- ===== what counts as "can still be made" beyond the item's own script =====
 local make = instanceItem

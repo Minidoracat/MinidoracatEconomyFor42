@@ -224,6 +224,13 @@ function EC.itemScript(fullType)
     return script, failed
 end
 
+-- The liquid of this name, nil when no loaded mod has it (Fluid.java:99); nil, true as above.
+function EC.fluid(name)
+    local ok, fluid, failed = pcall(function() return answer(Fluid.Get(name)) end)
+    if not ok then return nil, true end
+    return fluid, failed
+end
+
 -- Does an item of this type show a name of its own? One with a fluid container never does:
 -- InventoryItem.getName(player) answers getFluidContainer():getUiName() for it (42.21.0
 -- InventoryItem.java:2435-2439), so a custom name never reaches the inventory or the tooltip (a

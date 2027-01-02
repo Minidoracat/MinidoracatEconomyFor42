@@ -585,11 +585,20 @@ function instanceItem(fullType)
         it.getLockedBy = function() return it.lockedBy end
     end
     if k.fluid then
-        it.fluidName, it.fluidAmount = "", 0
+        -- holds = 腳本的初始液體（新品是滿的）、sealed = 腳本的 Opened = false（沒開封的瓶子）。封著或鎖住
+        -- 輸入的容器什麼都不收，也不報錯（FluidContainer.readFromScript、canAddFluid、addFluid）
+        local cap = k.cap or 10
+        it.fluidName, it.fluidAmount = k.holds or "", k.holds and cap or 0
+        it.sealed, it.inputLocked, it.tint = k.sealed == true, k.inputLocked == true, k.tint   -- tint = 腳本給這瓶的顏色，倒掉就沒了
         it.getFluidContainer = function()
-            return { Empty = function() it.fluidName, it.fluidAmount = "", 0 end,
-                addFluid = function(_, fl, amount) it.fluidName, it.fluidAmount = fl.name, amount end,
-                getAmount = function() return it.fluidAmount end, getCapacity = function() return k.cap or 10 end,
+            return { Empty = function() it.fluidName, it.fluidAmount, it.tint = "", 0, nil end,
+                addFluid = function(_, fl, amount)
+                    if it.sealed or it.inputLocked or k.refuses == fl.name then return end
+                    it.fluidName, it.fluidAmount = fl.name, math.min(amount, cap)
+                end,
+                canPlayerEmpty = function() return not it.sealed end, setCanPlayerEmpty = function(_, v) it.sealed = not v end,
+                isInputLocked = function() return it.inputLocked end, setInputLocked = function(_, v) it.inputLocked = v end,
+                getAmount = function() return it.fluidAmount end, getCapacity = function() return cap end,
                 getPrimaryFluid = function() if it.fluidName == "" then return nil end; return { getFluidTypeString = function() return it.fluidName end } end }
         end
     end
@@ -1374,6 +1383,7 @@ EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: 同一商品兩張租約
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 5    -- +5: a listing switch the desk was refused is never found in the settings file (LQ-39f..i, HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: the bytes a row takes in the file are counted; another folder at the first row of a start (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 2    -- +2: a start whose row cannot be finished; a file emptied while a row is added (scenario HU)
+EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 9    -- +9: a container whose liquid is gone or does not go in, and bottles that start out closed (MI-48..56)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 1    -- +1: who had left before the pause marker went up (scenario HU)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 28   -- +28: the shop's sale side dealt out by a daily random restock, the per-player limit and its notices (RK-1..27, GV-4b)
 EXPECTED_ASSERTIONS = EXPECTED_ASSERTIONS + 4    -- +4: a server-wide row tells a player their own shares, the largest catalog edit keeps every row (SD-15), a command and a repeated order answered after the host clock goes back
